@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
 
+import '../../../core/localization/locale_cubit.dart';
 import '../../../core/services/pdf_invoice_service.dart';
 import '../../invoices/data/models/invoice_model.dart';
 
@@ -47,6 +48,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
   }
 
   Future<void> _openInvoicePdf(String ledgerDocId, String displayNote) async {
+    final bool isArabic = context.isArabicRead;
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -104,10 +106,12 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
         if (mounted) {
           Navigator.pop(context);
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
+            SnackBar(
               content: Text(
-                'عفواً، الفاتورة غير متوفرة',
-                style: TextStyle(fontFamily: 'Cairo'),
+                isArabic
+                    ? 'عفواً، الفاتورة غير متوفرة'
+                    : 'Sorry, invoice is not available',
+                style: const TextStyle(fontFamily: 'Cairo'),
               ),
             ),
           );
@@ -119,7 +123,9 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'خطأ في جلب الفاتورة: $e',
+              isArabic
+                  ? 'خطأ في جلب الفاتورة: $e'
+                  : 'Error fetching invoice: $e',
               style: const TextStyle(fontFamily: 'Cairo'),
             ),
           ),
@@ -129,6 +135,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
   }
 
   void _showAdvancedFilterSheet() {
+    final bool isArabic = context.isArabicRead;
     String tempFilterSource = _filterSource;
     String tempFilterType = _filterType;
     DateTimeRange? tempDateRange = _selectedDateRange;
@@ -138,9 +145,9 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setSheetState) {
+        builder: (sheetContext, setSheetState) {
           return Directionality(
-            textDirection: TextDirection.rtl,
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
             child: Container(
               padding: EdgeInsets.only(
                 bottom: MediaQuery.of(ctx).viewInsets.bottom,
@@ -168,13 +175,12 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                         ),
                       ),
                     ),
-
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'تصفية الحركات',
-                          style: TextStyle(
+                        Text(
+                          isArabic ? 'تصفية الحركات' : 'Filter Transactions',
+                          style: const TextStyle(
                             fontFamily: 'Cairo',
                             fontSize: 18,
                             fontWeight: FontWeight.bold,
@@ -202,10 +208,9 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                       ],
                     ),
                     const Divider(height: 20),
-
-                    const Text(
-                      'الفترة الزمنية:',
-                      style: TextStyle(
+                    Text(
+                      isArabic ? 'الفترة الزمنية:' : 'Date Range:',
+                      style: const TextStyle(
                         fontFamily: 'Cairo',
                         fontWeight: FontWeight.bold,
                         fontSize: 14,
@@ -215,7 +220,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                     InkWell(
                       onTap: () async {
                         final DateTimeRange? picked = await showDateRangePicker(
-                          context: context,
+                          context: sheetContext,
                           initialDateRange: tempDateRange,
                           firstDate: DateTime(2020),
                           lastDate: DateTime(2100),
@@ -228,7 +233,9 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                               ),
                             ),
                             child: Directionality(
-                              textDirection: TextDirection.rtl,
+                              textDirection: isArabic
+                                  ? TextDirection.rtl
+                                  : TextDirection.ltr,
                               child: child!,
                             ),
                           ),
@@ -264,8 +271,12 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                             Expanded(
                               child: Text(
                                 tempDateRange == null
+                                    ? (isArabic
                                     ? 'تحديد فترة (من - إلى)'
-                                    : '${DateFormat('yyyy-MM-dd').format(tempDateRange!.start)} إلى ${DateFormat('yyyy-MM-dd').format(tempDateRange!.end)}',
+                                    : 'Select Date Range (From - To)')
+                                    : (isArabic
+                                    ? '${DateFormat('dd/MM/yyyy').format(tempDateRange!.start)} إلى ${DateFormat('dd/MM/yyyy').format(tempDateRange!.end)}'
+                                    : '${DateFormat('dd/MM/yyyy').format(tempDateRange!.start)} to ${DateFormat('dd/MM/yyyy').format(tempDateRange!.end)}'),
                                 style: TextStyle(
                                   fontFamily: 'Cairo',
                                   fontWeight: FontWeight.bold,
@@ -290,10 +301,11 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                       ),
                     ),
                     const SizedBox(height: 20),
-
-                    const Text(
-                      'مصدر الحركة (المكان):',
-                      style: TextStyle(
+                    Text(
+                      isArabic
+                          ? 'مصدر الحركة (المكان):'
+                          : 'Transaction Source:',
+                      style: const TextStyle(
                         fontFamily: 'Cairo',
                         fontWeight: FontWeight.bold,
                       ),
@@ -304,28 +316,28 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                       runSpacing: 8,
                       children: [
                         _buildFilterChip(
-                          'الكل',
+                          isArabic ? 'الكل' : 'All',
                           'All',
                           tempFilterSource,
                               (val) => setSheetState(() => tempFilterSource = val),
                           Icons.all_inclusive,
                         ),
                         _buildFilterChip(
-                          'الشركة',
+                          isArabic ? 'الشركة' : 'In-Store (POS)',
                           'POS',
                           tempFilterSource,
                               (val) => setSheetState(() => tempFilterSource = val),
                           Icons.storefront,
                         ),
                         _buildFilterChip(
-                          'أونلاين',
+                          isArabic ? 'أونلاين' : 'Online',
                           'Online',
                           tempFilterSource,
                               (val) => setSheetState(() => tempFilterSource = val),
                           Icons.language,
                         ),
                         _buildFilterChip(
-                          'تحويل/محفظة',
+                          isArabic ? 'تحويل/محفظة' : 'Transfer / Wallet',
                           'Transfer',
                           tempFilterSource,
                               (val) => setSheetState(() => tempFilterSource = val),
@@ -334,10 +346,11 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                       ],
                     ),
                     const SizedBox(height: 20),
-
-                    const Text(
-                      'نوع الحركة المحاسبية:',
-                      style: TextStyle(
+                    Text(
+                      isArabic
+                          ? 'نوع الحركة المحاسبية:'
+                          : 'Transaction Type:',
+                      style: const TextStyle(
                         fontFamily: 'Cairo',
                         fontWeight: FontWeight.bold,
                       ),
@@ -348,21 +361,21 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                       runSpacing: 8,
                       children: [
                         _buildFilterChip(
-                          'الكل',
+                          isArabic ? 'الكل' : 'All',
                           'All',
                           tempFilterType,
                               (val) => setSheetState(() => tempFilterType = val),
                           Icons.list,
                         ),
                         _buildFilterChip(
-                          'المبيعات',
+                          isArabic ? 'المبيعات' : 'Sales',
                           'Sale',
                           tempFilterType,
                               (val) => setSheetState(() => tempFilterType = val),
                           Icons.shopping_bag_outlined,
                         ),
                         _buildFilterChip(
-                          'السدادات',
+                          isArabic ? 'السدادات' : 'Payments',
                           'Receipt',
                           tempFilterType,
                               (val) => setSheetState(() => tempFilterType = val),
@@ -371,7 +384,6 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                       ],
                     ),
                     const SizedBox(height: 30),
-
                     SizedBox(
                       width: double.infinity,
                       height: 48,
@@ -390,9 +402,9 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                           });
                           Navigator.pop(ctx);
                         },
-                        child: const Text(
-                          'تطبيق الفلتر',
-                          style: TextStyle(
+                        child: Text(
+                          isArabic ? 'تطبيق الفلتر' : 'Apply Filter',
+                          style: const TextStyle(
                             fontFamily: 'Cairo',
                             fontWeight: FontWeight.bold,
                             color: Colors.white,
@@ -457,6 +469,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
       BuildContext mainContext, {
         DocumentSnapshot? existingDoc,
       }) {
+    final bool isArabic = mainContext.isArabicRead;
     final bool isEditing = existingDoc != null;
     final Map<String, dynamic>? data =
     isEditing ? existingDoc.data() as Map<String, dynamic>? : null;
@@ -478,7 +491,8 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     }
 
     File? selectedImage;
-    String? existingImageUrl = isEditing ? (data?['imageUrl'] as String?) : null;
+    String? existingImageUrl =
+    isEditing ? (data?['imageUrl'] as String?) : null;
     bool isSaving = false;
 
     showModalBottomSheet(
@@ -490,7 +504,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
           bool isTransfer = paymentMethod == 'تحويل مالي';
 
           return Directionality(
-            textDirection: TextDirection.rtl,
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
             child: Container(
               padding: EdgeInsets.only(
                 bottom: MediaQuery.of(modalContext).viewInsets.bottom,
@@ -513,7 +527,11 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                         const SizedBox(width: 40),
                         Expanded(
                           child: Text(
-                            isEditing ? 'تعديل السداد' : 'تسجيل سداد جديد',
+                            isEditing
+                                ? (isArabic ? 'تعديل السداد' : 'Edit Payment')
+                                : (isArabic
+                                ? 'تسجيل سداد جديد'
+                                : 'Record New Payment'),
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontFamily: 'Cairo',
@@ -546,7 +564,6 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                     ),
                     const Divider(),
                     const SizedBox(height: 10),
-
                     TextField(
                       controller: amountController,
                       keyboardType:
@@ -558,14 +575,16 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                       ),
                       textAlign: TextAlign.center,
                       decoration: InputDecoration(
-                        labelText: 'المبلغ المحصل',
+                        labelText:
+                        isArabic ? 'المبلغ المحصل' : 'Collected Amount',
                         labelStyle: TextStyle(
                           color: brandOrange,
                           fontSize: 13,
                           fontFamily: 'Cairo',
                           fontWeight: FontWeight.bold,
                         ),
-                        contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                        contentPadding:
+                        const EdgeInsets.symmetric(vertical: 10),
                         focusedBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(10),
                           borderSide: BorderSide(color: brandOrange, width: 2),
@@ -573,7 +592,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(10),
                         ),
-                        suffixText: 'ج.م   ',
+                        suffixText: isArabic ? 'ج.م   ' : 'EGP   ',
                         suffixStyle: TextStyle(
                           fontFamily: 'Cairo',
                           fontWeight: FontWeight.bold,
@@ -582,10 +601,9 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                       ),
                     ),
                     const SizedBox(height: 16),
-
-                    const Text(
-                      'طريقة السداد:',
-                      style: TextStyle(
+                    Text(
+                      isArabic ? 'طريقة السداد:' : 'Payment Method:',
+                      style: const TextStyle(
                         fontFamily: 'Cairo',
                         fontWeight: FontWeight.bold,
                       ),
@@ -613,7 +631,9 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                               ),
                               child: Center(
                                 child: Text(
-                                  'نقدي (الشركة)',
+                                  isArabic
+                                      ? 'نقدي (الشركة)'
+                                      : 'Cash (In-Store)',
                                   style: TextStyle(
                                     fontFamily: 'Cairo',
                                     fontWeight: FontWeight.bold,
@@ -647,7 +667,9 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                               ),
                               child: Center(
                                 child: Text(
-                                  'تحويل/محفظة',
+                                  isArabic
+                                      ? 'تحويل/محفظة'
+                                      : 'Transfer / Wallet',
                                   style: TextStyle(
                                     fontFamily: 'Cairo',
                                     fontWeight: FontWeight.bold,
@@ -663,13 +685,16 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                       ],
                     ),
                     const SizedBox(height: 16),
-
                     if (isTransfer) ...[
                       TextField(
                         controller: transferNumController,
                         keyboardType: TextInputType.phone,
+                        style: const TextStyle(fontFamily: 'Cairo'),
                         decoration: InputDecoration(
-                          labelText: 'رقم المحفظة المحول منها (إلزامي)',
+                          labelText: isArabic
+                              ? 'رقم المحفظة المحول منها (إلزامي)'
+                              : 'Sender Wallet Number (Required)',
+                          labelStyle: const TextStyle(fontFamily: 'Cairo'),
                           prefixIcon: const Icon(Icons.phone_iphone),
                           suffixIcon: IconButton(
                             icon: const Icon(Icons.contacts, color: Colors.blue),
@@ -691,15 +716,22 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                                     );
                                   }
                                 } else {
-                                  ScaffoldMessenger.of(mainContext).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'تم رفض الصلاحية',
-                                        style: TextStyle(fontFamily: 'Cairo'),
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(this.context)
+                                        .showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          isArabic
+                                              ? 'تم رفض الصلاحية'
+                                              : 'Permission denied',
+                                          style: const TextStyle(
+                                            fontFamily: 'Cairo',
+                                          ),
+                                        ),
+                                        backgroundColor: Colors.red,
                                       ),
-                                      backgroundColor: Colors.red,
-                                    ),
-                                  );
+                                    );
+                                  }
                                 }
                               } catch (e) {
                                 debugPrint("Contacts Error: $e");
@@ -715,7 +747,6 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                         ),
                       ),
                       const SizedBox(height: 12),
-
                       selectedImage != null
                           ? Stack(
                         alignment: Alignment.topRight,
@@ -805,19 +836,24 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisAlignment:
+                            MainAxisAlignment.center,
                             children: [
                               Icon(
                                 Icons.add_photo_alternate_outlined,
                                 color: primaryNavy,
                               ),
                               const SizedBox(width: 8),
-                              Text(
-                                'إرفاق صورة الإيصال (اختياري)',
-                                style: TextStyle(
-                                  fontFamily: 'Cairo',
-                                  fontWeight: FontWeight.bold,
-                                  color: primaryNavy,
+                              Flexible(
+                                child: Text(
+                                  isArabic
+                                      ? 'إرفاق صورة الإيصال (اختياري)'
+                                      : 'Attach Receipt Photo (Optional)',
+                                  style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontWeight: FontWeight.bold,
+                                    color: primaryNavy,
+                                  ),
                                 ),
                               ),
                             ],
@@ -826,11 +862,14 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                       )),
                       const SizedBox(height: 16),
                     ],
-
                     TextField(
                       controller: noteController,
+                      style: const TextStyle(fontFamily: 'Cairo'),
                       decoration: InputDecoration(
-                        labelText: 'ملاحظات إضافية (اختياري)',
+                        labelText: isArabic
+                            ? 'ملاحظات إضافية (اختياري)'
+                            : 'Additional Notes (Optional)',
+                        labelStyle: const TextStyle(fontFamily: 'Cairo'),
                         contentPadding: const EdgeInsets.symmetric(
                           vertical: 12,
                           horizontal: 12,
@@ -841,7 +880,6 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                       ),
                     ),
                     const SizedBox(height: 24),
-
                     ElevatedButton(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: brandOrange,
@@ -869,10 +907,13 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
 
                         if (amountText.isEmpty) {
                           ScaffoldMessenger.of(mainContext).showSnackBar(
-                            const SnackBar(
+                            SnackBar(
                               content: Text(
-                                'الرجاء إدخال المبلغ أولاً',
-                                style: TextStyle(fontFamily: 'Cairo'),
+                                isArabic
+                                    ? 'الرجاء إدخال المبلغ أولاً'
+                                    : 'Please enter the amount first',
+                                style:
+                                const TextStyle(fontFamily: 'Cairo'),
                               ),
                               backgroundColor: Colors.red,
                             ),
@@ -884,10 +925,13 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                             double.tryParse(amountText) ?? 0;
                         if (newAmount <= 0) {
                           ScaffoldMessenger.of(mainContext).showSnackBar(
-                            const SnackBar(
+                            SnackBar(
                               content: Text(
-                                'المبلغ المدخل غير صحيح',
-                                style: TextStyle(fontFamily: 'Cairo'),
+                                isArabic
+                                    ? 'المبلغ المدخل غير صحيح'
+                                    : 'Invalid amount entered',
+                                style:
+                                const TextStyle(fontFamily: 'Cairo'),
                               ),
                               backgroundColor: Colors.red,
                             ),
@@ -898,10 +942,13 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                         if (isTransfer &&
                             transferNumController.text.trim().isEmpty) {
                           ScaffoldMessenger.of(mainContext).showSnackBar(
-                            const SnackBar(
+                            SnackBar(
                               content: Text(
-                                'يرجى إدخال رقم المحفظة المحول منها',
-                                style: TextStyle(fontFamily: 'Cairo'),
+                                isArabic
+                                    ? 'يرجى إدخال رقم المحفظة المحول منها'
+                                    : 'Please enter the sender wallet number',
+                                style:
+                                const TextStyle(fontFamily: 'Cairo'),
                               ),
                               backgroundColor: Colors.red,
                             ),
@@ -935,17 +982,23 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                             await snap.ref.getDownloadURL();
                           } catch (e) {
                             setSheetState(() => isSaving = false);
-                            ScaffoldMessenger.of(mainContext)
-                                .showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'مشكلة في رفع الصورة! تأكد من إعدادات التخزين في الفايربيز.',
-                                  style: TextStyle(fontFamily: 'Cairo'),
+                            if (mounted) {
+                              ScaffoldMessenger.of(this.context)
+                                  .showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    isArabic
+                                        ? 'مشكلة في رفع الصورة! تأكد من إعدادات التخزين في الفايربيز.'
+                                        : 'Image upload failed! Check Firebase Storage settings.',
+                                    style: const TextStyle(
+                                      fontFamily: 'Cairo',
+                                    ),
+                                  ),
+                                  backgroundColor: Colors.red,
+                                  duration: const Duration(seconds: 4),
                                 ),
-                                backgroundColor: Colors.red,
-                                duration: Duration(seconds: 4),
-                              ),
-                            );
+                              );
+                            }
                             return;
                           }
                         }
@@ -1006,12 +1059,18 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
 
                           if (sheetContext.mounted) {
                             Navigator.pop(sheetContext);
-                            ScaffoldMessenger.of(mainContext)
+                          }
+                          if (mounted) {
+                            ScaffoldMessenger.of(this.context)
                                 .showSnackBar(
-                              const SnackBar(
+                              SnackBar(
                                 content: Text(
-                                  'تم الحفظ بنجاح وتحديث الحساب',
-                                  style: TextStyle(fontFamily: 'Cairo'),
+                                  isArabic
+                                      ? 'تم الحفظ بنجاح وتحديث الحساب'
+                                      : 'Saved successfully and account updated',
+                                  style: const TextStyle(
+                                    fontFamily: 'Cairo',
+                                  ),
                                 ),
                                 backgroundColor: Colors.green,
                               ),
@@ -1019,16 +1078,22 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                           }
                         } catch (e) {
                           setSheetState(() => isSaving = false);
-                          ScaffoldMessenger.of(mainContext).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                'خطأ في حفظ البيانات: $e',
-                                style:
-                                const TextStyle(fontFamily: 'Cairo'),
+                          if (mounted) {
+                            ScaffoldMessenger.of(this.context)
+                                .showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  isArabic
+                                      ? 'خطأ في حفظ البيانات: $e'
+                                      : 'Error saving data: $e',
+                                  style: const TextStyle(
+                                    fontFamily: 'Cairo',
+                                  ),
+                                ),
+                                backgroundColor: Colors.red,
                               ),
-                              backgroundColor: Colors.red,
-                            ),
-                          );
+                            );
+                          }
                         }
                       },
                       child: isSaving
@@ -1041,7 +1106,13 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                         ),
                       )
                           : Text(
-                        isEditing ? 'حفظ التعديلات' : 'تأكيد السداد',
+                        isEditing
+                            ? (isArabic
+                            ? 'حفظ التعديلات'
+                            : 'Save Changes')
+                            : (isArabic
+                            ? 'تأكيد السداد'
+                            : 'Confirm Payment'),
                         style: const TextStyle(
                           fontFamily: 'Cairo',
                           fontWeight: FontWeight.bold,
@@ -1062,6 +1133,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
   }
 
   Future<void> _deleteReceiptEntry(DocumentSnapshot doc) async {
+    final bool isArabic = context.isArabicRead;
     final data = doc.data() as Map<String, dynamic>?;
     if (data == null) return;
     double amount = _parseSafeDouble(data['amount']);
@@ -1069,29 +1141,37 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     bool? confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: AlertDialog(
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
           ),
-          title: const Text(
-            'حذف السداد',
-            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+          title: Text(
+            isArabic ? 'حذف السداد' : 'Delete Payment',
+            style: const TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.bold,
+            ),
           ),
-          content: const Text(
-            'هل أنت متأكد من حذف هذا السداد؟ سيتم إعادة المبلغ لمديونية العميل.',
-            style: TextStyle(fontFamily: 'Cairo'),
+          content: Text(
+            isArabic
+                ? 'هل أنت متأكد من حذف هذا السداد؟ سيتم إعادة المبلغ لمديونية العميل.'
+                : 'Are you sure you want to delete this payment? The amount will be added back to the customer balance.',
+            style: const TextStyle(fontFamily: 'Cairo'),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
+              child: Text(
+                isArabic ? 'إلغاء' : 'Cancel',
+                style: const TextStyle(fontFamily: 'Cairo'),
+              ),
             ),
             TextButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text(
-                'حذف',
-                style: TextStyle(fontFamily: 'Cairo', color: Colors.red),
+              child: Text(
+                isArabic ? 'حذف' : 'Delete',
+                style: const TextStyle(fontFamily: 'Cairo', color: Colors.red),
               ),
             ),
           ],
@@ -1113,10 +1193,12 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     }
   }
 
-  String _formatDate(Timestamp? timestamp) {
+  String _formatDate(BuildContext context, Timestamp? timestamp) {
     if (timestamp == null) return '';
     DateTime dt = timestamp.toDate();
-    return '${dt.day}/${dt.month}/${dt.year} | ${DateFormat('hh:mm a').format(dt)}';
+    return context.fmtNum(
+      '${dt.day}/${dt.month}/${dt.year} | ${DateFormat('hh:mm a').format(dt)}',
+    );
   }
 
   void _showReceiptImage(String imageUrl) {
@@ -1152,17 +1234,32 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
+    final String currency = isArabic ? 'ج.م' : 'EGP';
+    final String shortCurrency = isArabic ? 'ج' : 'EGP';
+
     bool isFiltered = _selectedDateRange != null ||
         _filterSource != 'All' ||
         _filterType != 'All';
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FA),
         appBar: AppBar(
           automaticallyImplyLeading: false,
-          actions: [
+          leading: !isArabic
+              ? IconButton(
+            icon: const Icon(
+              Icons.arrow_back_ios_new_rounded,
+              size: 20,
+              color: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(context),
+          )
+              : null,
+          actions: isArabic
+              ? [
             IconButton(
               icon: const Icon(
                 Icons.arrow_forward_ios,
@@ -1172,11 +1269,14 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
               onPressed: () => Navigator.pop(context),
             ),
             const SizedBox(width: 8),
-          ],
+          ]
+              : null,
           title: FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
-              'كشف حساب (${widget.customerName})',
+              isArabic
+                  ? 'كشف حساب (${widget.customerName})'
+                  : 'Statement (${widget.customerName})',
               style: const TextStyle(
                 fontFamily: 'Cairo',
                 fontWeight: FontWeight.bold,
@@ -1198,7 +1298,9 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    isFiltered ? 'فلاتر نشطة' : 'عرض كل الحركات',
+                    isFiltered
+                        ? context.tr('فلاتر نشطة', 'Active Filters')
+                        : context.tr('عرض كل الحركات', 'Showing All Transactions'),
                     style: TextStyle(
                       fontFamily: 'Cairo',
                       fontWeight: FontWeight.bold,
@@ -1365,8 +1467,14 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                                 children: [
                                   Text(
                                     isFiltered
-                                        ? 'مبيعات (حسب الفلتر)'
-                                        : 'إجمالي مسحوباته',
+                                        ? context.tr(
+                                      'مبيعات (حسب الفلتر)',
+                                      'Sales (Filtered)',
+                                    )
+                                        : context.tr(
+                                      'إجمالي مسحوباته',
+                                      'Total Purchases',
+                                    ),
                                     style: TextStyle(
                                       fontFamily: 'Cairo',
                                       fontSize: 12,
@@ -1376,7 +1484,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                                     ),
                                   ),
                                   Text(
-                                    '${_formatMoney(totalSales)} ج',
+                                    '${context.fmtNum(_formatMoney(totalSales))} $shortCurrency',
                                     style: const TextStyle(
                                       fontFamily: 'Cairo',
                                       fontWeight: FontWeight.bold,
@@ -1390,8 +1498,14 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                                 children: [
                                   Text(
                                     isFiltered
-                                        ? 'مدفوعات (حسب الفلتر)'
-                                        : 'إجمالي مدفوعاته',
+                                        ? context.tr(
+                                      'مدفوعات (حسب الفلتر)',
+                                      'Payments (Filtered)',
+                                    )
+                                        : context.tr(
+                                      'إجمالي مدفوعاته',
+                                      'Total Payments',
+                                    ),
                                     style: TextStyle(
                                       fontFamily: 'Cairo',
                                       fontSize: 12,
@@ -1401,7 +1515,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                                     ),
                                   ),
                                   Text(
-                                    '${_formatMoney(totalReceipts)} ج',
+                                    '${context.fmtNum(_formatMoney(totalReceipts))} $shortCurrency',
                                     style: TextStyle(
                                       fontFamily: 'Cairo',
                                       fontWeight: FontWeight.bold,
@@ -1420,14 +1534,20 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text(
-                                'الرصيد المستحق الكلي:',
-                                style: TextStyle(
-                                  fontFamily: 'Cairo',
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 14,
+                              Flexible(
+                                child: Text(
+                                  context.tr(
+                                    'الرصيد المستحق الكلي:',
+                                    'Total Due Balance:',
+                                  ),
+                                  style: const TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14,
+                                  ),
                                 ),
                               ),
+                              const SizedBox(width: 8),
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 12,
@@ -1440,7 +1560,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: Text(
-                                  '${_formatMoney(currentBal)} ج.م',
+                                  '${context.fmtNum(_formatMoney(currentBal))} $currency',
                                   style: TextStyle(
                                     fontFamily: 'Cairo',
                                     fontWeight: FontWeight.bold,
@@ -1474,10 +1594,13 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                     );
                   }
                   if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-                    return const Center(
+                    return Center(
                       child: Text(
-                        'لا توجد حركات مسجلة',
-                        style: TextStyle(
+                        context.tr(
+                          'لا توجد حركات مسجلة',
+                          'No recorded transactions',
+                        ),
+                        style: const TextStyle(
                           fontFamily: 'Cairo',
                           color: Colors.grey,
                         ),
@@ -1531,10 +1654,13 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                   }).toList();
 
                   if (docs.isEmpty) {
-                    return const Center(
+                    return Center(
                       child: Text(
-                        'لا توجد حركات تطابق الفلتر',
-                        style: TextStyle(
+                        context.tr(
+                          'لا توجد حركات تطابق الفلتر',
+                          'No transactions match the filter',
+                        ),
+                        style: const TextStyle(
                           fontFamily: 'Cairo',
                           color: Colors.grey,
                         ),
@@ -1597,8 +1723,10 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                           ? Icons.phone_iphone
                           : Icons.storefront);
                       String sourceText = isOnline
-                          ? 'أونلاين'
-                          : (isTransfer ? 'تحويل مالي' : 'نقدي (الشركة)');
+                          ? context.tr('أونلاين', 'Online')
+                          : (isTransfer
+                          ? context.tr('تحويل مالي', 'Transfer')
+                          : context.tr('نقدي (الشركة)', 'Cash (POS)'));
 
                       return Container(
                         margin: const EdgeInsets.only(bottom: 12),
@@ -1638,17 +1766,25 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Row(
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 4,
+                                    crossAxisAlignment:
+                                    WrapCrossAlignment.center,
                                     children: [
                                       Text(
-                                        isReceipt ? 'سداد' : 'فاتورة مبيعات',
+                                        isReceipt
+                                            ? context.tr('سداد', 'Payment')
+                                            : context.tr(
+                                          'فاتورة مبيعات',
+                                          'Sales Invoice',
+                                        ),
                                         style: const TextStyle(
                                           fontFamily: 'Cairo',
                                           fontWeight: FontWeight.bold,
                                           fontSize: 13,
                                         ),
                                       ),
-                                      const SizedBox(width: 8),
                                       Container(
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 6,
@@ -1660,6 +1796,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                                           BorderRadius.circular(4),
                                         ),
                                         child: Row(
+                                          mainAxisSize: MainAxisSize.min,
                                           children: [
                                             Icon(
                                               sourceIcon,
@@ -1694,14 +1831,13 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    _formatDate(date),
+                                    _formatDate(context, date),
                                     style: const TextStyle(
                                       fontFamily: 'Cairo',
                                       fontSize: 10,
                                       color: Colors.grey,
                                     ),
                                   ),
-
                                   if (imageUrl != null) ...[
                                     const SizedBox(height: 8),
                                     InkWell(
@@ -1744,11 +1880,12 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                                 ],
                               ),
                             ),
+                            const SizedBox(width: 8),
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
                                 Text(
-                                  '${_formatMoney(amount)} ج',
+                                  '${context.fmtNum(_formatMoney(amount))} $shortCurrency',
                                   style: TextStyle(
                                     fontFamily: 'Cairo',
                                     fontWeight: FontWeight.bold,
@@ -1821,9 +1958,9 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
           backgroundColor: brandOrange,
           elevation: 2,
           icon: const Icon(Icons.add, color: Colors.white),
-          label: const Text(
-            'تسجيل سداد',
-            style: TextStyle(
+          label: Text(
+            context.tr('تسجيل سداد', 'Record Payment'),
+            style: const TextStyle(
               fontFamily: 'Cairo',
               fontWeight: FontWeight.bold,
               color: Colors.white,

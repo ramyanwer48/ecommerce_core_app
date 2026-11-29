@@ -1,40 +1,18 @@
 name: ecommerce_core_app
 description: "A new Flutter project."
-# The following line prevents the package from being accidentally published to
-# pub.dev using `flutter pub publish`. This is preferred for private packages.
-publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+publish_to: 'none'
 
-# The following defines the version and build number for your application.
-# A version number is three numbers separated by dots, like 1.2.43
-# followed by an optional build number separated by a +.
-# Both the version and the builder number may be overridden in flutter
-# build by specifying --build-name and --build-number, respectively.
-# In Android, build-name is used as versionName while build-number used as versionCode.
-# Read more about Android versioning at https://developer.android.com/studio/publish/versioning
-# In iOS, build-name is used as CFBundleShortVersionString while build-number is used as CFBundleVersion.
-# Read more about iOS versioning at
-# https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
-# In Windows, build-name is used as the major, minor, and patch parts
-# of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+1
+version: 1.0.6+6
 
 environment:
   sdk: ^3.13.2
 
-# Dependencies specify other packages that your package needs in order to work.
-# To automatically upgrade your package dependencies to the latest versions
-# consider running `flutter pub upgrade --major-versions`. Alternatively,
-# dependencies can be manually updated by changing the version numbers below to
-# the latest version available on pub.dev. To see which dependencies have newer
-# versions available, run `flutter pub outdated`.
 dependencies:
   flutter:
     sdk: flutter
-  # تأكد أن هذه السطور على نفس مستوى كلمة flutter
 
   image: ^4.1.7
 
-  # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
   flutter_bloc: ^9.1.1
   get_it: ^9.2.1
@@ -62,50 +40,34 @@ dependencies:
   file_picker: ^13.1.0
   image_cropper: ^12.2.1
   path_provider: ^2.1.6
-  flutter_contacts: ^1.1.9   # لفتح جهات الاتصال وسحب الرقم
+  flutter_contacts: ^1.1.9   # ط¸â€‍ط¸ظ¾ط·ع¾ط·آ­ ط·آ¬ط¸â€،ط·آ§ط·ع¾ ط·آ§ط¸â€‍ط·آ§ط·ع¾ط·آµط·آ§ط¸â€‍ ط¸ث†ط·آ³ط·آ­ط·آ¨ ط·آ§ط¸â€‍ط·آ±ط¸â€ڑط¸â€¦
   url_launcher: ^6.3.3
   mobile_scanner: ^5.1.1
-
+  google_sign_in: ^7.2.0
+  speech_to_text: ^7.5.0     # ط·ع¾ط·آ­ط¸ث†ط¸ظ¹ط¸â€‍ ط·آ§ط¸â€‍ط·آµط¸ث†ط·ع¾ ط·آ¥ط¸â€‍ط¸â€° ط¸â€ ط·آµ (ط·آ¹ط·آ±ط·آ¨ط¸ظ¹ ط¸ث†ط·آ¥ط¸â€ ط·آ¬ط¸â€‍ط¸ظ¹ط·آ²ط¸ظ¹)
+  flutter_tts: ^4.2.5        # ط¸â€ ط·آ·ط¸â€ڑ ط·آ±ط·آ¯ط¸ث†ط·آ¯ ط¸â€ ط·آ§ط·آµط·آ­ ط·آµط¸ث†ط·ع¾ط¸ظ¹ط·آ§ط¸â€¹ (ط·آ¹ط·آ±ط·آ¨ط¸ظ¹ ط¸ث†ط·آ¥ط¸â€ ط·آ¬ط¸â€‍ط¸ظ¹ط·آ²ط¸ظ¹ - ط·آ§ط·آ­ط·ع¾ط¸ظ¹ط·آ§ط·آ·ط¸ظ¹ ط¸â€¦ط·آ­ط¸â€‍ط¸ظ¹)
+  audioplayers: ^6.8.1       # ط·ع¾ط·آ´ط·ط›ط¸ظ¹ط¸â€‍ ط·آµط¸ث†ط·ع¾ ط¸â€ ط·آ§ط·آµط·آ­ ط·آ§ط¸â€‍ط·آ³ط·آ­ط·آ§ط·آ¨ط¸ظ¹ (Gemini TTS)
+  package_info_plus: ^10.2.2
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_native_splash: ^2.4.1
-
-  # The "flutter_lints" package below contains a set of recommended lints to
-  # encourage good coding practices. The lint set provided by the package is
-  # activated in the `analysis_options.yaml` file located at the root of your
-  # package. See that file for information about deactivating specific lint
-  # rules and activating additional ones.
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.14.4
 
-# For information on the generic Dart part of this file, see the
-# following page: https://dart.dev/tools/pub/pubspec
-
-# The following section is specific to Flutter packages.
-# The following section is specific to Flutter packages.
 flutter:
-
-  # The following line ensures that the Material Icons font is
-  # included with your application, so that you can use the icons in
-  # the material Icons class.
   uses-material-design: true
 
-  # 👈 إضافة مسار الصور هنا (تأكد من المسافات البادئة)
   assets:
     - assets/images/
+    - shorebird.yaml
 
-
-# إعدادات أداة تغيير الأيقونة
 flutter_launcher_icons:
   android: true
   ios: false
-  # 👈 تم تعديل المسار ليتطابق مع صورة الأيقونة الجديدة التي قمت بإنشائها
   image_path: "assets/images/RAMY_STORE_ERP_APP_ICON_1024x1024.png"
   min_sdk_android: 21
-
-  # (اختياري) إضافة خلفية بيضاء للأيقونة لدعم هواتف أندرويد الحديثة
   adaptive_icon_background: "#FFFFFF"
   adaptive_icon_foreground: "assets/images/RAMY_STORE_ERP_APP_ICON_1024x1024.png"
 

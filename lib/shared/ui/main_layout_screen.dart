@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -5,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../core/di/dependency_injection.dart';
+import '../../core/localization/locale_cubit.dart';
 import '../../features/home/ui/home_screen.dart';
 import '../../features/cart/ui/cart_screen.dart';
 import '../../features/profile/ui/profile_screen.dart';
@@ -12,10 +14,12 @@ import '../../features/profile/ui/orders_screen.dart';
 import '../../features/admin/ui/admin_dashboard_screen.dart';
 import '../../features/admin/ui/manage_products_screen.dart';
 import '../../features/admin/ui/admin_orders_screen.dart';
+import '../../features/admin/ui/staff_permissions_screen.dart';
 import '../../features/admin/logic/admin_orders_cubit.dart';
 import '../../features/cart/logic/cart_cubit.dart';
 import '../../features/cart/logic/cart_state.dart';
 import '../../features/purchases/ui/ai_purchase_screen.dart';
+import '../../features/profile/logic/order_cubit.dart';
 
 class MainLayoutScreen extends StatefulWidget {
   const MainLayoutScreen({super.key});
@@ -26,19 +30,32 @@ class MainLayoutScreen extends StatefulWidget {
 
 class _MainLayoutScreenState extends State<MainLayoutScreen> {
   int _currentIndex = 0;
-  bool _isAdmin = false;
+  bool _isUsersAdmin = false;
+  bool _isStaffSuperAdmin = false;
+  bool _hasStaffPermissions = false;
 
-  final Color appPrimaryNavy = const Color(0xFF0D1B2A); // 👈 لون الكحلي الخاص بهوية التطبيق
-  final Color appSecondaryColor = const Color(0xFFFF9F0A); // 👈 البرتقالي النشط
+  bool get _isAdmin => _isUsersAdmin || _isStaffSuperAdmin;
 
-  // مفاتيح ملاحة مستقلة لكل تاب عشان الشريط يفضل ثابت
+  StreamSubscription<DocumentSnapshot>? _staffRoleSubscription;
+
+  final Color appPrimaryNavy = const Color(0xFF0D1B2A);
+  final Color appSecondaryColor = const Color(0xFFFF9F0A);
+
   final List<GlobalKey<NavigatorState>> _adminNavKeys = List.generate(5, (_) => GlobalKey<NavigatorState>());
   final List<GlobalKey<NavigatorState>> _customerNavKeys = List.generate(4, (_) => GlobalKey<NavigatorState>());
+  final GlobalKey<NavigatorState> _staffTabNavKey = GlobalKey<NavigatorState>();
 
   @override
   void initState() {
     super.initState();
     _checkUserRole();
+    _listenToStaffRoles();
+  }
+
+  @override
+  void dispose() {
+    _staffRoleSubscription?.cancel();
+    super.dispose();
   }
 
   Future<void> _checkUserRole() async {
@@ -48,7 +65,7 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
         final doc = await FirebaseFirestore.instance.collection('users').doc(user.uid).get();
         if (doc.exists && doc.data()?['role'] == 'admin') {
           if (mounted) {
-            setState(() => _isAdmin = true);
+            setState(() => _isUsersAdmin = true);
           }
         }
       } catch (e) {
@@ -57,14 +74,61 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
     }
   }
 
-  final List<Widget> _customerScreens = [
+  void _listenToStaffRoles() {
+    final user = FirebaseAuth.instance.currentUser;
+    final email = user?.email;
+    if (email == null || email.isEmpty) return;
+
+    _staffRoleSubscription = FirebaseFirestore.instance
+        .collection('staff_roles')
+        .doc(email)
+        .snapshots()
+        .listen(
+          (doc) {
+        if (!mounted) return;
+        if (!doc.exists || doc.data() == null) {
+          setState(() {
+            _isStaffSuperAdmin = false;
+            _hasStaffPermissions = false;
+            if (!_isAdmin && _currentIndex >= 4) {
+              _currentIndex = 0;
+            }
+          });
+          return;
+        }
+
+        final data = doc.data()!;
+        final bool staffAdmin = data['isAdmin'] == true;
+        final List allowed = (data['allowedScreens'] ?? []) as List;
+
+        setState(() {
+          _isStaffSuperAdmin = staffAdmin;
+          _hasStaffPermissions = allowed.isNotEmpty;
+          final int activeLength = _isAdmin ? 5 : (_hasStaffPermissions ? 5 : 4);
+          if (_currentIndex >= activeLength) {
+            _currentIndex = 0;
+          }
+        });
+      },
+      onError: (e) {
+        debugPrint('Error listening to staff_roles: $e');
+      },
+    );
+  }
+
+  late final List<Widget> _customerScreens = [
     const HomeScreen(),
-    const OrdersScreen(),
+    BlocProvider(
+      create: (context) => getIt<OrderCubit>()..fetchOrders(),
+      child: const OrdersScreen(),
+    ),
     const CartScreen(),
     const ProfileScreen(),
   ];
 
-  final List<Widget> _adminScreens = [
+  late final Widget _staffPermissionsScreen = const StaffPermissionsScreen();
+
+  late final List<Widget> _adminScreens = [
     const HomeScreen(),
     const AiPurchaseScreen(),
     const AdminDashboardScreen(),
@@ -75,19 +139,48 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
     ),
   ];
 
+  List<GlobalKey<NavigatorState>> get _activeNavKeys {
+    if (_isAdmin) return _adminNavKeys;
+    if (_hasStaffPermissions) {
+      return [
+        _customerNavKeys[0],
+        _customerNavKeys[1],
+        _customerNavKeys[2],
+        _staffTabNavKey,
+        _customerNavKeys[3],
+      ];
+    }
+    return _customerNavKeys;
+  }
+
+  List<Widget> get _activeScreens {
+    if (_isAdmin) return _adminScreens;
+    if (_hasStaffPermissions) {
+      return [
+        _customerScreens[0],
+        _customerScreens[1],
+        _customerScreens[2],
+        _staffPermissionsScreen,
+        _customerScreens[3],
+      ];
+    }
+    return _customerScreens;
+  }
+
   void _onItemTapped(int index) {
     HapticFeedback.selectionClick();
+    final currentNavKeys = _activeNavKeys;
+
     if (_currentIndex == index) {
-      final currentNavKey = _isAdmin ? _adminNavKeys[index] : _customerNavKeys[index];
-      currentNavKey.currentState?.popUntil((route) => route.isFirst);
+      currentNavKeys[index].currentState?.popUntil((route) => route.isFirst);
     } else {
       setState(() => _currentIndex = index);
     }
   }
 
-  Widget _buildOffstageNavigator(int index, Widget screen, GlobalKey<NavigatorState> key) {
+  Widget _buildOffstageNavigator(int index, int safeCurrentIndex, Widget screen, GlobalKey<NavigatorState> key) {
     return Offstage(
-      offstage: _currentIndex != index,
+      offstage: safeCurrentIndex != index,
       child: Navigator(
         key: key,
         onGenerateRoute: (routeSettings) {
@@ -97,7 +190,7 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
     );
   }
 
-  Widget _buildCartIconWithBadge(bool isActive) {
+  Widget _buildCartIconWithBadge(bool isActive, bool isArabic) {
     return BlocBuilder<CartCubit, CartState>(
       builder: (context, state) {
         int badgeCount = 0;
@@ -115,7 +208,7 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
                   decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
                   constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
                   child: Text(
-                    badgeCount.toString().replaceAllMapped(RegExp(r'[0-9]'), (match) => String.fromCharCode(match.group(0)!.codeUnitAt(0) + 1584)),
+                    AppLanguageHelper.formatNumbers(badgeCount.toString(), isArabic),
                     style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
                     textAlign: TextAlign.center,
                   ),
@@ -129,20 +222,23 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final currentNavKeys = _isAdmin ? _adminNavKeys : _customerNavKeys;
-    final currentScreens = _isAdmin ? _adminScreens : _customerScreens;
+    final bool isArabic = context.isArabic;
+    final currentNavKeys = _activeNavKeys;
+    final currentScreens = _activeScreens;
+
+    final int safeIndex = _currentIndex >= currentScreens.length ? 0 : _currentIndex;
 
     return PopScope(
       canPop: false,
       onPopInvoked: (didPop) async {
         if (didPop) return;
 
-        final currentNavigator = currentNavKeys[_currentIndex].currentState;
+        final currentNavigator = currentNavKeys[safeIndex].currentState;
 
         if (currentNavigator != null && currentNavigator.canPop()) {
           currentNavigator.pop();
         } else {
-          if (_currentIndex != 0) {
+          if (safeIndex != 0) {
             setState(() => _currentIndex = 0);
           } else {
             SystemNavigator.pop();
@@ -150,12 +246,12 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
         }
       },
       child: Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: context.appDirection,
         child: Scaffold(
           backgroundColor: const Color(0xFFF8F9FA),
           body: Stack(
             children: List.generate(currentScreens.length, (index) {
-              return _buildOffstageNavigator(index, currentScreens[index], currentNavKeys[index]);
+              return _buildOffstageNavigator(index, safeIndex, currentScreens[index], currentNavKeys[index]);
             }),
           ),
           bottomNavigationBar: Container(
@@ -169,27 +265,32 @@ class _MainLayoutScreenState extends State<MainLayoutScreen> {
               ],
             ),
             child: BottomNavigationBar(
-              currentIndex: _currentIndex,
+              currentIndex: safeIndex,
               onTap: _onItemTapped,
-              backgroundColor: appPrimaryNavy, // 👈 خلفية كحلي فخمة متوافقة مع الهوية
-              selectedItemColor: appSecondaryColor, // 👈 لون العنصر النشط (برتقالي)
-              unselectedItemColor: Colors.white70, // 👈 لون العناصر غير النشطة واضحة فوق الكحلي
+              backgroundColor: appPrimaryNavy,
+              selectedItemColor: appSecondaryColor,
+              unselectedItemColor: Colors.white70,
               selectedLabelStyle: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 11),
               unselectedLabelStyle: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.normal, fontSize: 10),
               type: BottomNavigationBarType.fixed,
               items: _isAdmin
                   ? [
-                const BottomNavigationBarItem(icon: Icon(Icons.storefront_rounded), label: 'المتجر'),
-                const BottomNavigationBarItem(icon: Icon(Icons.document_scanner_rounded), label: 'فاتورة AI ✨'),
-                const BottomNavigationBarItem(icon: Icon(Icons.dashboard_rounded), label: 'اللوحة'),
-                const BottomNavigationBarItem(icon: Icon(Icons.inventory_2_rounded), label: 'المخزون'),
-                const BottomNavigationBarItem(icon: Icon(Icons.local_shipping_rounded), label: 'الطلبات'),
+                BottomNavigationBarItem(icon: const Icon(Icons.storefront_rounded), label: context.tr('المتجر', 'Store')),
+                BottomNavigationBarItem(icon: const Icon(Icons.document_scanner_rounded), label: context.tr('فاتورة AI ✨', 'AI Invoice ✨')),
+                BottomNavigationBarItem(icon: const Icon(Icons.dashboard_rounded), label: context.tr('اللوحة', 'Dashboard')),
+                BottomNavigationBarItem(icon: const Icon(Icons.inventory_2_rounded), label: context.tr('المخزون', 'Inventory')),
+                BottomNavigationBarItem(icon: const Icon(Icons.local_shipping_rounded), label: context.tr('الطلبات', 'Orders')),
               ]
                   : [
-                const BottomNavigationBarItem(icon: Icon(Icons.home_rounded), label: 'الرئيسية'),
-                const BottomNavigationBarItem(icon: Icon(Icons.local_shipping_rounded), label: 'طلباتي'),
-                BottomNavigationBarItem(icon: _buildCartIconWithBadge(_currentIndex == 2), label: 'السلة'),
-                const BottomNavigationBarItem(icon: Icon(Icons.person_rounded), label: 'حسابي'),
+                BottomNavigationBarItem(icon: const Icon(Icons.home_rounded), label: context.tr('الرئيسية', 'Home')),
+                BottomNavigationBarItem(icon: const Icon(Icons.local_shipping_rounded), label: context.tr('طلباتي', 'Orders')),
+                BottomNavigationBarItem(icon: _buildCartIconWithBadge(safeIndex == 2, isArabic), label: context.tr('السلة', 'Cart')),
+                if (_hasStaffPermissions)
+                  BottomNavigationBarItem(
+                    icon: const Icon(Icons.admin_panel_settings_rounded),
+                    label: context.tr('صلاحياتي', 'Access'),
+                  ),
+                BottomNavigationBarItem(icon: const Icon(Icons.person_rounded), label: context.tr('حسابي', 'Profile')),
               ],
             ),
           ),

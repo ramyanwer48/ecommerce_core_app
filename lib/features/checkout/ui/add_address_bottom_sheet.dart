@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../../core/localization/locale_cubit.dart';
 import '../data/models/address_model.dart';
 import '../logic/address_cubit.dart';
 
@@ -33,7 +34,56 @@ class _AddAddressBottomSheetState extends State<AddAddressBottomSheet> {
     'قنا', 'الأقصر', 'أسوان', 'البحر الأحمر', 'الوادي الجديد', 'مطروح'
   ];
 
+  final Map<String, String> _governoratesEn = const {
+    'القاهرة': 'Cairo',
+    'الجيزة': 'Giza',
+    'الإسكندرية': 'Alexandria',
+    'الشرقية': 'Sharqia',
+    'الدقهلية': 'Dakahlia',
+    'القليوبية': 'Qalyubia',
+    'المنوفية': 'Monufia',
+    'الغربية': 'Gharbia',
+    'البحيرة': 'Beheira',
+    'كفر الشيخ': 'Kafr El Sheikh',
+    'دمياط': 'Damietta',
+    'الإسماعيلية': 'Ismailia',
+    'بورسعيد': 'Port Said',
+    'السويس': 'Suez',
+    'شمال سيناء': 'North Sinai',
+    'جنوب سيناء': 'South Sinai',
+    'الفيوم': 'Fayoum',
+    'بني سويف': 'Beni Suef',
+    'المنيا': 'Minya',
+    'أسيوط': 'Assiut',
+    'سوهاج': 'Sohag',
+    'قنا': 'Qena',
+    'الأقصر': 'Luxor',
+    'أسوان': 'Aswan',
+    'البحر الأحمر': 'Red Sea',
+    'الوادي الجديد': 'New Valley',
+    'مطروح': 'Matrouh',
+  };
+
   final List<String> _titleOptions = ['المنزل', 'العمل', 'أخرى'];
+
+  String _getTitleLabel(String arTitle, bool isArabic) {
+    if (isArabic) return arTitle;
+    switch (arTitle) {
+      case 'المنزل':
+        return 'Home';
+      case 'العمل':
+        return 'Work';
+      case 'أخرى':
+        return 'Other';
+      default:
+        return arTitle;
+    }
+  }
+
+  String _getGovernorateLabel(String arCity, bool isArabic) {
+    if (isArabic) return arCity;
+    return _governoratesEn[arCity] ?? arCity;
+  }
 
   @override
   void dispose() {
@@ -63,8 +113,7 @@ class _AddAddressBottomSheetState extends State<AddAddressBottomSheet> {
     }
   }
 
-  // 🚀 تصميم أزرار الاختيار السريعة (بديل الـ Dropdown السخيف لنوع العنوان)
-  Widget _buildTitleChips() {
+  Widget _buildTitleChips(bool isArabic) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 20),
       child: Column(
@@ -74,7 +123,10 @@ class _AddAddressBottomSheetState extends State<AddAddressBottomSheet> {
             children: [
               Icon(Icons.bookmark_border_rounded, color: brandOrange, size: 20),
               const SizedBox(width: 8),
-              const Text('نوع العنوان:', style: TextStyle(fontFamily: 'Cairo', fontSize: 14, fontWeight: FontWeight.bold)),
+              Text(
+                isArabic ? 'نوع العنوان:' : 'Address Type:',
+                style: const TextStyle(fontFamily: 'Cairo', fontSize: 14, fontWeight: FontWeight.bold),
+              ),
             ],
           ),
           const SizedBox(height: 12),
@@ -98,7 +150,7 @@ class _AddAddressBottomSheetState extends State<AddAddressBottomSheet> {
                     ),
                     child: Center(
                       child: Text(
-                        title,
+                        _getTitleLabel(title, isArabic),
                         style: TextStyle(
                           fontFamily: 'Cairo',
                           fontWeight: FontWeight.bold,
@@ -149,8 +201,8 @@ class _AddAddressBottomSheetState extends State<AddAddressBottomSheet> {
     );
   }
 
-  // 🚀 تعديل القائمة المنسدلة لضمان محاذاة المحافظات لليمين
   Widget _buildDropdownField({
+    required bool isArabic,
     required String label,
     required IconData icon,
     required String? value,
@@ -162,7 +214,7 @@ class _AddAddressBottomSheetState extends State<AddAddressBottomSheet> {
       padding: const EdgeInsets.only(bottom: 16),
       child: DropdownButtonFormField<String>(
         value: value,
-        isExpanded: true, // 👈 دي اللي بتسمح للنص يروح يمين براحته
+        isExpanded: true,
         icon: const Icon(Icons.arrow_drop_down_rounded, color: Colors.grey),
         style: const TextStyle(fontFamily: 'Cairo', fontSize: 14, fontWeight: FontWeight.bold, color: Colors.black87),
         decoration: InputDecoration(
@@ -180,8 +232,11 @@ class _AddAddressBottomSheetState extends State<AddAddressBottomSheet> {
         items: items.map((String item) {
           return DropdownMenuItem<String>(
             value: item,
-            alignment: Alignment.centerRight, // 👈 هنا بنجبر النص إنه يبدأ من اليمين
-            child: Text(item, style: const TextStyle(fontFamily: 'Cairo', fontSize: 14)),
+            alignment: isArabic ? Alignment.centerRight : Alignment.centerLeft,
+            child: Text(
+              _getGovernorateLabel(item, isArabic),
+              style: const TextStyle(fontFamily: 'Cairo', fontSize: 14),
+            ),
           );
         }).toList(),
         onChanged: onChanged,
@@ -192,8 +247,10 @@ class _AddAddressBottomSheetState extends State<AddAddressBottomSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
+
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: AnimatedPadding(
         padding: EdgeInsets.only(
           bottom: MediaQuery.of(context).viewInsets.bottom,
@@ -231,7 +288,7 @@ class _AddAddressBottomSheetState extends State<AddAddressBottomSheet> {
                       ),
                       const SizedBox(width: 12),
                       Text(
-                        'إضافة عنوان توصيل',
+                        context.tr('إضافة عنوان توصيل', 'Add Delivery Address'),
                         style: TextStyle(fontFamily: 'Cairo', fontSize: 18, fontWeight: FontWeight.bold, color: primaryNavy),
                       ),
                       const Spacer(),
@@ -246,42 +303,49 @@ class _AddAddressBottomSheetState extends State<AddAddressBottomSheet> {
                   ),
                   const SizedBox(height: 20),
 
-                  // 🚀 1. تم تغيير الدروب بوكس بتاع نوع العنوان لأزرار سريعة شيك جداً
-                  _buildTitleChips(),
+                  _buildTitleChips(isArabic),
 
                   _buildTextField(
                     controller: _fullNameController,
-                    label: 'الاسم الكامل للمستلم',
+                    label: context.tr('الاسم الكامل للمستلم', 'Recipient Full Name'),
                     icon: Icons.person_outline_rounded,
-                    validator: (v) => v == null || v.trim().isEmpty ? 'يرجى إدخال اسم المستلم' : null,
+                    validator: (v) => v == null || v.trim().isEmpty
+                        ? context.trRead('يرجى إدخال اسم المستلم', 'Please enter recipient name')
+                        : null,
                   ),
 
                   _buildTextField(
                     controller: _phoneController,
-                    label: 'رقم هاتف التواصل',
+                    label: context.tr('رقم هاتف التواصل', 'Contact Phone Number'),
                     icon: Icons.phone_android_rounded,
                     keyboardType: TextInputType.phone,
-                    validator: (v) => v == null || v.trim().length < 10 ? 'يرجى إدخال رقم هاتف صحيح' : null,
+                    validator: (v) => v == null || v.trim().length < 10
+                        ? context.trRead('يرجى إدخال رقم هاتف صحيح', 'Please enter a valid phone number')
+                        : null,
                   ),
 
-                  // 🚀 2. المحافظات اتظبطت وبقت لليمين 100%
                   _buildDropdownField(
-                    label: 'المدينة / المحافظة',
+                    isArabic: isArabic,
+                    label: context.tr('المدينة / المحافظة', 'City / Governorate'),
                     icon: Icons.location_city_rounded,
                     value: _selectedCity,
                     items: _egyptGovernorates,
                     onChanged: (val) {
                       setState(() => _selectedCity = val);
                     },
-                    validator: (v) => v == null || v.isEmpty ? 'يرجى اختيار المحافظة' : null,
+                    validator: (v) => v == null || v.isEmpty
+                        ? context.trRead('يرجى اختيار المحافظة', 'Please select a governorate')
+                        : null,
                   ),
 
                   _buildTextField(
                     controller: _streetController,
-                    label: 'تفاصيل العنوان (الشارع، العمارة، الطابق)',
+                    label: context.tr('تفاصيل العنوان (الشارع، العمارة، الطابق)', 'Address Details (Street, Building, Floor)'),
                     icon: Icons.home_work_outlined,
                     maxLines: 2,
-                    validator: (v) => v == null || v.trim().isEmpty ? 'يرجى إدخال تفاصيل العنوان' : null,
+                    validator: (v) => v == null || v.trim().isEmpty
+                        ? context.trRead('يرجى إدخال تفاصيل العنوان', 'Please enter address details')
+                        : null,
                   ),
 
                   Container(
@@ -292,7 +356,10 @@ class _AddAddressBottomSheetState extends State<AddAddressBottomSheet> {
                       border: Border.all(color: Colors.grey.shade200),
                     ),
                     child: CheckboxListTile(
-                      title: const Text('تعيين كعنوان استلام افتراضي', style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.bold)),
+                      title: Text(
+                        context.tr('تعيين كعنوان استلام افتراضي', 'Set as default delivery address'),
+                        style: const TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.bold),
+                      ),
                       value: _isDefault,
                       activeColor: brandOrange,
                       checkColor: Colors.white,
@@ -309,9 +376,9 @@ class _AddAddressBottomSheetState extends State<AddAddressBottomSheet> {
                       elevation: 0,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    child: const Text(
-                      'حفظ العنوان وإضافته',
-                      style: TextStyle(fontFamily: 'Cairo', color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                    child: Text(
+                      context.tr('حفظ العنوان وإضافته', 'Save & Add Address'),
+                      style: const TextStyle(fontFamily: 'Cairo', color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
                     ),
                   ),
                   const SizedBox(height: 16),

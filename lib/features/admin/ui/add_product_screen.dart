@@ -8,7 +8,8 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:go_router/go_router.dart';
 import 'package:firebase_storage/firebase_storage.dart';
-import 'package:mobile_scanner/mobile_scanner.dart'; // 👈 ضرورية لعمل الكاميرا
+import 'package:mobile_scanner/mobile_scanner.dart';
+import '../../../core/localization/locale_cubit.dart';
 import '../logic/add_product_cubit.dart';
 import '../logic/add_product_state.dart';
 import 'widgets/google_image_picker_dialog.dart';
@@ -27,18 +28,18 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
   final _nameController = TextEditingController();
   final _priceController = TextEditingController();
-  final _barcodeController = TextEditingController(); // 👈 إضافة متغير الباركود
+  final _barcodeController = TextEditingController();
   final _descController = TextEditingController();
   final _variationsController = TextEditingController();
 
   final _nameFocus = FocusNode();
   final _priceFocus = FocusNode();
-  final _barcodeFocus = FocusNode(); // 👈 إضافة Focus الباركود
+  final _barcodeFocus = FocusNode();
   final _descFocus = FocusNode();
   final _variationsFocus = FocusNode();
 
-  final Color appPrimaryColor = const Color(0xFF0B1E3F);
-  final Color appSecondaryColor = const Color(0xFFFF9F0A);
+  final Color appPrimaryColor = const Color(0xFF0B1E3F); // الكحلي
+  final Color appSecondaryColor = const Color(0xFFFF9F0A); // البرتقالي
 
   String? _selectedMainCategory;
   String? _selectedSubCategory;
@@ -62,8 +63,12 @@ class _AddProductScreenState extends State<AddProductScreen> {
     if (widget.productData != null) {
       final data = widget.productData!;
       _nameController.text = data['name'] ?? '';
-      _priceController.text = (data['price'] ?? 0).toString();
-      _barcodeController.text = data['barcode'] ?? ''; // 👈 جلب الباركود إذا كان مسجلاً سابقاً
+
+      // تطبيق تنسيق السعر الذكي
+      double price = (data['price'] ?? 0).toDouble();
+      _priceController.text = _formatPrice(price);
+
+      _barcodeController.text = data['barcode'] ?? '';
       _descController.text = data['description'] ?? '';
       _variationsController.text = (data['variations'] as List<dynamic>?)?.join(', ') ?? '';
 
@@ -88,22 +93,152 @@ class _AddProductScreenState extends State<AddProductScreen> {
     }
   }
 
+  String _formatPrice(num price) {
+    if (price % 1 == 0) {
+      return price.toInt().toString();
+    }
+    return price.toString();
+  }
+
   @override
   void dispose() {
     _nameController.dispose();
     _priceController.dispose();
-    _barcodeController.dispose(); // 👈
+    _barcodeController.dispose();
     _descController.dispose();
     _variationsController.dispose();
     _nameFocus.dispose();
     _priceFocus.dispose();
-    _barcodeFocus.dispose(); // 👈
+    _barcodeFocus.dispose();
     _descFocus.dispose();
     _variationsFocus.dispose();
     super.dispose();
   }
 
-  // 🚀 دالة تشغيل الكاميرا ومسح الباركود
+  // 🌟 رسالة النجاح في منتصف الشاشة بهوية التطبيق
+  void _showSuccessCenterDialog(String message) {
+    final bool isArabic = context.isArabicRead;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => Directionality(
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+        child: Dialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          backgroundColor: Colors.white,
+          child: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: appSecondaryColor.withOpacity(0.15),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(Icons.check_circle_rounded, color: appSecondaryColor, size: 60),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  isArabic ? 'تم بنجاح' : 'Success',
+                  style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 22, color: appPrimaryColor),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.bold, color: appPrimaryColor.withOpacity(0.8)),
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: appPrimaryColor,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      elevation: 0,
+                    ),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      if (mounted) context.pop();
+                    },
+                    child: Text(
+                      isArabic ? 'حسناً' : 'OK',
+                      style: const TextStyle(fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                    ),
+                  ),
+                )
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // 🌟 رسالة الخطأ في منتصف الشاشة
+  void _showErrorCenterDialog(String message) {
+    final bool isArabic = context.isArabicRead;
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => Directionality(
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+        child: Dialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          backgroundColor: Colors.white,
+          child: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.red.withOpacity(0.1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.error_outline_rounded, color: Colors.red, size: 60),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  isArabic ? 'تنبيه' : 'Notice',
+                  style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 22, color: appPrimaryColor),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontFamily: 'Cairo', fontSize: 15, fontWeight: FontWeight.bold, color: Colors.black87),
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.grey.shade200,
+                      foregroundColor: appPrimaryColor,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      elevation: 0,
+                    ),
+                    onPressed: () => Navigator.pop(ctx),
+                    child: Text(
+                      isArabic ? 'إغلاق' : 'Close',
+                      style: const TextStyle(fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                )
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _scanProductBarcode() async {
     FocusManager.instance.primaryFocus?.unfocus();
     String? res = await Navigator.push<String>(
@@ -115,10 +250,6 @@ class _AddProductScreenState extends State<AddProductScreen> {
       setState(() {
         _barcodeController.text = res;
       });
-      // إشعار نجاح
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم قراءة الباركود بنجاح!', style: TextStyle(fontFamily: 'Cairo')), backgroundColor: Colors.green),
-      );
     }
   }
 
@@ -144,11 +275,14 @@ class _AddProductScreenState extends State<AddProductScreen> {
   }
 
   void _onSearchImagePressed() async {
+    final bool isArabic = context.isArabicRead;
     String productName = _nameController.text.trim();
 
     if (productName.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('برجاء كتابة اسم المنتج أولاً للبحث عن صوره!', style: TextStyle(fontFamily: 'Cairo')), backgroundColor: Colors.orange),
+      _showErrorCenterDialog(
+        isArabic
+            ? 'برجاء كتابة اسم المنتج أولاً للبحث عن صوره'
+            : 'Please enter the product name first to search for images',
       );
       return;
     }
@@ -178,30 +312,37 @@ class _AddProductScreenState extends State<AddProductScreen> {
             }
           });
         }
-
         setState(() => _isDownloadingGoogleImage = false);
-
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('تم جلب ${selectedImageUrls.length} صور بنجاح! ✅', style: const TextStyle(fontFamily: 'Cairo')), backgroundColor: Colors.green),
-          );
-        }
       } catch (e) {
         setState(() => _isDownloadingGoogleImage = false);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('حدث خطأ أثناء معالجة الصور: $e', style: const TextStyle(fontFamily: 'Cairo')), backgroundColor: Colors.red),
+          _showErrorCenterDialog(
+            isArabic ? 'حدث خطأ أثناء معالجة الصور' : 'An error occurred while processing images',
           );
         }
       }
     }
   }
 
+  // التحديث المباشر للمنتج (في وضع التعديل)
   Future<void> _updateProductDirectly() async {
-    if (!_formKey.currentState!.validate()) return;
-    bool hasAnyImage = _selectedImage != null || (_existingMainImageUrl != null && _existingMainImageUrl!.isNotEmpty) || _extraImages.isNotEmpty || _existingExtraImageUrls.isNotEmpty;
+    final bool isArabic = context.isArabicRead;
+    if (!_formKey.currentState!.validate()) {
+      _showErrorCenterDialog(
+        isArabic
+            ? 'برجاء إكمال الحقول المطلوبة بشكل صحيح'
+            : 'Please complete all required fields correctly',
+      );
+      return;
+    }
+    bool hasAnyImage = _selectedImage != null ||
+        (_existingMainImageUrl != null && _existingMainImageUrl!.isNotEmpty) ||
+        _extraImages.isNotEmpty ||
+        _existingExtraImageUrls.isNotEmpty;
     if (!hasAnyImage) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('الصورة الرئيسية إلزامية', style: TextStyle(fontFamily: 'Cairo')), backgroundColor: Colors.red));
+      _showErrorCenterDialog(
+        isArabic ? 'الصورة الرئيسية إلزامية' : 'Main image is required',
+      );
       return;
     }
 
@@ -210,22 +351,27 @@ class _AddProductScreenState extends State<AddProductScreen> {
     try {
       String? finalMainImageUrl = _existingMainImageUrl;
       List<String> finalExtraUrls = List.from(_existingExtraImageUrls);
+      List<Future<String>> uploadTasks = [];
 
       if (_selectedImage != null) {
-        final ref = FirebaseStorage.instance.ref().child('products_images/${DateTime.now().millisecondsSinceEpoch}_main.jpg');
-        await ref.putFile(_selectedImage!);
-        finalMainImageUrl = await ref.getDownloadURL();
+        uploadTasks.add(_uploadImage(_selectedImage!, 'main'));
       }
-
       for (var file in _extraImages) {
-        final ref = FirebaseStorage.instance.ref().child('products_images/${DateTime.now().millisecondsSinceEpoch}_${file.path.split('/').last}');
-        await ref.putFile(file);
-        final url = await ref.getDownloadURL();
-        finalExtraUrls.add(url);
+        uploadTasks.add(_uploadImage(file, 'extra'));
       }
 
-      List<String> variationsList = _variationsController.text.isNotEmpty ? _variationsController.text.split(',').map((e) => e.trim()).toList() : [];
+      if (uploadTasks.isNotEmpty) {
+        List<String> uploadedUrls = await Future.wait(uploadTasks);
+        if (_selectedImage != null) {
+          finalMainImageUrl = uploadedUrls.first;
+          uploadedUrls.removeAt(0);
+        }
+        finalExtraUrls.addAll(uploadedUrls);
+      }
 
+      List<String> variationsList = _variationsController.text.isNotEmpty
+          ? _variationsController.text.split(',').map((e) => e.trim()).toList()
+          : [];
       List<String> allImages = [];
       if (finalMainImageUrl != null && finalMainImageUrl.isNotEmpty) {
         allImages.add(finalMainImageUrl);
@@ -239,7 +385,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
       await FirebaseFirestore.instance.collection('products').doc(widget.productData!['id']).update({
         'name': _nameController.text.trim(),
         'price': double.tryParse(_priceController.text) ?? 0,
-        'barcode': _barcodeController.text.trim(), // 👈 حفظ الباركود في التعديل
+        'barcode': _barcodeController.text.trim(),
         'category': _selectedMainCategory,
         'subCategory': _selectedSubCategory,
         'description': _descController.text.trim(),
@@ -251,25 +397,38 @@ class _AddProductScreenState extends State<AddProductScreen> {
       });
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تحديث البيانات بنجاح! ✅', style: TextStyle(fontFamily: 'Cairo')), backgroundColor: Colors.green));
-        context.pop();
+        _showSuccessCenterDialog(
+          isArabic ? 'تم تحديث بيانات المنتج بنجاح' : 'Product updated successfully',
+        );
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ: $e', style: const TextStyle(fontFamily: 'Cairo')), backgroundColor: Colors.red));
+      if (mounted) {
+        _showErrorCenterDialog(
+          isArabic ? 'حدث خطأ أثناء التحديث' : 'An error occurred while updating',
+        );
+      }
     } finally {
       if (mounted) setState(() => _isUpdating = false);
     }
   }
 
-  void _showCategorySheet(String title, List<String> items, String? selectedItem, Function(String) onSelect) {
-    FocusManager.instance.primaryFocus?.unfocus();
+  Future<String> _uploadImage(File file, String suffix) async {
+    final ref = FirebaseStorage.instance.ref().child(
+      'products_images/${DateTime.now().millisecondsSinceEpoch}_${file.path.split('/').last}_$suffix.jpg',
+    );
+    await ref.putFile(file);
+    return await ref.getDownloadURL();
+  }
 
+  void _showCategorySheet(String title, List<String> items, String? selectedItem, Function(String) onSelect) {
+    final bool isArabic = context.isArabicRead;
+    FocusManager.instance.primaryFocus?.unfocus();
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Container(
           padding: const EdgeInsets.only(top: 16, left: 16, right: 16, bottom: 40),
           decoration: const BoxDecoration(
@@ -285,7 +444,13 @@ class _AddProductScreenState extends State<AddProductScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const SizedBox(width: 48),
-                  Text(title, style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18, color: appPrimaryColor)),
+                  Expanded(
+                    child: Text(
+                      title,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18, color: appPrimaryColor),
+                    ),
+                  ),
                   IconButton(
                     icon: const Icon(Icons.close_rounded, color: Colors.grey, size: 28),
                     onPressed: () => Navigator.pop(ctx),
@@ -310,7 +475,14 @@ class _AddProductScreenState extends State<AddProductScreen> {
                       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       tileColor: isSelected ? appSecondaryColor.withOpacity(0.1) : Colors.transparent,
-                      title: Text(item, style: TextStyle(fontFamily: 'Cairo', fontWeight: isSelected ? FontWeight.bold : FontWeight.w600, color: isSelected ? appSecondaryColor : Colors.black87)),
+                      title: Text(
+                        item,
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                          color: isSelected ? appSecondaryColor : Colors.black87,
+                        ),
+                      ),
                       trailing: isSelected ? Icon(Icons.check_circle_rounded, color: appSecondaryColor) : null,
                     );
                   },
@@ -331,7 +503,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
         const SizedBox(height: 8),
         FormField<String>(
           initialValue: value,
-          validator: (val) => value == null ? 'مطلوب' : null,
+          validator: (val) => value == null ? context.trRead('مطلوب', 'Required') : null,
           builder: (FormFieldState<String> state) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -348,14 +520,25 @@ class _AddProductScreenState extends State<AddProductScreen> {
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                          color: state.hasError ? Colors.red : (value != null ? appSecondaryColor : Colors.grey.shade300),
-                          width: state.hasError || value != null ? 1.5 : 1.0
+                        color: state.hasError ? Colors.red : (value != null ? appSecondaryColor : Colors.grey.shade300),
+                        width: state.hasError || value != null ? 1.5 : 1.0,
                       ),
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Expanded(child: Text(value ?? hint, style: TextStyle(fontFamily: 'Cairo', fontWeight: value != null ? FontWeight.bold : FontWeight.w600, color: value != null ? appPrimaryColor : Colors.grey.shade500, fontSize: 14), overflow: TextOverflow.ellipsis)),
+                        Expanded(
+                          child: Text(
+                            value ?? hint,
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontWeight: value != null ? FontWeight.bold : FontWeight.w600,
+                              color: value != null ? appPrimaryColor : Colors.grey.shade500,
+                              fontSize: 14,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                         Icon(Icons.keyboard_arrow_down_rounded, color: value != null ? appSecondaryColor : Colors.grey.shade400),
                       ],
                     ),
@@ -363,8 +546,11 @@ class _AddProductScreenState extends State<AddProductScreen> {
                 ),
                 if (state.hasError)
                   Padding(
-                    padding: const EdgeInsets.only(top: 6, right: 12),
-                    child: Text(state.errorText!, style: TextStyle(color: Colors.red.shade700, fontSize: 11, fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+                    padding: const EdgeInsetsDirectional.only(top: 6, start: 12),
+                    child: Text(
+                      state.errorText!,
+                      style: TextStyle(color: Colors.red.shade700, fontSize: 11, fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+                    ),
                   )
               ],
             );
@@ -374,14 +560,13 @@ class _AddProductScreenState extends State<AddProductScreen> {
     );
   }
 
-  // 🚀 تعديل الدالة لتقبل suffixIcon
   Widget _buildModernTextField({
     required TextEditingController controller,
     required FocusNode focusNode,
     required String label,
     IconData? icon,
     Color? iconColor,
-    Widget? suffixIcon, // 👈 التعديل هنا
+    Widget? suffixIcon,
     TextInputType keyboardType = TextInputType.text,
     TextInputAction textInputAction = TextInputAction.next,
     int maxLines = 1,
@@ -405,7 +590,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
           helperStyle: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.red.shade700, fontWeight: FontWeight.bold),
           labelStyle: TextStyle(fontFamily: 'Cairo', fontSize: 13, color: Colors.grey.shade600),
           prefixIcon: icon != null ? Icon(icon, color: iconColor ?? appSecondaryColor, size: 22) : null,
-          suffixIcon: suffixIcon, // 👈 إضافتها في الديكور
+          suffixIcon: suffixIcon,
           filled: true,
           fillColor: Colors.white,
           contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
@@ -420,305 +605,423 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
     final bool isEditMode = widget.productData != null;
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FA),
         appBar: AppBar(
           automaticallyImplyLeading: false,
-          title: Text(isEditMode ? 'تعديل بيانات المنتج' : 'إضافة منتج للكتالوج', style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 18)),
+          leading: !isArabic
+              ? IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
+            onPressed: () => Navigator.pop(context),
+          )
+              : null,
+          title: Text(
+            isEditMode
+                ? context.tr('تعديل بيانات المنتج', 'Edit Product')
+                : context.tr('إضافة منتج للكتالوج', 'Add Product to Catalog'),
+            style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 18),
+          ),
           backgroundColor: appPrimaryColor,
           foregroundColor: Colors.white,
           centerTitle: true,
           elevation: 0,
-          actions: [
-            Directionality(
-              textDirection: TextDirection.ltr,
-              child: IconButton(
-                icon: const Icon(Icons.arrow_back, color: Colors.white),
-                onPressed: () {
-                  HapticFeedback.lightImpact();
-                  if (Navigator.canPop(context)) Navigator.pop(context);
-                },
-              ),
+          actions: isArabic
+              ? [
+            IconButton(
+              icon: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 20),
+              onPressed: () => Navigator.pop(context),
             ),
             const SizedBox(width: 8),
-          ],
+          ]
+              : null,
         ),
         body: GestureDetector(
           onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
           child: Form(
             key: _formKey,
-            child: CustomScrollView(
-              physics: const BouncingScrollPhysics(),
-              slivers: [
-                SliverPadding(
-                  padding: const EdgeInsets.all(20),
-                  sliver: SliverList(
-                    delegate: SliverChildListDelegate([
-                      Row(
-                        children: [
-                          Icon(Icons.image_outlined, color: appPrimaryColor, size: 20),
-                          const SizedBox(width: 8),
-                          Text('الصورة الرئيسية للمنتج', style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: appPrimaryColor, fontSize: 15)),
-                          const Text(' *', style: TextStyle(color: Colors.red, fontSize: 16)),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Container(
-                        height: 180,
-                        width: double.infinity,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: appSecondaryColor, width: 2),
-                        ),
-                        child: _isDownloadingGoogleImage
-                            ? Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
+            child: BlocListener<AddProductCubit, AddProductState>(
+              listener: (context, state) {
+                if (state is AddProductSuccess) {
+                  _showSuccessCenterDialog(
+                    context.trRead('تم نشر المنتج بنجاح', 'Product published successfully'),
+                  );
+                } else if (state is AddProductError) {
+                  _showErrorCenterDialog(
+                    context.isArabicRead ? 'حدث خطأ: ${state.error}' : 'Error: ${state.error}',
+                  );
+                }
+              },
+              child: CustomScrollView(
+                physics: const BouncingScrollPhysics(),
+                slivers: [
+                  SliverPadding(
+                    padding: const EdgeInsets.all(20),
+                    sliver: SliverList(
+                      delegate: SliverChildListDelegate([
+                        Row(
                           children: [
-                            CircularProgressIndicator(color: appSecondaryColor),
-                            const SizedBox(height: 16),
-                            const Text('جاري سحب الصور...', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.grey)),
-                          ],
-                        )
-                            : _selectedImage != null
-                            ? Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.file(_selectedImage!, fit: BoxFit.cover)),
-                            Positioned(
-                              top: 12, left: 12,
-                              child: InkWell(
-                                onTap: () => setState(() => _selectedImage = null),
-                                child: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 5)]), child: const Icon(Icons.delete_outline, color: Colors.red, size: 20)),
-                              ),
+                            Icon(Icons.image_outlined, color: appPrimaryColor, size: 20),
+                            const SizedBox(width: 8),
+                            Text(
+                              context.tr('الصورة الرئيسية للمنتج', 'Main Product Image'),
+                              style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: appPrimaryColor, fontSize: 15),
                             ),
-                          ],
-                        )
-                            : (_existingMainImageUrl != null && _existingMainImageUrl!.isNotEmpty)
-                            ? Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.network(_existingMainImageUrl!, fit: BoxFit.cover)),
-                            Positioned(
-                              top: 12, left: 12,
-                              child: InkWell(
-                                onTap: () => setState(() => _existingMainImageUrl = null),
-                                child: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 5)]), child: const Icon(Icons.delete_outline, color: Colors.red, size: 20)),
-                              ),
-                            ),
-                          ],
-                        )
-                            : Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                          children: [
-                            Expanded(
-                              child: InkWell(
-                                onTap: _pickMainImage,
-                                borderRadius: const BorderRadius.only(topRight: Radius.circular(14), bottomRight: Radius.circular(14)),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: appSecondaryColor.withOpacity(0.1), shape: BoxShape.circle), child: Icon(Icons.photo_library_rounded, size: 32, color: appSecondaryColor)),
-                                    const SizedBox(height: 12),
-                                    Text('المعرض', style: TextStyle(color: appSecondaryColor, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14)),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            Container(width: 1, height: 120, color: appSecondaryColor.withOpacity(0.3)),
-                            Expanded(
-                              child: InkWell(
-                                onTap: _onSearchImagePressed,
-                                borderRadius: const BorderRadius.only(topLeft: Radius.circular(14), bottomLeft: Radius.circular(14)),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: appSecondaryColor.withOpacity(0.1), shape: BoxShape.circle), child: Icon(Icons.travel_explore_rounded, size: 32, color: appSecondaryColor)),
-                                    const SizedBox(height: 12),
-                                    Text('بحث جوجل', style: TextStyle(color: appSecondaryColor, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14)),
-                                  ],
-                                ),
-                              ),
-                            ),
+                            const Text(' *', style: TextStyle(color: Colors.red, fontSize: 16)),
                           ],
                         ),
-                      ),
-                      const SizedBox(height: 24),
-
-                      _buildModernTextField(
-                        controller: _nameController,
-                        focusNode: _nameFocus,
-                        label: 'اسم المنتج *',
-                        icon: Icons.inventory_2_outlined,
-                        iconColor: appPrimaryColor,
-                        validator: (value) => value == null || value.trim().isEmpty ? 'برجاء إدخال اسم المنتج' : null,
-                      ),
-
-                      _buildModernTextField(
-                        controller: _priceController,
-                        focusNode: _priceFocus,
-                        label: 'سعر البيع للعميل *',
-                        icon: Icons.sell_outlined,
-                        iconColor: Colors.green.shade700,
-                        keyboardType: TextInputType.number,
-                        validator: (value) => value == null || value.trim().isEmpty || (double.tryParse(value) ?? 0) <= 0 ? 'سعر غير صالح' : null,
-                      ),
-
-                      // 🚀 إضافة حقل الباركود المدمج بالكاميرا
-                      _buildModernTextField(
-                        controller: _barcodeController,
-                        focusNode: _barcodeFocus,
-                        label: 'باركود المنتج (اختياري)',
-                        icon: Icons.qr_code_rounded,
-                        iconColor: Colors.blueGrey,
-                        keyboardType: TextInputType.text,
-                        suffixIcon: Padding(
-                          padding: const EdgeInsets.all(6.0),
-                          child: InkWell(
-                            onTap: _scanProductBarcode,
-                            borderRadius: BorderRadius.circular(10),
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: appSecondaryColor.withOpacity(0.15),
-                                borderRadius: BorderRadius.circular(10),
+                        const SizedBox(height: 12),
+                        Container(
+                          height: 180,
+                          width: double.infinity,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: appSecondaryColor, width: 2),
+                          ),
+                          child: _isDownloadingGoogleImage
+                              ? Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              CircularProgressIndicator(color: appSecondaryColor),
+                              const SizedBox(height: 16),
+                              Text(
+                                context.tr('جاري سحب الصور...', 'Downloading images...'),
+                                style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.grey),
                               ),
-                              child: Icon(Icons.qr_code_scanner_rounded, color: appSecondaryColor, size: 24),
+                            ],
+                          )
+                              : _selectedImage != null
+                              ? Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.file(_selectedImage!, fit: BoxFit.cover)),
+                              PositionedDirectional(
+                                top: 12,
+                                end: 12,
+                                child: InkWell(
+                                  onTap: () => setState(() => _selectedImage = null),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(8),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      shape: BoxShape.circle,
+                                      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 5)],
+                                    ),
+                                    child: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                              : (_existingMainImageUrl != null && _existingMainImageUrl!.isNotEmpty)
+                              ? Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.network(_existingMainImageUrl!, fit: BoxFit.cover)),
+                              PositionedDirectional(
+                                top: 12,
+                                end: 12,
+                                child: InkWell(
+                                  onTap: () => setState(() => _existingMainImageUrl = null),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(8),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      shape: BoxShape.circle,
+                                      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 5)],
+                                    ),
+                                    child: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                              : Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              Expanded(
+                                child: InkWell(
+                                  onTap: _pickMainImage,
+                                  borderRadius: isArabic
+                                      ? const BorderRadius.only(
+                                    topRight: Radius.circular(14),
+                                    bottomRight: Radius.circular(14),
+                                  )
+                                      : const BorderRadius.only(
+                                    topLeft: Radius.circular(14),
+                                    bottomLeft: Radius.circular(14),
+                                  ),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(color: appSecondaryColor.withOpacity(0.1), shape: BoxShape.circle),
+                                        child: Icon(Icons.photo_library_rounded, size: 32, color: appSecondaryColor),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      Text(
+                                        context.tr('المعرض', 'Gallery'),
+                                        style: TextStyle(color: appSecondaryColor, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              Container(width: 1, height: 120, color: appSecondaryColor.withOpacity(0.3)),
+                              Expanded(
+                                child: InkWell(
+                                  onTap: _onSearchImagePressed,
+                                  borderRadius: isArabic
+                                      ? const BorderRadius.only(
+                                    topLeft: Radius.circular(14),
+                                    bottomLeft: Radius.circular(14),
+                                  )
+                                      : const BorderRadius.only(
+                                    topRight: Radius.circular(14),
+                                    bottomRight: Radius.circular(14),
+                                  ),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(color: appSecondaryColor.withOpacity(0.1), shape: BoxShape.circle),
+                                        child: Icon(Icons.travel_explore_rounded, size: 32, color: appSecondaryColor),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      Text(
+                                        context.tr('بحث جوجل', 'Google Search'),
+                                        style: TextStyle(color: appSecondaryColor, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+
+                        _buildModernTextField(
+                          controller: _nameController,
+                          focusNode: _nameFocus,
+                          label: context.tr('اسم المنتج *', 'Product Name *'),
+                          icon: Icons.inventory_2_outlined,
+                          iconColor: appPrimaryColor,
+                          validator: (value) => value == null || value.trim().isEmpty
+                              ? context.trRead('برجاء إدخال اسم المنتج', 'Please enter product name')
+                              : null,
+                        ),
+
+                        _buildModernTextField(
+                          controller: _priceController,
+                          focusNode: _priceFocus,
+                          label: context.tr('سعر البيع للعميل *', 'Customer Selling Price *'),
+                          icon: Icons.sell_outlined,
+                          iconColor: Colors.green.shade700,
+                          keyboardType: TextInputType.number,
+                          validator: (value) => value == null || value.trim().isEmpty || (double.tryParse(value) ?? 0) <= 0
+                              ? context.trRead('سعر غير صالح', 'Invalid price')
+                              : null,
+                        ),
+
+                        _buildModernTextField(
+                          controller: _barcodeController,
+                          focusNode: _barcodeFocus,
+                          label: context.tr('باركود المنتج (اختياري)', 'Product Barcode (Optional)'),
+                          icon: Icons.qr_code_rounded,
+                          iconColor: Colors.blueGrey,
+                          keyboardType: TextInputType.text,
+                          suffixIcon: Padding(
+                            padding: const EdgeInsets.all(6.0),
+                            child: InkWell(
+                              onTap: _scanProductBarcode,
+                              borderRadius: BorderRadius.circular(10),
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: appSecondaryColor.withOpacity(0.15),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Icon(Icons.qr_code_scanner_rounded, color: appSecondaryColor, size: 24),
+                              ),
                             ),
                           ),
                         ),
-                      ),
 
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 16),
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.grey.shade200)),
-                        child: StreamBuilder<QuerySnapshot>(
-                          stream: FirebaseFirestore.instance.collection('categories').snapshots(),
-                          builder: (context, snapshot) {
-                            if (snapshot.connectionState == ConnectionState.waiting) return Center(child: CircularProgressIndicator(color: appSecondaryColor));
-                            if (!snapshot.hasData || snapshot.data!.docs.isEmpty) return const Text('لا توجد أقسام مسجلة');
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 16),
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.grey.shade200)),
+                          child: StreamBuilder<QuerySnapshot>(
+                            stream: FirebaseFirestore.instance.collection('categories').snapshots(),
+                            builder: (context, snapshot) {
+                              if (snapshot.connectionState == ConnectionState.waiting) return Center(child: CircularProgressIndicator(color: appSecondaryColor));
+                              if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                                return Text(
+                                  context.tr('لا توجد أقسام مسجلة', 'No categories available'),
+                                  style: const TextStyle(fontFamily: 'Cairo'),
+                                );
+                              }
 
-                            final docs = snapshot.data!.docs;
-                            List<String> mainCategories = docs.map((doc) => doc.id).toList();
+                              final docs = snapshot.data!.docs;
+                              List<String> mainCategories = docs.map((doc) => doc.id).toList();
 
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                _buildModernSelectionField(
-                                  label: 'التصنيف الأساسي *',
-                                  hint: 'اضغط لاختيار القسم الأساسي',
-                                  value: _selectedMainCategory,
-                                  onTap: () {
-                                    _showCategorySheet('اختر التصنيف الأساسي', mainCategories, _selectedMainCategory, (val) {
-                                      setState(() {
-                                        _selectedMainCategory = val;
-                                        _selectedSubCategory = null;
-                                        final docData = docs.firstWhere((d) => d.id == val).data() as Map<String, dynamic>;
-                                        _currentSubCategories = List<String>.from(docData['subCategories'] ?? ['General']);
-                                      });
-                                    });
-                                  },
-                                ),
-                                if (_selectedMainCategory != null && _currentSubCategories.isNotEmpty) ...[
-                                  const SizedBox(height: 16),
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
                                   _buildModernSelectionField(
-                                    label: 'التصنيف الفرعي *',
-                                    hint: 'اضغط لاختيار القسم الفرعي',
-                                    value: _selectedSubCategory,
+                                    label: context.tr('التصنيف الأساسي *', 'Main Category *'),
+                                    hint: context.tr('اضغط لاختيار القسم الأساسي', 'Tap to select main category'),
+                                    value: _selectedMainCategory,
                                     onTap: () {
-                                      _showCategorySheet('اختر التصنيف الفرعي', _currentSubCategories, _selectedSubCategory, (val) {
-                                        setState(() => _selectedSubCategory = val);
-                                      });
+                                      _showCategorySheet(
+                                        context.trRead('اختر التصنيف الأساسي', 'Select Main Category'),
+                                        mainCategories,
+                                        _selectedMainCategory,
+                                            (val) {
+                                          setState(() {
+                                            _selectedMainCategory = val;
+                                            _selectedSubCategory = null;
+                                            final docData = docs.firstWhere((d) => d.id == val).data() as Map<String, dynamic>;
+                                            _currentSubCategories = List<String>.from(docData['subCategories'] ?? ['General']);
+                                          });
+                                        },
+                                      );
                                     },
                                   ),
-                                ]
-                              ],
+                                  if (_selectedMainCategory != null && _currentSubCategories.isNotEmpty) ...[
+                                    const SizedBox(height: 16),
+                                    _buildModernSelectionField(
+                                      label: context.tr('التصنيف الفرعي *', 'Subcategory *'),
+                                      hint: context.tr('اضغط لاختيار القسم الفرعي', 'Tap to select subcategory'),
+                                      value: _selectedSubCategory,
+                                      onTap: () {
+                                        _showCategorySheet(
+                                          context.trRead('اختر التصنيف الفرعي', 'Select Subcategory'),
+                                          _currentSubCategories,
+                                          _selectedSubCategory,
+                                              (val) {
+                                            setState(() => _selectedSubCategory = val);
+                                          },
+                                        );
+                                      },
+                                    ),
+                                  ]
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+
+                        _buildModernTextField(
+                          controller: _variationsController,
+                          focusNode: _variationsFocus,
+                          label: context.tr('خيارات إضافية (اختياري)', 'Additional Variations (Optional)'),
+                          hintText: '16GB, 32GB',
+                          icon: Icons.memory_outlined,
+                          iconColor: Colors.purple.shade300,
+                        ),
+
+                        _buildModernTextField(
+                          controller: _descController,
+                          focusNode: _descFocus,
+                          label: context.tr('الوصف الخاص بالمنتج *', 'Product Description *'),
+                          icon: Icons.description_outlined,
+                          maxLines: 4,
+                          textInputAction: TextInputAction.done,
+                        ),
+
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 32),
+                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade200)),
+                          child: SwitchListTile(
+                            title: Text(
+                              context.tr('مرئي في المتجر للعملاء', 'Visible to customers in store'),
+                              style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14),
+                            ),
+                            value: _inStock,
+                            activeColor: Colors.white,
+                            activeTrackColor: Colors.green,
+                            onChanged: (val) => setState(() => _inStock = val),
+                          ),
+                        ),
+
+                        BlocBuilder<AddProductCubit, AddProductState>(
+                          builder: (context, state) {
+                            bool isLoading = _isUpdating || (state is AddProductLoading && !isEditMode);
+
+                            if (isLoading) {
+                              return Center(child: CircularProgressIndicator(color: appSecondaryColor));
+                            }
+
+                            return ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: appSecondaryColor,
+                                padding: const EdgeInsets.symmetric(vertical: 16),
+                                elevation: 0,
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                              ),
+                              onPressed: () {
+                                if (isEditMode) {
+                                  _updateProductDirectly();
+                                } else {
+                                  if (!_formKey.currentState!.validate()) {
+                                    _showErrorCenterDialog(
+                                      context.trRead('برجاء إكمال الحقول المطلوبة', 'Please fill in all required fields'),
+                                    );
+                                    return;
+                                  }
+                                  if (_selectedMainCategory == null || _selectedSubCategory == null) {
+                                    _showErrorCenterDialog(
+                                      context.trRead(
+                                        'برجاء اختيار التصنيفات الأساسية والفرعية',
+                                        'Please select main and subcategories',
+                                      ),
+                                    );
+                                    return;
+                                  }
+
+                                  List<String> variationsList = _variationsController.text.isNotEmpty
+                                      ? _variationsController.text.split(',').map((e) => e.trim()).toList()
+                                      : [];
+                                  context.read<AddProductCubit>().addProductToFirestore(
+                                    name: _nameController.text.trim(),
+                                    price: double.parse(_priceController.text),
+                                    barcode: _barcodeController.text.trim(),
+                                    costPrice: 0.0,
+                                    category: _selectedMainCategory!,
+                                    subCategory: _selectedSubCategory!,
+                                    description: _descController.text.trim(),
+                                    mainImageFile: _selectedImage!,
+                                    extraImageFiles: _extraImages,
+                                    variations: variationsList,
+                                    inStock: _inStock,
+                                    stockQuantity: 0,
+                                  );
+                                }
+                              },
+                              icon: Icon(isEditMode ? Icons.save_rounded : Icons.cloud_upload_rounded, color: Colors.white),
+                              label: Text(
+                                isEditMode
+                                    ? context.tr('حفظ التعديلات', 'Save Changes')
+                                    : context.tr('نشر كارت المنتج', 'Publish Product'),
+                                style: const TextStyle(fontSize: 18, color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                              ),
                             );
                           },
                         ),
-                      ),
-
-                      _buildModernTextField(
-                        controller: _variationsController,
-                        focusNode: _variationsFocus,
-                        label: 'خيارات إضافية (اختياري)',
-                        hintText: '16GB, 32GB',
-                        icon: Icons.memory_outlined,
-                        iconColor: Colors.purple.shade300,
-                      ),
-
-                      _buildModernTextField(
-                        controller: _descController,
-                        focusNode: _descFocus,
-                        label: 'الوصف الخاص بالمنتج *',
-                        icon: Icons.description_outlined,
-                        maxLines: 4,
-                        textInputAction: TextInputAction.done,
-                      ),
-
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 32),
-                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade200)),
-                        child: SwitchListTile(
-                          title: const Text('مرئي في المتجر للعملاء', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14)),
-                          value: _inStock,
-                          activeColor: Colors.white,
-                          activeTrackColor: Colors.green,
-                          onChanged: (val) => setState(() => _inStock = val),
-                        ),
-                      ),
-
-                      _isUpdating
-                          ? Center(child: CircularProgressIndicator(color: appSecondaryColor))
-                          : ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: appSecondaryColor,
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                        ),
-                        onPressed: () {
-                          if (isEditMode) {
-                            _updateProductDirectly();
-                          } else {
-                            if (!_formKey.currentState!.validate()) {
-                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('أكمل الحقول المطلوبة', style: TextStyle(fontFamily: 'Cairo')), backgroundColor: Colors.red));
-                              return;
-                            }
-                            if (_selectedMainCategory == null || _selectedSubCategory == null) {
-                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('برجاء اختيار التصنيفات الأساسية والفرعية', style: TextStyle(fontFamily: 'Cairo')), backgroundColor: Colors.red));
-                              return;
-                            }
-
-                            List<String> variationsList = _variationsController.text.isNotEmpty ? _variationsController.text.split(',').map((e) => e.trim()).toList() : [];
-                            context.read<AddProductCubit>().addProductToFirestore(
-                              name: _nameController.text.trim(),
-                              price: double.parse(_priceController.text),
-                              barcode: _barcodeController.text.trim(), // 👈 إرسال الباركود للكيوبت
-                              costPrice: 0.0,
-                              category: _selectedMainCategory!,
-                              subCategory: _selectedSubCategory!,
-                              description: _descController.text.trim(),
-                              mainImageFile: _selectedImage!,
-                              extraImageFiles: _extraImages,
-                              variations: variationsList,
-                              inStock: _inStock,
-                              stockQuantity: 0,
-                            );
-                          }
-                        },
-                        icon: Icon(isEditMode ? Icons.save_rounded : Icons.cloud_upload_rounded, color: Colors.white),
-                        label: Text(isEditMode ? 'حفظ التعديلات' : 'نشر كارت المنتج', style: const TextStyle(fontSize: 18, color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
-                      ),
-                      const SizedBox(height: 40),
-                    ]),
+                        const SizedBox(height: 40),
+                      ]),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -727,7 +1030,6 @@ class _AddProductScreenState extends State<AddProductScreen> {
   }
 }
 
-// شاشة مسح الباركود المبسطة لكي يعمل الزر بنجاح
 class BarcodeScannerScreen extends StatefulWidget {
   const BarcodeScannerScreen({super.key});
 
@@ -740,22 +1042,47 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('امسح باركود المنتج', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.white)),
-        backgroundColor: const Color(0xFF0D1B2A),
-        iconTheme: const IconThemeData(color: Colors.white),
-      ),
-      body: MobileScanner(
-        onDetect: (BarcodeCapture capture) {
-          if (!_isScanned) {
-            final List<Barcode> barcodes = capture.barcodes;
-            if (barcodes.isNotEmpty && barcodes.first.rawValue != null) {
-              _isScanned = true;
-              Navigator.pop(context, barcodes.first.rawValue);
+    final bool isArabic = context.isArabic;
+
+    return Directionality(
+      textDirection: context.appDirection,
+      child: Scaffold(
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          leading: !isArabic
+              ? IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
+            onPressed: () => Navigator.pop(context),
+          )
+              : null,
+          title: Text(
+            context.tr('امسح باركود المنتج', 'Scan Product Barcode'),
+            style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.white),
+          ),
+          centerTitle: true,
+          backgroundColor: const Color(0xFF0D1B2A),
+          iconTheme: const IconThemeData(color: Colors.white),
+          actions: isArabic
+              ? [
+            IconButton(
+              icon: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 20),
+              onPressed: () => Navigator.pop(context),
+            ),
+            const SizedBox(width: 8),
+          ]
+              : null,
+        ),
+        body: MobileScanner(
+          onDetect: (BarcodeCapture capture) {
+            if (!_isScanned) {
+              final List<Barcode> barcodes = capture.barcodes;
+              if (barcodes.isNotEmpty && barcodes.first.rawValue != null) {
+                _isScanned = true;
+                Navigator.pop(context, barcodes.first.rawValue);
+              }
             }
-          }
-        },
+          },
+        ),
       ),
     );
   }

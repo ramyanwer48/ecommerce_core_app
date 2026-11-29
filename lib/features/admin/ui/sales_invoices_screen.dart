@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-// ⚠ تأكد إن مسارات الاستيراد دي مطابقة لمشروعك
+import '../../../core/localization/locale_cubit.dart';
 import '../../../core/services/pdf_invoice_service.dart';
 import '../../invoices/data/models/invoice_model.dart';
 
@@ -47,6 +47,7 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
   }
 
   Future<void> _pickDateRange(BuildContext context) async {
+    final bool isArabic = context.isArabicRead;
     final DateTimeRange? picked = await showDateRangePicker(
       context: context,
       initialDateRange: _selectedDateRange,
@@ -70,7 +71,7 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
             dialogBackgroundColor: Colors.white,
           ),
           child: Directionality(
-            textDirection: TextDirection.rtl,
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
             child: child!,
           ),
         );
@@ -85,22 +86,40 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
+    final String currency = isArabic ? 'ج.م' : 'EGP';
     bool hasDateFilter = _selectedDateRange != null;
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FA),
         appBar: AppBar(
           automaticallyImplyLeading: false,
-          actions: [
+          leading: !isArabic
+              ? IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: Colors.white),
+            onPressed: () => Navigator.pop(context),
+          )
+              : null,
+          actions: isArabic
+              ? [
             IconButton(
               icon: const Icon(Icons.arrow_forward_ios, size: 20, color: Colors.white),
               onPressed: () => Navigator.pop(context),
             ),
             const SizedBox(width: 8),
-          ],
-          title: const Text('سجل فواتير المبيعات', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.white, fontSize: 18)),
+          ]
+              : null,
+          title: Text(
+            context.tr('سجل فواتير المبيعات', 'Sales Invoices Log'),
+            style: const TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+              fontSize: 18,
+            ),
+          ),
           centerTitle: true,
           backgroundColor: primaryNavy,
         ),
@@ -118,7 +137,15 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text('تصفية النتائج', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.grey, fontSize: 13)),
+                      Text(
+                        context.tr('تصفية النتائج', 'Filter Results'),
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                          color: Colors.grey,
+                          fontSize: 13,
+                        ),
+                      ),
                       Row(
                         children: [
                           if (hasDateFilter) ...[
@@ -149,7 +176,11 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                                 borderRadius: BorderRadius.circular(10),
                                 border: Border.all(color: brandOrange),
                               ),
-                              child: Icon(Icons.tune_rounded, color: hasDateFilter ? Colors.white : brandOrange, size: 20),
+                              child: Icon(
+                                Icons.tune_rounded,
+                                color: hasDateFilter ? Colors.white : brandOrange,
+                                size: 20,
+                              ),
                             ),
                           ),
                         ],
@@ -161,11 +192,11 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
-                        _buildFilterChip('الكل', 'All', Icons.all_inclusive),
+                        _buildFilterChip(context.tr('الكل', 'All'), 'All', Icons.all_inclusive),
                         const SizedBox(width: 8),
-                        _buildFilterChip('مقر الشركة', 'pos', Icons.storefront),
+                        _buildFilterChip(context.tr('مقر الشركة', 'In-Store (POS)'), 'pos', Icons.storefront),
                         const SizedBox(width: 8),
-                        _buildFilterChip('أونلاين', 'online', Icons.language),
+                        _buildFilterChip(context.tr('أونلاين', 'Online'), 'online', Icons.language),
                       ],
                     ),
                   ),
@@ -181,7 +212,9 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                     return Center(child: CircularProgressIndicator(color: primaryNavy));
                   }
                   if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-                    return _buildEmptyState('لا توجد فواتير مبيعات مكتملة حتى الآن.');
+                    return _buildEmptyState(
+                      context.tr('لا توجد فواتير مبيعات مكتملة حتى الآن.', 'No completed sales invoices yet.'),
+                    );
                   }
 
                   var rawDocs = snapshot.data!.docs;
@@ -210,7 +243,9 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                   }).toList();
 
                   if (filteredDocs.isEmpty) {
-                    return _buildEmptyState('لا توجد نتائج تطابق خيارات الفلتر.');
+                    return _buildEmptyState(
+                      context.tr('لا توجد نتائج تطابق خيارات الفلتر.', 'No results match the filter criteria.'),
+                    );
                   }
 
                   filteredDocs.sort((a, b) {
@@ -242,19 +277,30 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                             : 'ORD-${doc.id.substring(0, 6).toUpperCase()}';
                       }
 
-                      String customerName = data['customerName'] ?? 'عميل غير معروف';
+                      String rawCustomerName = (data['customerName'] ?? '').toString().trim();
+                      String customerName;
+                      if (rawCustomerName.isEmpty) {
+                        customerName = context.tr('عميل غير معروف', 'Unknown Customer');
+                      } else if (!isArabic && rawCustomerName == 'عميل نقدي (الشركة)') {
+                        customerName = 'Cash Customer (Walk-in)';
+                      } else {
+                        customerName = rawCustomerName;
+                      }
+
                       double total = double.tryParse((data['totalPrice'] ?? data['totalAmount'] ?? 0).toString()) ?? 0.0;
 
                       Timestamp? createdTs = data['createdAt'] ?? data['orderDate'];
                       DateTime dt = createdTs != null ? createdTs.toDate() : DateTime.now();
-                      String formattedDate = '${dt.day}/${dt.month}/${dt.year} | ${dt.hour}:${dt.minute.toString().padLeft(2, '0')}';
+                      String formattedDate = context.fmtNum(
+                        '${dt.day}/${dt.month}/${dt.year} | ${dt.hour}:${dt.minute.toString().padLeft(2, '0')}',
+                      );
 
                       return Card(
                         elevation: 2,
                         margin: const EdgeInsets.only(bottom: 14),
                         shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            side: BorderSide(color: brandOrange.withOpacity(0.5), width: 1.5)
+                          borderRadius: BorderRadius.circular(16),
+                          side: BorderSide(color: brandOrange.withOpacity(0.5), width: 1.5),
                         ),
                         child: Padding(
                           padding: const EdgeInsets.all(16.0),
@@ -265,10 +311,17 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Directionality(
-                                    textDirection: TextDirection.ltr,
-                                    child: Text(displayInvoiceNum, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.black87)),
+                                  Flexible(
+                                    child: Directionality(
+                                      textDirection: TextDirection.ltr,
+                                      child: Text(
+                                        displayInvoiceNum,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Colors.black87),
+                                      ),
+                                    ),
                                   ),
+                                  const SizedBox(width: 8),
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                     decoration: BoxDecoration(
@@ -279,11 +332,20 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Icon(isPos ? Icons.storefront : Icons.language, size: 12, color: isPos ? Colors.blue.shade700 : Colors.green.shade700),
+                                        Icon(
+                                          isPos ? Icons.storefront : Icons.language,
+                                          size: 12,
+                                          color: isPos ? Colors.blue.shade700 : Colors.green.shade700,
+                                        ),
                                         const SizedBox(width: 4),
                                         Text(
-                                          isPos ? 'الشركة' : 'أونلاين',
-                                          style: TextStyle(fontFamily: 'Cairo', fontSize: 10, fontWeight: FontWeight.bold, color: isPos ? Colors.blue.shade700 : Colors.green.shade700),
+                                          isPos ? context.tr('الشركة', 'POS') : context.tr('أونلاين', 'Online'),
+                                          style: TextStyle(
+                                            fontFamily: 'Cairo',
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                            color: isPos ? Colors.blue.shade700 : Colors.green.shade700,
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -295,9 +357,16 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                                 children: [
                                   const Icon(Icons.person, size: 16, color: Colors.grey),
                                   const SizedBox(width: 6),
-                                  // 👈 إبراز اسم العميل بلون مميز
-                                  Expanded(child: Text(customerName, style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14, color: brandOrange))),
-                                  Text('${total.toStringAsFixed(2)} ج.م', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16, color: primaryNavy)),
+                                  Expanded(
+                                    child: Text(
+                                      customerName,
+                                      style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14, color: brandOrange),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${context.fmtNum(total.toStringAsFixed(2))} $currency',
+                                    style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16, color: primaryNavy),
+                                  ),
                                 ],
                               ),
                               const Divider(height: 24, thickness: 0.5),
@@ -359,7 +428,15 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
         children: [
           Icon(icon, size: 14, color: isSelected ? Colors.white : primaryNavy),
           const SizedBox(width: 6),
-          Text(label, style: TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.bold, color: isSelected ? Colors.white : primaryNavy)),
+          Text(
+            label,
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: isSelected ? Colors.white : primaryNavy,
+            ),
+          ),
         ],
       ),
       selected: isSelected,
@@ -387,7 +464,11 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
         children: [
           Icon(Icons.search_off, size: 80, color: Colors.grey.shade300),
           const SizedBox(height: 16),
-          Text(message, style: TextStyle(fontFamily: 'Cairo', fontSize: 16, color: Colors.grey.shade600, fontWeight: FontWeight.bold)),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontFamily: 'Cairo', fontSize: 16, color: Colors.grey.shade600, fontWeight: FontWeight.bold),
+          ),
         ],
       ),
     );

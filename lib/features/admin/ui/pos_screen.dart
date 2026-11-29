@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import '../../../core/localization/locale_cubit.dart';
 
 class PosScreen extends StatefulWidget {
   const PosScreen({super.key});
@@ -20,11 +21,22 @@ class _PosScreenState extends State<PosScreen> {
   String _searchQuery = '';
   bool _isLoading = false;
 
-  final List<Map<String, dynamic>> _cartItems = [];
+  final List _cartItems = [];
   final double _discount = 0.0;
 
-  double get _subtotal => _cartItems.fold(0, (sum, item) => sum + (item['price'] * item['qty']));
+  double get _subtotal => _cartItems.fold<double>(
+    0.0,
+        (sum, item) =>
+    sum + ((item['price'] as num).toDouble() * (item['qty'] as num).toInt()),
+  );
   double get _total => _subtotal - _discount;
+
+  String _getDisplayCustomerName(bool isArabic) {
+    if (_customerId == 'CASH_CUSTOMER') {
+      return isArabic ? 'عميل نقدي (الشركة)' : 'Cash Customer (Walk-in)';
+    }
+    return _customerName;
+  }
 
   void _showCustomSnackBar(String message, bool isError) {
     if (!mounted) return;
@@ -33,9 +45,23 @@ class _PosScreenState extends State<PosScreen> {
       SnackBar(
         content: Row(
           children: [
-            Icon(isError ? Icons.warning_rounded : Icons.check_circle_rounded, color: isError ? Colors.redAccent : brandOrange, size: 20),
+            Icon(
+              isError ? Icons.warning_rounded : Icons.check_circle_rounded,
+              color: isError ? Colors.redAccent : brandOrange,
+              size: 20,
+            ),
             const SizedBox(width: 10),
-            Expanded(child: Text(message, style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.white, fontSize: 13))),
+            Expanded(
+              child: Text(
+                message,
+                style: const TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                  fontSize: 13,
+                ),
+              ),
+            ),
           ],
         ),
         backgroundColor: primaryNavy,
@@ -59,67 +85,102 @@ class _PosScreenState extends State<PosScreen> {
   }
 
   void _addToCart(DocumentSnapshot doc) {
+    final bool isArabic = context.isArabicRead;
     var data = doc.data() as Map<String, dynamic>;
     String id = doc.id;
-    String name = data['name'] ?? 'منتج';
+    String name = (data['name'] ?? 'منتج').toString();
+    String nameEn = (data['nameEn'] ?? '').toString().trim();
     double price = double.tryParse((data['price'] ?? 0).toString()) ?? 0.0;
     double cost = double.tryParse((data['costPrice'] ?? 0).toString()) ?? 0.0;
     int stock = int.tryParse((data['stockQuantity'] ?? 0).toString()) ?? 0;
 
     if (stock <= 0) {
-      _showCustomSnackBar('المنتج غير متوفر بالمخزن!', true);
+      _showCustomSnackBar(
+        isArabic ? 'المنتج غير متوفر بالمخزن!' : 'Product is out of stock!',
+        true,
+      );
       return;
     }
 
     setState(() {
       int index = _cartItems.indexWhere((item) => item['id'] == id);
       if (index >= 0) {
-        if (_cartItems[index]['qty'] < stock) {
-          _cartItems[index]['qty']++;
+        if ((_cartItems[index]['qty'] as int) < stock) {
+          _cartItems[index]['qty'] = (_cartItems[index]['qty'] as int) + 1;
         } else {
-          _showCustomSnackBar('الكمية تتجاوز رصيد المخزن!', true);
+          _showCustomSnackBar(
+            isArabic ? 'الكمية تتجاوز رصيد المخزن!' : 'Quantity exceeds available stock!',
+            true,
+          );
         }
       } else {
-        _cartItems.add({'id': id, 'name': name, 'price': price, 'cost': cost, 'qty': 1, 'stock': stock});
+        _cartItems.add({
+          'id': id,
+          'name': name,
+          'nameEn': nameEn,
+          'price': price,
+          'cost': cost,
+          'qty': 1,
+          'stock': stock,
+        });
       }
     });
   }
 
   void _showCreditAlert(BuildContext context) {
+    final bool isArabic = context.isArabicRead;
     showDialog(
       context: context,
-      builder: (ctx) => Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        child: Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: brandOrange, width: 2),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(color: primaryNavy.withOpacity(0.05), shape: BoxShape.circle),
-                child: Icon(Icons.warning_amber_rounded, color: brandOrange, size: 45),
-              ),
-              const SizedBox(height: 16),
-              Text('إجراء غير مسموح', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18, color: primaryNavy)),
-              const SizedBox(height: 8),
-              const Text('لا يمكن تسجيل فاتورة آجلة لعميل نقدي.\nيرجى اختيار عميل مسجل أولاً.', textAlign: TextAlign.center, style: TextStyle(fontFamily: 'Cairo', fontSize: 13, color: Colors.grey, height: 1.4)),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                height: 45,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: primaryNavy, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('حسناً', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.white)),
+      builder: (ctx) => Directionality(
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+        child: Dialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: brandOrange, width: 2),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(color: primaryNavy.withOpacity(0.05), shape: BoxShape.circle),
+                  child: Icon(Icons.warning_amber_rounded, color: brandOrange, size: 45),
                 ),
-              )
-            ],
+                const SizedBox(height: 16),
+                Text(
+                  isArabic ? 'إجراء غير مسموح' : 'Action Not Allowed',
+                  style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18, color: primaryNavy),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  isArabic
+                      ? 'لا يمكن تسجيل فاتورة آجلة لعميل نقدي.\nيرجى اختيار عميل مسجل أولاً.'
+                      : 'Cannot record a credit invoice for a cash customer.\nPlease select a registered customer first.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontFamily: 'Cairo', fontSize: 13, color: Colors.grey, height: 1.4),
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  height: 45,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: primaryNavy,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                    onPressed: () => Navigator.pop(ctx),
+                    child: Text(
+                      isArabic ? 'حسناً' : 'OK',
+                      style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.white),
+                    ),
+                  ),
+                )
+              ],
+            ),
           ),
         ),
       ),
@@ -129,8 +190,13 @@ class _PosScreenState extends State<PosScreen> {
   Future<void> _saveInvoice(BuildContext sheetContext, double paidAmount, String paymentType) async {
     if (_cartItems.isEmpty) return;
 
+    final bool isArabic = context.isArabicRead;
     double remainingAmount = _total - paidAmount;
-    double totalCostPrice = _cartItems.fold(0, (sum, item) => sum + (item['cost'] * item['qty']));
+    double totalCostPrice = _cartItems.fold<double>(
+      0.0,
+          (sum, item) =>
+      sum + ((item['cost'] as num).toDouble() * (item['qty'] as num).toInt()),
+    );
 
     if (remainingAmount > 0 && _customerId == 'CASH_CUSTOMER') {
       _showCreditAlert(sheetContext);
@@ -142,7 +208,10 @@ class _PosScreenState extends State<PosScreen> {
     String currentUserId = _auth.currentUser?.uid ?? '';
 
     if (currentUserId.isEmpty) {
-      _showCustomSnackBar('يجب تسجيل الدخول', true);
+      _showCustomSnackBar(
+        isArabic ? 'يجب تسجيل الدخول' : 'Please sign in first',
+        true,
+      );
       return;
     }
 
@@ -216,19 +285,27 @@ class _PosScreenState extends State<PosScreen> {
       }
 
       for (var item in _cartItems) {
-        DocumentReference productRef = _firestore.collection('products').doc(item['id']);
-        batch.update(productRef, {'stockQuantity': FieldValue.increment(-item['qty'])});
+        DocumentReference productRef = _firestore.collection('products').doc(item['id'].toString());
+        batch.update(productRef, {'stockQuantity': FieldValue.increment(-(item['qty'] as int))});
       }
 
       await batch.commit();
 
       if (mounted) {
         _startNewInvoice();
-        _showCustomSnackBar('تم إتمام البيع بنجاح وتحديث المخزون', false);
+        _showCustomSnackBar(
+          isArabic
+              ? 'تم إتمام البيع بنجاح وتحديث المخزون'
+              : 'Sale completed and inventory updated successfully',
+          false,
+        );
       }
     } catch (e) {
       if (mounted) {
-        _showCustomSnackBar('خطأ: $e', true);
+        _showCustomSnackBar(
+          isArabic ? 'خطأ: $e' : 'Error: $e',
+          true,
+        );
       }
     } finally {
       if (mounted) {
@@ -238,6 +315,7 @@ class _PosScreenState extends State<PosScreen> {
   }
 
   void _showCustomersSheet(StateSetter parentSetState) {
+    final bool isArabic = context.isArabicRead;
     bool isAddingNew = false;
     bool isSaving = false;
     TextEditingController nameCtrl = TextEditingController();
@@ -250,22 +328,34 @@ class _PosScreenState extends State<PosScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (sheetCtx, setLocalState) {
           return Directionality(
-            textDirection: TextDirection.rtl,
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
             child: Padding(
               padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
               child: Container(
                 height: MediaQuery.of(context).size.height * 0.70,
                 padding: const EdgeInsets.only(top: 16, left: 16, right: 16),
-                decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
                 child: Column(
                   children: [
-                    Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10))),
+                    Container(
+                      width: 40,
+                      height: 5,
+                      decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10)),
+                    ),
                     const SizedBox(height: 12),
 
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(isAddingNew ? 'إضافة عميل جديد' : 'اختر العميل', style: const TextStyle(fontFamily: 'Cairo', fontSize: 18, fontWeight: FontWeight.bold)),
+                        Text(
+                          isAddingNew
+                              ? (isArabic ? 'إضافة عميل جديد' : 'Add New Customer')
+                              : (isArabic ? 'اختر العميل' : 'Select Customer'),
+                          style: const TextStyle(fontFamily: 'Cairo', fontSize: 18, fontWeight: FontWeight.bold),
+                        ),
                         IconButton(
                           onPressed: () => Navigator.pop(ctx),
                           icon: Container(
@@ -293,35 +383,60 @@ class _PosScreenState extends State<PosScreen> {
                                 controller: nameCtrl,
                                 autofocus: true,
                                 style: const TextStyle(fontFamily: 'Cairo'),
-                                decoration: InputDecoration(labelText: 'اسم العميل *', labelStyle: const TextStyle(fontFamily: 'Cairo'), filled: true, fillColor: Colors.grey.shade50, border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none)),
+                                decoration: InputDecoration(
+                                  labelText: isArabic ? 'اسم العميل *' : 'Customer Name *',
+                                  labelStyle: const TextStyle(fontFamily: 'Cairo'),
+                                  filled: true,
+                                  fillColor: Colors.grey.shade50,
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                                ),
                               ),
                               const SizedBox(height: 12),
                               TextField(
                                 controller: phoneCtrl,
                                 keyboardType: TextInputType.phone,
                                 style: const TextStyle(fontFamily: 'Cairo'),
-                                decoration: InputDecoration(labelText: 'رقم الهاتف (اختياري)', labelStyle: const TextStyle(fontFamily: 'Cairo'), filled: true, fillColor: Colors.grey.shade50, border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none)),
+                                decoration: InputDecoration(
+                                  labelText: isArabic ? 'رقم الهاتف (اختياري)' : 'Phone Number (Optional)',
+                                  labelStyle: const TextStyle(fontFamily: 'Cairo'),
+                                  filled: true,
+                                  fillColor: Colors.grey.shade50,
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                                ),
                               ),
                               const SizedBox(height: 24),
                               Row(
                                 children: [
                                   Expanded(
                                     child: OutlinedButton(
-                                      style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+                                      style: OutlinedButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(vertical: 12),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                      ),
                                       onPressed: () => setLocalState(() => isAddingNew = false),
-                                      child: const Text('رجوع للقائمة', style: TextStyle(fontFamily: 'Cairo', color: Colors.grey, fontWeight: FontWeight.bold)),
+                                      child: Text(
+                                        isArabic ? 'رجوع للقائمة' : 'Back to List',
+                                        style: const TextStyle(fontFamily: 'Cairo', color: Colors.grey, fontWeight: FontWeight.bold),
+                                      ),
                                     ),
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(
                                     flex: 2,
                                     child: ElevatedButton(
-                                      style: ElevatedButton.styleFrom(backgroundColor: brandOrange, padding: const EdgeInsets.symmetric(vertical: 12), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: brandOrange,
+                                        padding: const EdgeInsets.symmetric(vertical: 12),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                      ),
                                       onPressed: isSaving
                                           ? null
                                           : () async {
                                         if (nameCtrl.text.trim().isEmpty) {
-                                          _showCustomSnackBar('يرجى إدخال اسم العميل', true);
+                                          _showCustomSnackBar(
+                                            isArabic ? 'يرجى إدخال اسم العميل' : 'Please enter customer name',
+                                            true,
+                                          );
                                           return;
                                         }
                                         setLocalState(() => isSaving = true);
@@ -341,17 +456,30 @@ class _PosScreenState extends State<PosScreen> {
                                               _customerId = newCustomer.id;
                                             });
                                             parentSetState(() {});
-                                            Navigator.pop(ctx);
-                                            _showCustomSnackBar('تمت الإضافة', false);
+                                            if (ctx.mounted) Navigator.pop(ctx);
+                                            _showCustomSnackBar(
+                                              isArabic ? 'تمت الإضافة' : 'Customer added',
+                                              false,
+                                            );
                                           }
                                         } catch (e) {
                                           setLocalState(() => isSaving = false);
-                                          _showCustomSnackBar('خطأ أثناء الحفظ', true);
+                                          _showCustomSnackBar(
+                                            isArabic ? 'خطأ أثناء الحفظ' : 'Error while saving',
+                                            true,
+                                          );
                                         }
                                       },
                                       child: isSaving
-                                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                                          : const Text('حفظ واختيار', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.white)),
+                                          ? const SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                      )
+                                          : Text(
+                                        isArabic ? 'حفظ واختيار' : 'Save & Select',
+                                        style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.white),
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -367,7 +495,10 @@ class _PosScreenState extends State<PosScreen> {
                           decoration: BoxDecoration(color: Colors.green.shade50, borderRadius: BorderRadius.circular(8)),
                           child: Icon(Icons.person, color: Colors.green.shade700),
                         ),
-                        title: const Text('عميل نقدي (الشركة)', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+                        title: Text(
+                          isArabic ? 'عميل نقدي (الشركة)' : 'Cash Customer (Walk-in)',
+                          style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+                        ),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         onTap: () {
                           setState(() {
@@ -386,7 +517,12 @@ class _PosScreenState extends State<PosScreen> {
                             if (!snapshot.hasData) return Center(child: CircularProgressIndicator(color: brandOrange));
                             var docs = snapshot.data!.docs.toList();
                             if (docs.isEmpty) {
-                              return const Center(child: Text('لا يوجد عملاء مسجلين', style: TextStyle(fontFamily: 'Cairo', color: Colors.grey)));
+                              return Center(
+                                child: Text(
+                                  isArabic ? 'لا يوجد عملاء مسجلين' : 'No registered customers',
+                                  style: const TextStyle(fontFamily: 'Cairo', color: Colors.grey),
+                                ),
+                              );
                             }
 
                             docs.sort((a, b) {
@@ -405,18 +541,27 @@ class _PosScreenState extends State<PosScreen> {
                               itemBuilder: (context, index) {
                                 var doc = docs[index];
                                 var data = doc.data() as Map<String, dynamic>;
-                                String cName = (data['name'] ?? 'بدون اسم').toString();
+                                String cName = (data['name'] ?? (isArabic ? 'بدون اسم' : 'No Name')).toString();
                                 String cPhone = (data['phone'] ?? '').toString();
 
                                 return Card(
                                   elevation: 0,
                                   color: Colors.white,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: Colors.grey.shade200)),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    side: BorderSide(color: Colors.grey.shade200),
+                                  ),
                                   margin: const EdgeInsets.only(bottom: 8),
                                   child: ListTile(
-                                    leading: CircleAvatar(backgroundColor: primaryNavy.withOpacity(0.05), child: Icon(Icons.person_outline, color: primaryNavy, size: 20)),
+                                    leading: CircleAvatar(
+                                      backgroundColor: primaryNavy.withOpacity(0.05),
+                                      child: Icon(Icons.person_outline, color: primaryNavy, size: 20),
+                                    ),
                                     title: Text(cName, style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14)),
-                                    subtitle: Text(cPhone.isEmpty ? 'بدون رقم' : cPhone, style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey.shade600)),
+                                    subtitle: Text(
+                                      cPhone.isEmpty ? (isArabic ? 'بدون رقم' : 'No Phone') : cPhone,
+                                      style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey.shade600),
+                                    ),
                                     onTap: () {
                                       setState(() {
                                         _customerName = cName;
@@ -443,7 +588,10 @@ class _PosScreenState extends State<PosScreen> {
                         ),
                         onPressed: () => setLocalState(() => isAddingNew = true),
                         icon: const Icon(Icons.person_add),
-                        label: const Text('إضافة عميل جديد للسيستم', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+                        label: Text(
+                          isArabic ? 'إضافة عميل جديد للسيستم' : 'Add New Customer',
+                          style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+                        ),
                       ),
                       const SizedBox(height: 10),
                     ]
@@ -457,10 +605,10 @@ class _PosScreenState extends State<PosScreen> {
     );
   }
 
-  Widget _buildPaymentTypeBtn(String title, String currentSelection, Function(String) onSelect) {
-    bool isSelected = title == currentSelection;
+  Widget _buildPaymentTypeBtn(String label, String value, String currentSelection, Function(String) onSelect) {
+    bool isSelected = value == currentSelection;
     return InkWell(
-      onTap: () => onSelect(title),
+      onTap: () => onSelect(value),
       borderRadius: BorderRadius.circular(8),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -471,8 +619,12 @@ class _PosScreenState extends State<PosScreen> {
         ),
         child: Center(
           child: Text(
-            title,
-            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: isSelected ? Colors.white : Colors.grey.shade700),
+            label,
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.bold,
+              color: isSelected ? Colors.white : Colors.grey.shade700,
+            ),
           ),
         ),
       ),
@@ -480,6 +632,8 @@ class _PosScreenState extends State<PosScreen> {
   }
 
   void _showCartAndCheckoutSheet() {
+    final bool isArabic = context.isArabicRead;
+    final String currency = isArabic ? 'ج.م' : 'EGP';
     ValueNotifier<String> paymentTypeNotifier = ValueNotifier<String>('كاش');
     TextEditingController partialAmountCtrl = TextEditingController();
 
@@ -495,17 +649,24 @@ class _PosScreenState extends State<PosScreen> {
       builder: (sheetContext) => StatefulBuilder(
         builder: (ctx, setSheetState) {
           return Directionality(
-            textDirection: TextDirection.rtl,
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
             child: Padding(
               padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
               child: Container(
                 constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.90),
                 padding: const EdgeInsets.only(top: 16),
-                decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10))),
+                    Container(
+                      width: 40,
+                      height: 5,
+                      decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10)),
+                    ),
                     const SizedBox(height: 12),
 
                     Padding(
@@ -513,7 +674,10 @@ class _PosScreenState extends State<PosScreen> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text('إتمام البيع', style: TextStyle(fontFamily: 'Cairo', fontSize: 18, fontWeight: FontWeight.bold)),
+                          Text(
+                            isArabic ? 'إتمام البيع' : 'Complete Sale',
+                            style: const TextStyle(fontFamily: 'Cairo', fontSize: 18, fontWeight: FontWeight.bold),
+                          ),
                           IconButton(
                             onPressed: () => Navigator.pop(sheetContext),
                             icon: Container(
@@ -550,15 +714,24 @@ class _PosScreenState extends State<PosScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text('العميل الحالي:', style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.blue.shade700, fontWeight: FontWeight.bold)),
-                                  Text(_customerName, style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: primaryNavy, fontSize: 14)),
+                                  Text(
+                                    isArabic ? 'العميل الحالي:' : 'Current Customer:',
+                                    style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.blue.shade700, fontWeight: FontWeight.bold),
+                                  ),
+                                  Text(
+                                    _getDisplayCustomerName(isArabic),
+                                    style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: primaryNavy, fontSize: 14),
+                                  ),
                                 ],
                               ),
                             ),
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                               decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
-                              child: const Text('تغيير العميل', style: TextStyle(fontFamily: 'Cairo', fontSize: 11, fontWeight: FontWeight.bold)),
+                              child: Text(
+                                isArabic ? 'تغيير العميل' : 'Change',
+                                style: const TextStyle(fontFamily: 'Cairo', fontSize: 11, fontWeight: FontWeight.bold),
+                              ),
                             )
                           ],
                         ),
@@ -568,15 +741,33 @@ class _PosScreenState extends State<PosScreen> {
 
                     Flexible(
                       child: _cartItems.isEmpty
-                          ? const Center(child: Text('السلة فارغة', style: TextStyle(fontFamily: 'Cairo')))
+                          ? Center(
+                        child: Text(
+                          isArabic ? 'السلة فارغة' : 'Cart is empty',
+                          style: const TextStyle(fontFamily: 'Cairo'),
+                        ),
+                      )
                           : ListView.builder(
                         shrinkWrap: true,
                         itemCount: _cartItems.length,
                         itemBuilder: (context, index) {
                           final item = _cartItems[index];
+                          final String itemNameAr = (item['name'] ?? '').toString();
+                          final String itemNameEn = (item['nameEn'] ?? '').toString();
+                          final String displayItemName =
+                          isArabic ? itemNameAr : (itemNameEn.isNotEmpty ? itemNameEn : itemNameAr);
+                          final int qty = (item['qty'] as num).toInt();
+                          final int stock = (item['stock'] as num).toInt();
+
                           return ListTile(
-                            title: Text(item['name'], style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13)),
-                            subtitle: Text('${item['price']} ج.م', style: const TextStyle(fontFamily: 'Cairo', color: Colors.grey, fontSize: 11)),
+                            title: Text(
+                              displayItemName,
+                              style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13),
+                            ),
+                            subtitle: Text(
+                              '${context.fmtNum(item['price'])} $currency',
+                              style: const TextStyle(fontFamily: 'Cairo', color: Colors.grey, fontSize: 11),
+                            ),
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -585,8 +776,8 @@ class _PosScreenState extends State<PosScreen> {
                                   onPressed: () {
                                     setSheetState(() {
                                       setState(() {
-                                        if (item['qty'] > 1) {
-                                          item['qty']--;
+                                        if (qty > 1) {
+                                          item['qty'] = qty - 1;
                                         } else {
                                           _cartItems.removeAt(index);
                                           if (_cartItems.isEmpty) Navigator.pop(sheetContext);
@@ -595,14 +786,20 @@ class _PosScreenState extends State<PosScreen> {
                                     });
                                   },
                                 ),
-                                Text('${item['qty']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                                Text(
+                                  context.fmtNum(qty),
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                ),
                                 IconButton(
                                   icon: const Icon(Icons.add_circle_outline, color: Colors.green, size: 20),
                                   onPressed: () {
-                                    if (item['qty'] < item['stock']) {
-                                      setSheetState(() => setState(() => item['qty']++));
+                                    if (qty < stock) {
+                                      setSheetState(() => setState(() => item['qty'] = qty + 1));
                                     } else {
-                                      _showCustomSnackBar('المخزون لا يكفي', true);
+                                      _showCustomSnackBar(
+                                        isArabic ? 'المخزون لا يكفي' : 'Insufficient stock',
+                                        true,
+                                      );
                                     }
                                   },
                                 ),
@@ -615,7 +812,10 @@ class _PosScreenState extends State<PosScreen> {
 
                     Container(
                       padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(color: Colors.white, boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 10, offset: const Offset(0, -5))]),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 10, offset: const Offset(0, -5))],
+                      ),
                       child: ValueListenableBuilder<String>(
                         valueListenable: paymentTypeNotifier,
                         builder: (context, paymentType, child) {
@@ -625,19 +825,46 @@ class _PosScreenState extends State<PosScreen> {
                               Row(
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
-                                  const Text('الإجمالي:', style: TextStyle(fontFamily: 'Cairo', fontSize: 14, fontWeight: FontWeight.bold, color: Colors.grey)),
-                                  Text('${_total.toStringAsFixed(2)} ج.م', style: TextStyle(fontFamily: 'Cairo', fontSize: 18, fontWeight: FontWeight.bold, color: primaryNavy)),
+                                  Text(
+                                    isArabic ? 'الإجمالي:' : 'Total:',
+                                    style: const TextStyle(fontFamily: 'Cairo', fontSize: 14, fontWeight: FontWeight.bold, color: Colors.grey),
+                                  ),
+                                  Text(
+                                    '${context.fmtNum(_total.toStringAsFixed(2))} $currency',
+                                    style: TextStyle(fontFamily: 'Cairo', fontSize: 18, fontWeight: FontWeight.bold, color: primaryNavy),
+                                  ),
                                 ],
                               ),
                               const SizedBox(height: 10),
 
                               Row(
                                 children: [
-                                  Expanded(child: _buildPaymentTypeBtn('كاش', paymentType, (val) => paymentTypeNotifier.value = val)),
+                                  Expanded(
+                                    child: _buildPaymentTypeBtn(
+                                      isArabic ? 'كاش' : 'Cash',
+                                      'كاش',
+                                      paymentType,
+                                          (val) => paymentTypeNotifier.value = val,
+                                    ),
+                                  ),
                                   const SizedBox(width: 8),
-                                  Expanded(child: _buildPaymentTypeBtn('آجل', paymentType, (val) => paymentTypeNotifier.value = val)),
+                                  Expanded(
+                                    child: _buildPaymentTypeBtn(
+                                      isArabic ? 'آجل' : 'Credit',
+                                      'آجل',
+                                      paymentType,
+                                          (val) => paymentTypeNotifier.value = val,
+                                    ),
+                                  ),
                                   const SizedBox(width: 8),
-                                  Expanded(child: _buildPaymentTypeBtn('جزئي', paymentType, (val) => paymentTypeNotifier.value = val)),
+                                  Expanded(
+                                    child: _buildPaymentTypeBtn(
+                                      isArabic ? 'جزئي' : 'Partial',
+                                      'جزئي',
+                                      paymentType,
+                                          (val) => paymentTypeNotifier.value = val,
+                                    ),
+                                  ),
                                 ],
                               ),
                               const SizedBox(height: 10),
@@ -650,12 +877,15 @@ class _PosScreenState extends State<PosScreen> {
                                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                                     decoration: InputDecoration(
-                                      labelText: 'المبلغ المدفوع كاش الآن',
+                                      labelText: isArabic ? 'المبلغ المدفوع كاش الآن' : 'Cash Amount Paid Now',
                                       labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
                                       prefixIcon: const Icon(Icons.attach_money),
                                       contentPadding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
                                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                                      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: brandOrange, width: 2)),
+                                      focusedBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                        borderSide: BorderSide(color: brandOrange, width: 2),
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -672,8 +902,14 @@ class _PosScreenState extends State<PosScreen> {
                                       child: Row(
                                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                         children: [
-                                          Text('المتبقي للآجل:', style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.bold, color: Colors.red.shade700)),
-                                          Text('${remaining.toStringAsFixed(2)} ج.م', style: TextStyle(fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.bold, color: Colors.red.shade700)),
+                                          Text(
+                                            isArabic ? 'المتبقي للآجل:' : 'Remaining Credit:',
+                                            style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.bold, color: Colors.red.shade700),
+                                          ),
+                                          Text(
+                                            '${context.fmtNum(remaining.toStringAsFixed(2))} $currency',
+                                            style: TextStyle(fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.bold, color: Colors.red.shade700),
+                                          ),
                                         ],
                                       ),
                                     );
@@ -685,20 +921,30 @@ class _PosScreenState extends State<PosScreen> {
                                 width: double.infinity,
                                 height: 45,
                                 child: ElevatedButton.icon(
-                                  style: ElevatedButton.styleFrom(backgroundColor: brandOrange, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: brandOrange,
+                                    foregroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                  ),
                                   onPressed: () {
                                     double paidAmount = _total;
                                     if (paymentType == 'آجل') paidAmount = 0;
                                     if (paymentType == 'جزئي') paidAmount = partialAmountNotifier.value;
 
                                     if (paymentType == 'جزئي' && (paidAmount <= 0 || paidAmount >= _total)) {
-                                      _showCustomSnackBar('المبلغ المدفوع غير صحيح', true);
+                                      _showCustomSnackBar(
+                                        isArabic ? 'المبلغ المدفوع غير صحيح' : 'Invalid paid amount',
+                                        true,
+                                      );
                                       return;
                                     }
                                     _saveInvoice(sheetContext, paidAmount, paymentType);
                                   },
                                   icon: const Icon(Icons.check_circle_outline),
-                                  label: const Text('تأكيد وحفظ الفاتورة', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 15)),
+                                  label: Text(
+                                    isArabic ? 'تأكيد وحفظ الفاتورة' : 'Confirm & Save Invoice',
+                                    style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 15),
+                                  ),
                                 ),
                               )
                             ],
@@ -718,20 +964,34 @@ class _PosScreenState extends State<PosScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
+    final String currency = isArabic ? 'ج.م' : 'EGP';
+
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FA),
         appBar: AppBar(
           automaticallyImplyLeading: false,
-          actions: [
+          leading: !isArabic
+              ? IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: Colors.white),
+            onPressed: () => Navigator.pop(context),
+          )
+              : null,
+          actions: isArabic
+              ? [
             IconButton(
               icon: const Icon(Icons.arrow_forward_ios, size: 20, color: Colors.white),
               onPressed: () => Navigator.pop(context),
             ),
             const SizedBox(width: 8),
-          ],
-          title: const Text('المبيعات المباشرة (الشركة)', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.white, fontSize: 16)),
+          ]
+              : null,
+          title: Text(
+            context.tr('المبيعات المباشرة (الشركة)', 'Direct Sales (POS)'),
+            style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.white, fontSize: 16),
+          ),
           centerTitle: true,
           backgroundColor: primaryNavy,
           elevation: 0,
@@ -746,7 +1006,7 @@ class _PosScreenState extends State<PosScreen> {
                   child: TextField(
                     onChanged: (val) => setState(() => _searchQuery = val.toLowerCase()),
                     decoration: InputDecoration(
-                      hintText: 'ابحث عن منتج...',
+                      hintText: context.tr('ابحث عن منتج...', 'Search for a product...'),
                       prefixIcon: const Icon(Icons.search, color: Colors.grey),
                       filled: true,
                       fillColor: Colors.white,
@@ -761,24 +1021,44 @@ class _PosScreenState extends State<PosScreen> {
                   child: StreamBuilder<QuerySnapshot>(
                     stream: _firestore.collection('products').snapshots(),
                     builder: (context, snapshot) {
-                      if (snapshot.connectionState == ConnectionState.waiting) return Center(child: CircularProgressIndicator(color: brandOrange));
-                      if (!snapshot.hasData || snapshot.data!.docs.isEmpty) return const Center(child: Text('المخزن فارغ', style: TextStyle(fontFamily: 'Cairo')));
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return Center(child: CircularProgressIndicator(color: brandOrange));
+                      }
+                      if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                        return Center(
+                          child: Text(
+                            context.tr('المخزن فارغ', 'Inventory is empty'),
+                            style: const TextStyle(fontFamily: 'Cairo'),
+                          ),
+                        );
+                      }
 
                       var docs = snapshot.data!.docs;
                       if (_searchQuery.isNotEmpty) {
-                        docs = docs.where((doc) => ((doc.data() as Map<String, dynamic>)['name'] ?? '').toString().toLowerCase().contains(_searchQuery)).toList();
+                        docs = docs.where((doc) {
+                          final d = doc.data() as Map<String, dynamic>;
+                          final nAr = (d['name'] ?? '').toString().toLowerCase();
+                          final nEn = (d['nameEn'] ?? '').toString().toLowerCase();
+                          return nAr.contains(_searchQuery) || nEn.contains(_searchQuery);
+                        }).toList();
                       }
 
                       return GridView.builder(
                         padding: const EdgeInsets.all(12),
-                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, childAspectRatio: 0.72, crossAxisSpacing: 10, mainAxisSpacing: 10),
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 2,
+                          childAspectRatio: 0.72,
+                          crossAxisSpacing: 10,
+                          mainAxisSpacing: 10,
+                        ),
                         itemCount: docs.length,
                         itemBuilder: (context, index) {
                           var doc = docs[index];
                           var data = doc.data() as Map<String, dynamic>;
-                          String name = data['name'] ?? 'منتج';
+                          String nameAr = (data['name'] ?? context.tr('منتج', 'Product')).toString();
+                          String nameEn = (data['nameEn'] ?? '').toString().trim();
+                          String displayName = isArabic ? nameAr : (nameEn.isNotEmpty ? nameEn : nameAr);
 
-                          // 🌟 التعديل الجذري والدقيق لجلب الصورة بنفس أسلوب شاشة المخزون
                           String imageUrl = '';
                           if (data['imageUrl'] != null && data['imageUrl'].toString().isNotEmpty) {
                             imageUrl = data['imageUrl'].toString();
@@ -789,14 +1069,20 @@ class _PosScreenState extends State<PosScreen> {
                           double price = double.tryParse((data['price'] ?? 0).toString()) ?? 0.0;
                           int stock = int.tryParse((data['stockQuantity'] ?? 0).toString()) ?? 0;
 
-                          int qtyInCart = _cartItems.firstWhere((item) => item['id'] == doc.id, orElse: () => {'qty': 0})['qty'];
+                          int qtyInCart = (_cartItems.firstWhere(
+                                (item) => item['id'] == doc.id,
+                            orElse: () => {'qty': 0},
+                          )['qty'] as num).toInt();
 
                           return InkWell(
                             onTap: () => _addToCart(doc),
                             borderRadius: BorderRadius.circular(16),
                             child: Card(
                               elevation: 2,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: qtyInCart > 0 ? brandOrange : Colors.transparent, width: 2)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                                side: BorderSide(color: qtyInCart > 0 ? brandOrange : Colors.transparent, width: 2),
+                              ),
                               child: Padding(
                                 padding: const EdgeInsets.all(8.0),
                                 child: Column(
@@ -804,18 +1090,25 @@ class _PosScreenState extends State<PosScreen> {
                                   children: [
                                     Expanded(
                                       child: Stack(
-                                        alignment: Alignment.topRight,
+                                        alignment: AlignmentDirectional.topStart,
                                         children: [
                                           Container(
                                             width: double.infinity,
-                                            decoration: BoxDecoration(color: primaryNavy.withOpacity(0.05), borderRadius: BorderRadius.circular(10)),
+                                            decoration: BoxDecoration(
+                                              color: primaryNavy.withOpacity(0.05),
+                                              borderRadius: BorderRadius.circular(10),
+                                            ),
                                             child: imageUrl.isNotEmpty
                                                 ? ClipRRect(
                                               borderRadius: BorderRadius.circular(10),
                                               child: Image.network(
                                                 imageUrl,
                                                 fit: BoxFit.cover,
-                                                errorBuilder: (ctx, err, stack) => Icon(Icons.image_not_supported, size: 30, color: Colors.grey.shade400),
+                                                errorBuilder: (ctx, err, stack) => Icon(
+                                                  Icons.image_not_supported,
+                                                  size: 30,
+                                                  color: Colors.grey.shade400,
+                                                ),
                                               ),
                                             )
                                                 : Icon(Icons.inventory_2, size: 40, color: primaryNavy.withOpacity(0.3)),
@@ -826,17 +1119,32 @@ class _PosScreenState extends State<PosScreen> {
                                               child: CircleAvatar(
                                                 radius: 12,
                                                 backgroundColor: brandOrange,
-                                                child: Text('$qtyInCart', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                                                child: Text(
+                                                  context.fmtNum(qtyInCart),
+                                                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                                                ),
                                               ),
                                             ),
                                         ],
                                       ),
                                     ),
                                     const SizedBox(height: 8),
-                                    Text(name, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 12, height: 1.2)),
+                                    Text(
+                                      displayName,
+                                      textAlign: TextAlign.center,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 12, height: 1.2),
+                                    ),
                                     const SizedBox(height: 4),
-                                    Text('$price ج.م', style: TextStyle(fontFamily: 'Cairo', color: brandOrange, fontWeight: FontWeight.bold, fontSize: 14)),
-                                    Text('المخزون: $stock', style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: stock > 0 ? Colors.green : Colors.red)),
+                                    Text(
+                                      '${context.fmtNum(price)} $currency',
+                                      style: TextStyle(fontFamily: 'Cairo', color: brandOrange, fontWeight: FontWeight.bold, fontSize: 14),
+                                    ),
+                                    Text(
+                                      isArabic ? 'المخزون: ${context.fmtNum(stock)}' : 'Stock: $stock',
+                                      style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: stock > 0 ? Colors.green : Colors.red),
+                                    ),
                                   ],
                                 ),
                               ),
@@ -901,13 +1209,22 @@ class _PosScreenState extends State<PosScreen> {
                             Container(
                               padding: const EdgeInsets.all(6),
                               decoration: BoxDecoration(color: brandOrange, shape: BoxShape.circle),
-                              child: Text('${_cartItems.length}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
+                              child: Text(
+                                context.fmtNum(_cartItems.length),
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                              ),
                             ),
                             const SizedBox(width: 10),
-                            const Text('مراجعة وإتمام', style: TextStyle(fontFamily: 'Cairo', color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
+                            Text(
+                              context.tr('مراجعة وإتمام', 'Review & Checkout'),
+                              style: const TextStyle(fontFamily: 'Cairo', color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+                            ),
                           ],
                         ),
-                        Text('${_total.toStringAsFixed(2)} ج.م', style: const TextStyle(fontFamily: 'Cairo', color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                        Text(
+                          '${context.fmtNum(_total.toStringAsFixed(2))} $currency',
+                          style: const TextStyle(fontFamily: 'Cairo', color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                        ),
                       ],
                     ),
                   ),

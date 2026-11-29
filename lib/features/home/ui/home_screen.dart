@@ -8,6 +8,7 @@ import 'package:shimmer/shimmer.dart';
 
 import '../../../core/routing/routes.dart';
 import '../../../core/widgets/custom_bottom_sheet.dart';
+import '../../../core/localization/locale_cubit.dart';
 import '../logic/home_cubit.dart';
 import '../logic/home_state.dart';
 import 'product_shimmer.dart';
@@ -18,6 +19,8 @@ import '../../cart/logic/cart_cubit.dart';
 import '../../cart/logic/cart_state.dart';
 import '../../ai_assistant/ui/naaseh_sheet.dart';
 import '../data/models/product_model.dart';
+import 'widgets/live_activity_ticker.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 String toArabicNumbers(String input) {
   const english = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
@@ -102,6 +105,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
+
     return GestureDetector(
       onTap: () => FocusScope.of(context).unfocus(),
       child: Scaffold(
@@ -109,12 +114,47 @@ class _HomeScreenState extends State<HomeScreen> {
         appBar: AppBar(
           backgroundColor: pureWhiteBackground,
           elevation: 0,
-          titleSpacing: 16,
-          title: Image.asset('assets/images/RAMY_STORE_ERP_PRIMARY_2400x900.png', height: 38, fit: BoxFit.contain),
+          titleSpacing: 12,
+          title: Image.asset('assets/images/RAMY_STORE_ERP_PRIMARY_2400x900.png', height: 34, fit: BoxFit.contain),
           actions: [
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                // 🌐 زر تبديل اللغة الفوري (عربي / EN)
+                InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    context.read<LocaleCubit>().toggleLanguage();
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: primaryNavy.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: primaryNavy.withValues(alpha: 0.25)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.language_rounded, color: primaryNavy, size: 16),
+                        const SizedBox(width: 4),
+                        Text(
+                          isArabic ? 'EN' : 'عربي',
+                          style: TextStyle(
+                            color: primaryNavy,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            fontFamily: 'Cairo',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+
+                // 🌟 إشعار المفضلة (باقي كما هو في الأعلى)
                 BlocBuilder<FavoritesCubit, FavoritesState>(
                   builder: (context, favState) {
                     int favCount = 0;
@@ -123,45 +163,32 @@ class _HomeScreenState extends State<HomeScreen> {
                       clipBehavior: Clip.none,
                       children: [
                         IconButton(
-                          icon: Icon(Icons.favorite_border, color: primaryNavy, size: 26),
+                          constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+                          padding: EdgeInsets.zero,
+                          icon: Icon(Icons.favorite_border, color: primaryNavy, size: 25),
                           onPressed: () => context.push(Routes.wishlist),
                         ),
                         if (favCount > 0)
                           Positioned(
-                            right: 4, top: 4,
+                            right: 0, top: 0,
                             child: Container(
                               padding: const EdgeInsets.all(4),
-                              decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
-                              child: Text(toArabicNumbers('$favCount'), style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                ),
-                BlocBuilder<CartCubit, CartState>(
-                  builder: (context, state) {
-                    int badgeCount = 0;
-                    if (state is CartUpdated) badgeCount = state.totalQuantity;
-
-                    return Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        IconButton(
-                          icon: Icon(Icons.shopping_cart_outlined, color: primaryNavy, size: 26),
-                          onPressed: () => context.push(Routes.cart),
-                        ),
-                        if (badgeCount > 0)
-                          Positioned(
-                            right: 4, top: 4,
-                            child: Container(
-                              padding: const EdgeInsets.all(4),
-                              decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
-                              constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
-                              child: Text(
-                                badgeCount.toString().replaceAllMapped(RegExp(r'[0-9]'), (match) => String.fromCharCode(match.group(0)!.codeUnitAt(0) + 1584)),
-                                style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
-                                textAlign: TextAlign.center,
+                              decoration: const BoxDecoration(
+                                color: Colors.red,
+                                shape: BoxShape.circle,
+                              ),
+                              constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+                              child: Center(
+                                child: Text(
+                                  context.fmtNum(favCount),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w900,
+                                    fontFamily: 'Cairo',
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
                               ),
                             ),
                           ),
@@ -169,20 +196,135 @@ class _HomeScreenState extends State<HomeScreen> {
                     );
                   },
                 ),
+
+                // ✅ إظهار أيقونة سلة المشتريات للأدمن فقط (role == 'admin')
+                if (FirebaseAuth.instance.currentUser != null)
+                  StreamBuilder<DocumentSnapshot>(
+                    stream: FirebaseFirestore.instance
+                        .collection('users')
+                        .doc(FirebaseAuth.instance.currentUser!.uid)
+                        .snapshots(),
+                    builder: (context, userSnapshot) {
+                      final userData = userSnapshot.data?.data() as Map<String, dynamic>?;
+                      final bool isAdmin = userData?['role'] == 'admin';
+
+                      if (!isAdmin) return const SizedBox.shrink();
+
+                      return BlocBuilder<CartCubit, CartState>(
+                        builder: (context, cartState) {
+                          final int cartCount = context.read<CartCubit>().cartItemsAsMap.length;
+                          return Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              IconButton(
+                                constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+                                padding: EdgeInsets.zero,
+                                icon: Icon(Icons.shopping_cart_outlined, color: primaryNavy, size: 25),
+                                onPressed: () => context.push(Routes.cart),
+                              ),
+                              if (cartCount > 0)
+                                Positioned(
+                                  right: 0,
+                                  top: 0,
+                                  child: Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: BoxDecoration(
+                                      color: brandOrange,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+                                    child: Center(
+                                      child: Text(
+                                        context.fmtNum(cartCount),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w900,
+                                          fontFamily: 'Cairo',
+                                        ),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
+                      );
+                    },
+                  ),
                 IconButton(
-                  icon: Icon(Icons.person_outline, color: primaryNavy, size: 28),
+                  constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+                  padding: EdgeInsets.zero,
+                  icon: Icon(Icons.person_outline, color: primaryNavy, size: 26),
                   onPressed: () => context.push(Routes.profile),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
               ],
             ),
           ],
         ),
-        floatingActionButton: FloatingActionButton(
-          backgroundColor: brandOrange,
-          onPressed: () => showModalBottomSheet(context: context, isScrollControlled: true, builder: (context) => const NaasehSheet()),
-          child: const Icon(Icons.support_agent, color: Colors.white, size: 28),
+
+        // 🌟 زرار المساعد الذكي
+        floatingActionButton: Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              FloatingActionButton(
+                backgroundColor: brandOrange,
+                elevation: 4,
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                onPressed: () {
+                  HapticFeedback.heavyImpact();
+                  showModalBottomSheet(context: context, isScrollControlled: true, builder: (context) => const NaasehSheet());
+                },
+                child: Image.asset(
+                  'assets/images/naaseh_avatar.jpg',
+                  width: 60,
+                  height: 60,
+                  fit: BoxFit.cover,
+                  errorBuilder: (context, error, stackTrace) => const Icon(Icons.psychology_alt_rounded, color: Colors.white, size: 30),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: primaryNavy,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: [
+                    BoxShadow(
+                      color: primaryNavy.withOpacity(0.3),
+                      blurRadius: 4,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.auto_awesome, color: Colors.amber, size: 14),
+                    const SizedBox(width: 4),
+                    Text(
+                      context.tr('اسأل ناصح', 'Ask Naaseh'),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                        fontFamily: 'Cairo',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
+        floatingActionButtonLocation: FloatingActionButtonLocation.startFloat,
+
         body: RefreshIndicator(
           color: brandOrange,
           onRefresh: () async {
@@ -192,12 +334,18 @@ class _HomeScreenState extends State<HomeScreen> {
           child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.only(top: 6, bottom: 2),
+                  child: LiveActivityTicker(),
+                ),
+              ),
               SliverToBoxAdapter(
                 child: Container(
                   color: pureWhiteBackground,
                   padding: const EdgeInsets.only(top: 8, left: 16, right: 16, bottom: 12),
                   child: Directionality(
-                    textDirection: TextDirection.rtl,
+                    textDirection: context.appDirection,
                     child: Row(
                       children: [
                         Expanded(
@@ -207,14 +355,20 @@ class _HomeScreenState extends State<HomeScreen> {
                               controller: _searchController,
                               onChanged: (value) => context.read<HomeCubit>().searchProducts(value),
                               decoration: InputDecoration(
-                                hintText: 'ابحث عن منتج...',
+                                hintText: context.tr('ابحث عن منتج...', 'Search for a product...'),
                                 hintStyle: const TextStyle(color: Colors.grey, fontSize: 13, fontFamily: 'Cairo'),
                                 prefixIcon: Icon(Icons.search, color: brandOrange, size: 22),
                                 filled: true,
                                 fillColor: const Color(0xFFF5F7FA),
                                 contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 16),
-                                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: const BorderSide(color: Colors.transparent)),
-                                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: BorderSide(color: brandOrange, width: 1.5)),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(30),
+                                  borderSide: BorderSide(color: Colors.orange.shade800, width: 1.3),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(30),
+                                  borderSide: BorderSide(color: Colors.orange.shade900, width: 2.0),
+                                ),
                               ),
                             ),
                           ),
@@ -250,7 +404,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     borderRadius: BorderRadius.circular(14),
                                     boxShadow: [
                                       BoxShadow(
-                                        color: brandOrange.withOpacity(0.3),
+                                        color: brandOrange.withValues(alpha: 0.3),
                                         blurRadius: 8,
                                         offset: const Offset(0, 4),
                                       )
@@ -287,7 +441,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   builder: (context, snapshot) {
                     if (snapshot.connectionState == ConnectionState.waiting) return _buildBannerShimmer();
 
-                    List<Map<String, dynamic>> displayAds = [];
+                    List displayAds = [];
                     if (snapshot.hasData && snapshot.data!.docs.isNotEmpty) {
                       displayAds = snapshot.data!.docs
                           .map((doc) => doc.data() as Map<String, dynamic>)
@@ -297,8 +451,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
                     if (displayAds.isEmpty) {
                       displayAds = [
-                        {'title': 'أقوى عروض المتجر', 'subtitle': 'خصومات حصرية على المنتجات'},
-                        {'title': 'وصل حديثاً!', 'subtitle': 'تصفح أحدث المنتجات التقنية الآن'},
+                        {
+                          'title': 'أقوى عروض المتجر',
+                          'titleEn': 'Best Store Deals',
+                          'subtitle': 'خصومات حصرية على المنتجات',
+                          'subtitleEn': 'Exclusive discounts on top products',
+                        },
+                        {
+                          'title': 'وصل حديثاً!',
+                          'titleEn': 'New Arrivals!',
+                          'subtitle': 'تصفح أحدث المنتجات التقنية الآن',
+                          'subtitleEn': 'Browse the latest tech products now',
+                        },
                       ];
                     }
 
@@ -323,11 +487,23 @@ class _HomeScreenState extends State<HomeScreen> {
                                 if (displayAds.isEmpty) return const SizedBox.shrink();
 
                                 final actualIndex = index % displayAds.length;
-                                final data = displayAds[actualIndex];
+                                final data = displayAds[actualIndex] as Map<String, dynamic>;
 
-                                final title = data['title'] ?? '';
-                                final subtitle = data['subtitle'] ?? '';
-                                final imageUrl = data['imageUrl'] ?? '';
+                                final String rawTitle = (data['title'] ?? '').toString();
+                                final String rawTitleAr = (data['titleAr'] ?? '').toString();
+                                final String rawTitleEn = (data['titleEn'] ?? '').toString();
+                                final String title = isArabic
+                                    ? (rawTitleAr.isNotEmpty ? rawTitleAr : rawTitle)
+                                    : (rawTitleEn.isNotEmpty ? rawTitleEn : rawTitle);
+
+                                final String rawSub = (data['subtitle'] ?? '').toString();
+                                final String rawSubAr = (data['subtitleAr'] ?? '').toString();
+                                final String rawSubEn = (data['subtitleEn'] ?? '').toString();
+                                final String subtitle = isArabic
+                                    ? (rawSubAr.isNotEmpty ? rawSubAr : rawSub)
+                                    : (rawSubEn.isNotEmpty ? rawSubEn : rawSub);
+
+                                final String imageUrl = (data['imageUrl'] ?? '').toString();
 
                                 final bool isActivePage = index == _currentPage;
 
@@ -339,7 +515,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     gradient: imageUrl.isEmpty ? LinearGradient(colors: [primaryNavy, const Color(0xFF1B263B)], begin: Alignment.topRight, end: Alignment.bottomLeft) : null,
                                     borderRadius: BorderRadius.circular(16),
                                     boxShadow: isActivePage
-                                        ? [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 8, offset: const Offset(0, 4))]
+                                        ? [BoxShadow(color: Colors.black.withValues(alpha: 0.1), blurRadius: 8, offset: const Offset(0, 4))]
                                         : [],
                                   ),
                                   child: ClipRRect(
@@ -347,11 +523,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                     child: imageUrl.isEmpty
                                         ? Stack(
                                       children: [
-                                        Positioned(left: -20, bottom: -20, child: CircleAvatar(radius: 60, backgroundColor: brandOrange.withAlpha(40))),
+                                        PositionedDirectional(end: -20, bottom: -20, child: CircleAvatar(radius: 60, backgroundColor: brandOrange.withValues(alpha: 0.15))),
                                         Padding(
                                           padding: const EdgeInsets.all(20.0),
                                           child: Directionality(
-                                            textDirection: TextDirection.rtl,
+                                            textDirection: context.appDirection,
                                             child: Column(
                                               crossAxisAlignment: CrossAxisAlignment.start,
                                               mainAxisAlignment: MainAxisAlignment.center,
@@ -397,7 +573,8 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 8),
+
                       ],
                     );
                   },
@@ -412,15 +589,18 @@ class _HomeScreenState extends State<HomeScreen> {
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Padding(
-                            padding: EdgeInsets.only(right: 16, top: 4, bottom: 8),
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(start: 16, top: 4, bottom: 8),
                             child: Align(
-                              alignment: Alignment.centerRight,
-                              child: Text('تسوق حسب القسم', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.black87)),
+                              alignment: AlignmentDirectional.centerStart,
+                              child: Text(
+                                context.tr('تسوق حسب القسم', 'Shop by Category'),
+                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.black87),
+                              ),
                             ),
                           ),
                           Directionality(
-                            textDirection: TextDirection.rtl,
+                            textDirection: context.appDirection,
                             child: SizedBox(
                               height: 38,
                               child: ListView.builder(
@@ -442,7 +622,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                       });
                                     },
                                     child: Container(
-                                      margin: const EdgeInsets.only(left: 8),
+                                      margin: const EdgeInsetsDirectional.only(end: 8),
                                       padding: const EdgeInsets.symmetric(horizontal: 18),
                                       decoration: BoxDecoration(
                                         color: isSelected ? brandOrange : Colors.white,
@@ -450,7 +630,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                         border: Border.all(color: isSelected ? brandOrange : Colors.grey.shade300),
                                       ),
                                       child: Center(
-                                        child: Text(cat.name, style: TextStyle(color: isSelected ? Colors.white : primaryNavy, fontWeight: FontWeight.bold, fontSize: 13, fontFamily: 'Cairo')),
+                                        child: Text(
+                                          cat.localizedName(isArabic),
+                                          style: TextStyle(color: isSelected ? Colors.white : primaryNavy, fontWeight: FontWeight.bold, fontSize: 13, fontFamily: 'Cairo'),
+                                        ),
                                       ),
                                     ),
                                   );
@@ -466,12 +649,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
 
-              const SliverToBoxAdapter(
+              SliverToBoxAdapter(
                 child: Padding(
-                  padding: EdgeInsets.only(right: 16, top: 20, bottom: 12),
+                  padding: const EdgeInsetsDirectional.only(start: 16, top: 20, bottom: 12),
                   child: Align(
-                    alignment: Alignment.centerRight,
-                    child: Text('وصل حديثاً', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.black87)),
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      context.tr('وصل حديثاً', 'New Arrivals'),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.black87),
+                    ),
                   ),
                 ),
               ),
@@ -483,17 +669,22 @@ class _HomeScreenState extends State<HomeScreen> {
                   if (state is HomeLoaded) {
                     final products = state.products;
                     return SliverPadding(
-                      padding: const EdgeInsets.only(left: 12, right: 12, bottom: 24),
+                      padding: const EdgeInsets.only(left: 12, right: 12, bottom: 140),
                       sliver: SliverGrid(
                         gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: 2,
-                          childAspectRatio: 0.70, // 👈 تم التعديل طفيفاً عشان مساحة النجوم
+                          childAspectRatio: 0.70,
                           crossAxisSpacing: 10,
                           mainAxisSpacing: 10,
                         ),
                         delegate: SliverChildBuilderDelegate(
-                              (context, index) => InteractiveProductCard(product: products[index]),
+                              (context, index) => InteractiveProductCard(
+                            key: ValueKey(products[index].id),
+                            product: products[index],
+                          ),
                           childCount: products.length,
+                          addAutomaticKeepAlives: true,
+                          addRepaintBoundaries: true,
                         ),
                       ),
                     );
@@ -509,58 +700,54 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-class InteractiveProductCard extends StatefulWidget {
+class InteractiveProductCard extends StatelessWidget {
   final ProductModel product;
   const InteractiveProductCard({super.key, required this.product});
 
   @override
-  State<InteractiveProductCard> createState() => _InteractiveProductCardState();
-}
-
-class _InteractiveProductCardState extends State<InteractiveProductCard> {
-  int _localQty = 0;
-  bool _isExpanded = false;
-
-  @override
   Widget build(BuildContext context) {
-    String displayImage = widget.product.images.isNotEmpty ? widget.product.images.first : widget.product.imageUrl;
+    final bool isArabic = context.isArabic;
+    String displayImage = product.images.isNotEmpty ? product.images.first : product.imageUrl;
     final brandOrange = Colors.orange.shade600;
     final primaryNavy = const Color(0xFF0D1B2A);
 
+    int currentStock = 0;
+    try { currentStock = ((product as dynamic).stockQuantity ?? 0).toInt(); } catch (e) { currentStock = 999; }
+
+    bool isOutOfStock = currentStock <= 0;
+
     int sales = 0;
-    try { sales = (widget.product as dynamic).salesCount ?? 0; } catch(e) {}
+    try { sales = ((product as dynamic).salesCount ?? 0).toInt(); } catch(e) {}
     bool isBestSeller = sales >= 10;
 
     double oldPrice = 0;
-    try { oldPrice = (widget.product as dynamic).oldPrice ?? 0; } catch(e) {}
-    bool hasDiscount = oldPrice > widget.product.price;
-    int discountPerc = hasDiscount ? (((oldPrice - widget.product.price) / oldPrice) * 100).toInt() : 0;
+    try { oldPrice = (product as dynamic).oldPrice ?? 0; } catch(e) {}
+    bool hasDiscount = oldPrice > product.price;
+    int discountPerc = hasDiscount ? (((oldPrice - product.price) / oldPrice) * 100).toInt() : 0;
 
-    // 🚀 جلب التقييم الفعلي من المنتج
     double actualRating = 0.0;
     int actualReviewsCount = 0;
     try {
-      actualRating = double.tryParse((widget.product as dynamic).rating?.toString() ?? '0') ?? 0.0;
+      actualRating = double.tryParse((product as dynamic).rating?.toString() ?? '0') ?? 0.0;
     } catch(e) {}
     try {
-      actualReviewsCount = int.tryParse((widget.product as dynamic).reviewsCount?.toString() ?? '0') ?? 0;
+      actualReviewsCount = int.tryParse((product as dynamic).reviewsCount?.toString() ?? '0') ?? 0;
     } catch(e) {}
 
     bool hasReviews = actualRating > 0 && actualReviewsCount > 0;
-    // تحديد لو المنتج جديد (لو مفيش تقييمات ولا مبيعات)
     bool isNewProduct = !hasReviews && !isBestSeller;
 
     return GestureDetector(
       onTap: () {
         HapticFeedback.lightImpact();
-        context.push(Routes.productDetails, extra: widget.product);
+        context.push(Routes.productDetails, extra: product);
       },
       child: Container(
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: Colors.grey.shade200),
-          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 4, offset: const Offset(0, 2))],
+          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 4, offset: const Offset(0, 2))],
         ),
         child: Stack(
           children: [
@@ -588,27 +775,25 @@ class _InteractiveProductCardState extends State<InteractiveProductCard> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
                   child: Directionality(
-                    textDirection: TextDirection.rtl,
+                    textDirection: context.appDirection,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          widget.product.name,
+                          product.localizedName(isArabic),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontWeight: FontWeight.bold, color: primaryNavy, fontFamily: 'Cairo', fontSize: 12, height: 1.2),
                         ),
                         const SizedBox(height: 4),
-
-                        // 🚀 عرض النجوم والتقييمات بطريقة احترافية
                         if (hasReviews)
                           Row(
                             children: [
                               Icon(Icons.star_rounded, color: Colors.amber.shade600, size: 14),
                               const SizedBox(width: 2),
-                              Text(toArabicNumbers(actualRating.toStringAsFixed(1)), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
-                              Text(toArabicNumbers(' ($actualReviewsCount)'), style: const TextStyle(color: Colors.grey, fontSize: 10)),
+                              Text(context.fmtNum(actualRating.toStringAsFixed(1)), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                              Text(context.fmtNum(' ($actualReviewsCount)'), style: const TextStyle(color: Colors.grey, fontSize: 10)),
                             ],
                           )
                         else
@@ -616,10 +801,12 @@ class _InteractiveProductCardState extends State<InteractiveProductCard> {
                             children: [
                               Icon(Icons.star_outline_rounded, color: Colors.grey.shade300, size: 14),
                               const SizedBox(width: 2),
-                              Text('بدون تقييمات', style: TextStyle(color: Colors.grey.shade400, fontSize: 10, fontFamily: 'Cairo')),
+                              Text(
+                                context.tr('بدون تقييمات', 'No reviews'),
+                                style: TextStyle(color: Colors.grey.shade400, fontSize: 10, fontFamily: 'Cairo'),
+                              ),
                             ],
                           ),
-
                         const SizedBox(height: 6),
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.end,
@@ -629,18 +816,21 @@ class _InteractiveProductCardState extends State<InteractiveProductCard> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    '${toArabicNumbers(widget.product.price.toString())} ج.م',
+                                    '${context.fmtNum(product.price)} ${context.currency}',
                                     style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14),
                                   ),
                                   if (hasDiscount)
                                     Row(
                                       children: [
                                         Text(
-                                          '${toArabicNumbers(oldPrice.toString())} ج.م',
+                                          '${context.fmtNum(oldPrice)} ${context.currency}',
                                           style: const TextStyle(color: Colors.grey, fontSize: 10, decoration: TextDecoration.lineThrough),
                                         ),
                                         const SizedBox(width: 4),
-                                        Text(toArabicNumbers('$discountPerc% خصم'), style: TextStyle(color: Colors.green.shade600, fontSize: 10, fontWeight: FontWeight.bold)),
+                                        Text(
+                                          context.tr('${context.fmtNum(discountPerc)}% خصم', '$discountPerc% OFF'),
+                                          style: TextStyle(color: Colors.green.shade600, fontSize: 10, fontWeight: FontWeight.bold),
+                                        ),
                                       ],
                                     )
                                   else
@@ -657,140 +847,157 @@ class _InteractiveProductCardState extends State<InteractiveProductCard> {
                 ),
               ],
             ),
-
-            // 🚀 بادج "الأكثر مبيعاً"
             if (isBestSeller)
-              Positioned(
-                top: 0, right: 0,
+              PositionedDirectional(
+                top: 0, start: 0,
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: const BoxDecoration(
                     color: Color(0xFF0056D2),
-                    borderRadius: BorderRadius.only(topLeft: Radius.circular(12), bottomRight: Radius.circular(12)),
+                    borderRadius: BorderRadiusDirectional.only(
+                      topStart: Radius.circular(12),
+                      bottomEnd: Radius.circular(12),
+                    ),
                   ),
-                  child: const Text('الأكثر مبيعاً', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+                  child: Text(
+                    context.tr('الأكثر مبيعاً', 'Best Seller'),
+                    style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                  ),
                 ),
               )
-            // 🚀 بادج "منتج جديد" (بيظهر لو ملهاش مبيعات أو تقييمات قوية)
             else if (isNewProduct)
-              Positioned(
-                top: 0, right: 0,
+              PositionedDirectional(
+                top: 0, start: 0,
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: Colors.red.shade600,
-                    borderRadius: const BorderRadius.only(topLeft: Radius.circular(12), bottomRight: Radius.circular(12)),
+                    borderRadius: const BorderRadiusDirectional.only(
+                      topStart: Radius.circular(12),
+                      bottomEnd: Radius.circular(12),
+                    ),
                   ),
-                  child: const Row(
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.local_fire_department_rounded, color: Colors.white, size: 10),
-                      SizedBox(width: 2),
-                      Text('جديد', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+                      const Icon(Icons.local_fire_department_rounded, color: Colors.white, size: 10),
+                      const SizedBox(width: 2),
+                      Text(
+                        context.tr('جديد', 'New'),
+                        style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                      ),
                     ],
                   ),
                 ),
               ),
+            PositionedDirectional(
+              top: 6, end: 6,
+              child: RepaintBoundary(
+                child: BlocSelector<FavoritesCubit, FavoritesState, bool>(
+                  selector: (state) {
+                    if (state is FavoritesLoaded) {
+                      return state.favoriteIds.contains(product.id);
+                    }
+                    return false;
+                  },
+                  builder: (context, isFavorite) {
+                    return GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        context.read<FavoritesCubit>().toggleFavorite(product);
+                      },
+                      child: CircleAvatar(
+                        backgroundColor: brandOrange.withValues(alpha: 0.15),
+                        radius: 16,
+                        child: Icon(
+                          isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                          color: brandOrange,
+                          size: 18,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+            PositionedDirectional(
+              bottom: 8, end: 8,
+              child: BlocBuilder<CartCubit, CartState>(
+                builder: (context, cartState) {
+                  final cartCubit = context.read<CartCubit>();
+                  final int currentQty = cartCubit.getQuantity(product);
+                  bool canAddMore = currentQty < currentStock;
+                  bool isExpanded = currentQty > 1;
 
-            Positioned(
-              top: 6, left: 6,
-              child: BlocBuilder<FavoritesCubit, FavoritesState>(
-                builder: (context, favoritesState) {
-                  bool isFavorite = false;
-                  if (favoritesState is FavoritesLoaded) isFavorite = favoritesState.favoriteIds.contains(widget.product.id);
-                  return GestureDetector(
-                    onTap: () {
-                      HapticFeedback.vibrate();
-                      context.read<FavoritesCubit>().toggleFavorite(widget.product);
-                    },
-                    child: CircleAvatar(
-                      backgroundColor: brandOrange.withOpacity(0.15),
-                      radius: 16,
-                      child: Icon(
-                        isFavorite ? Icons.favorite : Icons.favorite_border,
-                        color: brandOrange,
-                        size: 18,
+                  return AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 300),
+                    child: currentQty == 0
+                        ? GestureDetector(
+                      key: const ValueKey('addBtn'),
+                      onTap: isOutOfStock ? null : () {
+                        HapticFeedback.heavyImpact();
+                        cartCubit.addToCart(product);
+                      },
+                      child: Container(
+                        width: 30, height: 30,
+                        decoration: BoxDecoration(
+                          color: isOutOfStock ? Colors.grey.shade100 : Colors.white,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.grey.shade300),
+                        ),
+                        child: Icon(isOutOfStock ? Icons.block : Icons.add, color: isOutOfStock ? Colors.grey.shade400 : Colors.black87, size: 18),
+                      ),
+                    )
+                        : !isExpanded
+                        ? GestureDetector(
+                      key: const ValueKey('cartBtn'),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        cartCubit.increaseQuantity(product);
+                      },
+                      child: Container(
+                        height: 30,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        decoration: BoxDecoration(color: brandOrange, borderRadius: BorderRadius.circular(8)),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.shopping_cart, color: Colors.white, size: 14),
+                            const SizedBox(width: 4),
+                            Text(context.fmtNum(currentQty), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+                          ],
+                        ),
+                      ),
+                    )
+                        : Container(
+                      key: const ValueKey('qtyBtn'),
+                      height: 30,
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      decoration: BoxDecoration(color: brandOrange, borderRadius: BorderRadius.circular(8)),
+                      child: Row(
+                        children: [
+                          GestureDetector(
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              cartCubit.decreaseQuantity(product);
+                            },
+                            child: Icon(currentQty == 1 ? Icons.delete_outline : Icons.remove, color: Colors.white, size: 18),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(context.fmtNum(currentQty), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+                          const SizedBox(width: 8),
+                          GestureDetector(
+                            onTap: canAddMore ? () {
+                              HapticFeedback.selectionClick();
+                              cartCubit.increaseQuantity(product);
+                            } : null,
+                            child: Icon(Icons.add, color: canAddMore ? Colors.white : Colors.white38, size: 18),
+                          ),
+                        ],
                       ),
                     ),
                   );
                 },
-              ),
-            ),
-            Positioned(
-              bottom: 8, left: 8,
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 300),
-                child: _localQty == 0
-                    ? GestureDetector(
-                  key: const ValueKey('addBtn'),
-                  onTap: () {
-                    HapticFeedback.heavyImpact();
-                    setState(() { _localQty = 1; _isExpanded = false; });
-                    context.read<CartCubit>().addToCart(widget.product);
-                  },
-                  child: Container(
-                    width: 30, height: 30,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.grey.shade300),
-                    ),
-                    child: const Icon(Icons.add, color: Colors.black87, size: 18),
-                  ),
-                )
-                    : !_isExpanded
-                    ? GestureDetector(
-                  key: const ValueKey('cartBtn'),
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    setState(() => _isExpanded = true);
-                  },
-                  child: Container(
-                    height: 30,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    decoration: BoxDecoration(color: brandOrange, borderRadius: BorderRadius.circular(8)),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.shopping_cart, color: Colors.white, size: 14),
-                        const SizedBox(width: 4),
-                        Text(toArabicNumbers('$_localQty'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
-                      ],
-                    ),
-                  ),
-                )
-                    : Container(
-                  key: const ValueKey('qtyBtn'),
-                  height: 30,
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  decoration: BoxDecoration(color: brandOrange, borderRadius: BorderRadius.circular(8)),
-                  child: Row(
-                    children: [
-                      GestureDetector(
-                        onTap: () {
-                          HapticFeedback.vibrate();
-                          if (_localQty == 1) {
-                            setState(() { _localQty = 0; _isExpanded = false; });
-                            context.read<CartCubit>().removeFromCart(widget.product);
-                          } else {
-                            setState(() => _localQty--);
-                          }
-                        },
-                        child: Icon(_localQty == 1 ? Icons.delete_outline : Icons.remove, color: Colors.white, size: 18),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(toArabicNumbers('$_localQty'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
-                      const SizedBox(width: 8),
-                      GestureDetector(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          setState(() => _localQty++);
-                          context.read<CartCubit>().addToCart(widget.product);
-                        },
-                        child: const Icon(Icons.add, color: Colors.white, size: 18),
-                      ),
-                    ],
-                  ),
-                ),
               ),
             ),
           ],
@@ -835,6 +1042,22 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
     return catActive || priceActive || sortActive || _discountOnly || ratingActive;
   }
 
+  String _sortLabel(String option, bool isArabic) {
+    if (isArabic) return option;
+    switch (option) {
+      case 'الأحدث':
+        return 'Newest';
+      case 'الأقل سعراً':
+        return 'Price: Low to High';
+      case 'الأعلى سعراً':
+        return 'Price: High to Low';
+      case 'الأكثر مبيعاً':
+        return 'Best Selling';
+      default:
+        return option;
+    }
+  }
+
   Widget _buildRatingChip(String label, int value, Color primaryNavy, Color brandOrange) {
     final isSelected = _selectedRating == value;
     return ChoiceChip(
@@ -851,11 +1074,12 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
     final Color brandOrange = Colors.orange.shade600;
     final Color primaryNavy = const Color(0xFF0D1B2A);
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Container(
         padding: const EdgeInsets.only(top: 24, left: 24, right: 24, bottom: 16),
         decoration: const BoxDecoration(
@@ -878,7 +1102,10 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
               children: [
                 Icon(Icons.tune_rounded, color: primaryNavy, size: 28),
                 const SizedBox(width: 12),
-                Text('تصفية متقدمة', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: primaryNavy)),
+                Text(
+                  context.tr('تصفية متقدمة', 'Advanced Filter'),
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: primaryNavy),
+                ),
               ],
             ),
             const SizedBox(height: 24),
@@ -888,7 +1115,10 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('القسم', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.grey.shade800)),
+                    Text(
+                      context.tr('القسم', 'Category'),
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.grey.shade800),
+                    ),
                     const SizedBox(height: 12),
                     BlocBuilder<HomeCubit, HomeState>(
                       builder: (context, state) {
@@ -900,9 +1130,12 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                               children: state.categories.map((cat) {
                                 final isSelected = _selectedCategory == cat.name || (_selectedCategory == null && cat.name == 'الكل');
                                 return Padding(
-                                  padding: const EdgeInsets.only(left: 8.0),
+                                  padding: const EdgeInsetsDirectional.only(end: 8.0),
                                   child: ChoiceChip(
-                                    label: Text(cat.name, style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13, color: isSelected ? Colors.white : primaryNavy)),
+                                    label: Text(
+                                      cat.localizedName(isArabic),
+                                      style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13, color: isSelected ? Colors.white : primaryNavy),
+                                    ),
                                     selected: isSelected,
                                     selectedColor: brandOrange,
                                     backgroundColor: Colors.grey.shade100,
@@ -916,12 +1149,18 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                             ),
                           );
                         }
-                        return const Text('جاري تحميل الأقسام...', style: TextStyle(fontFamily: 'Cairo', color: Colors.grey));
+                        return Text(
+                          context.tr('جاري تحميل الأقسام...', 'Loading categories...'),
+                          style: const TextStyle(fontFamily: 'Cairo', color: Colors.grey),
+                        );
                       },
                     ),
                     const Divider(height: 32, thickness: 1),
 
-                    Text('الترتيب حسب', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.grey.shade800)),
+                    Text(
+                      context.tr('الترتيب حسب', 'Sort by'),
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.grey.shade800),
+                    ),
                     const SizedBox(height: 12),
                     Wrap(
                       spacing: 8,
@@ -929,7 +1168,10 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                       children: _sortOptions.map((option) {
                         final isSelected = _selectedSort == option;
                         return ChoiceChip(
-                          label: Text(option, style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13, color: isSelected ? Colors.white : primaryNavy)),
+                          label: Text(
+                            _sortLabel(option, isArabic),
+                            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13, color: isSelected ? Colors.white : primaryNavy),
+                          ),
                           selected: isSelected,
                           selectedColor: primaryNavy,
                           backgroundColor: Colors.grey.shade100,
@@ -945,9 +1187,12 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('نطاق السعر', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.grey.shade800)),
                         Text(
-                          '${toArabicNumbers(_priceRange.start.round().toString())} - ${toArabicNumbers(_priceRange.end.round().toString())} ج.م',
+                          context.tr('نطاق السعر', 'Price Range'),
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.grey.shade800),
+                        ),
+                        Text(
+                          '${context.fmtNum(_priceRange.start.round())} - ${context.fmtNum(_priceRange.end.round())} ${context.currency}',
                           style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: brandOrange),
                         ),
                       ],
@@ -965,21 +1210,27 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                     ),
                     const Divider(height: 24, thickness: 1),
 
-                    Text('التقييم', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.grey.shade800)),
+                    Text(
+                      context.tr('التقييم', 'Rating'),
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.grey.shade800),
+                    ),
                     const SizedBox(height: 12),
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        _buildRatingChip('الكل', 0, primaryNavy, brandOrange),
-                        _buildRatingChip('4 نجوم فأكثر ⭐', 4, primaryNavy, brandOrange),
-                        _buildRatingChip('3 نجوم فأكثر ⭐', 3, primaryNavy, brandOrange),
+                        _buildRatingChip(context.tr('الكل', 'All'), 0, primaryNavy, brandOrange),
+                        _buildRatingChip(context.tr('4 نجوم فأكثر ⭐', '4+ Stars ⭐'), 4, primaryNavy, brandOrange),
+                        _buildRatingChip(context.tr('3 نجوم فأكثر ⭐', '3+ Stars ⭐'), 3, primaryNavy, brandOrange),
                       ],
                     ),
                     const Divider(height: 32, thickness: 1),
 
                     SwitchListTile(
-                      title: Text('عرض التخفيضات فقط', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.grey.shade800)),
+                      title: Text(
+                        context.tr('عرض التخفيضات فقط', 'Discounts Only'),
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.grey.shade800),
+                      ),
                       contentPadding: EdgeInsets.zero,
                       activeColor: brandOrange,
                       value: _discountOnly,
@@ -1015,7 +1266,10 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       elevation: 0,
                     ),
-                    child: const Text('إظهار النتائج', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+                    child: Text(
+                      context.tr('إظهار النتائج', 'Show Results'),
+                      style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -1042,7 +1296,10 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                       side: BorderSide(color: Colors.grey.shade300, width: 2),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    child: Text('إعادة ضبط', style: TextStyle(color: Colors.grey.shade700, fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+                    child: Text(
+                      context.tr('إعادة ضبط', 'Reset'),
+                      style: TextStyle(color: Colors.grey.shade700, fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                    ),
                   ),
                 ),
               ],

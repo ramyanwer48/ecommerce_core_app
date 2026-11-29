@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../../core/localization/locale_cubit.dart';
 import '../services/purchase_service.dart';
 
 class InvoiceReviewScreen extends StatefulWidget {
@@ -72,6 +73,7 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
   }
 
   void _applyGlobalProfitMargin(double percentage) {
+    final bool isArabic = context.isArabicRead;
     setState(() {
       _currentGlobalMargin = percentage;
       for (var item in _extractedItems) {
@@ -82,7 +84,15 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
       }
     });
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('تم تطبيق نسبة $percentage% على الأصناف وتحديث أسعار البيع', style: const TextStyle(fontFamily: 'Cairo')), backgroundColor: successGreen),
+      SnackBar(
+        content: Text(
+          isArabic
+              ? 'تم تطبيق نسبة ${_formatNumber(percentage)}% على الأصناف وتحديث أسعار البيع'
+              : 'Applied ${_formatNumber(percentage)}% margin and updated selling prices',
+          style: const TextStyle(fontFamily: 'Cairo'),
+        ),
+        backgroundColor: successGreen,
+      ),
     );
   }
 
@@ -100,6 +110,7 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
   }
 
   void _showProfitMarginModal({int? targetItemIndex}) {
+    final bool isArabic = context.isArabicRead;
     FocusManager.instance.primaryFocus?.unfocus();
     List presetMargins = [10.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 75.0, 100.0, 150.0, 200.0];
 
@@ -109,28 +120,45 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       backgroundColor: Colors.white,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: SingleChildScrollView(
           child: Padding(
             padding: EdgeInsets.only(left: 20, right: 20, top: 20, bottom: MediaQuery.of(ctx).viewInsets.bottom + 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10))),
+                Container(
+                  width: 40,
+                  height: 5,
+                  decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10)),
+                ),
                 const SizedBox(height: 12),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     const SizedBox(width: 32),
-                    Text(
-                      targetItemIndex == null ? 'اختر نسبة الربح العامة للفاتورة' : 'اختر نسبة الربح للصنف',
-                      style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16, color: appPrimaryColor),
+                    Expanded(
+                      child: Text(
+                        targetItemIndex == null
+                            ? (isArabic ? 'اختر نسبة الربح العامة للفاتورة' : 'Select Global Invoice Margin')
+                            : (isArabic ? 'اختر نسبة الربح للصنف' : 'Select Item Profit Margin'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16, color: appPrimaryColor),
+                      ),
                     ),
                     Container(
                       width: 32,
                       height: 32,
-                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(6), border: Border.all(color: Colors.black, width: 1.5)),
-                      child: IconButton(icon: const Icon(Icons.close_rounded, color: Colors.black, size: 16), onPressed: () => Navigator.pop(ctx), padding: EdgeInsets.zero),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: Colors.black, width: 1.5),
+                      ),
+                      child: IconButton(
+                        icon: const Icon(Icons.close_rounded, color: Colors.black, size: 16),
+                        onPressed: () => Navigator.pop(ctx),
+                        padding: EdgeInsets.zero,
+                      ),
                     ),
                   ],
                 ),
@@ -153,7 +181,10 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                         _applyItemProfitMargin(targetItemIndex, margin as double);
                       }
                     },
-                    child: Text('${(margin as double).toInt()}%', style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+                    child: Text(
+                      '${context.fmtNum((margin as double).toInt())}%',
+                      style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+                    ),
                   )).toList(),
                 ),
                 const SizedBox(height: 10),
@@ -283,6 +314,7 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
   Future<void> _fetchCategoriesFromFirebase() async {
     try {
       var snapshot = await FirebaseFirestore.instance.collection('categories').get();
+      if (!mounted) return;
       setState(() {
         for (var doc in snapshot.docs) {
           Map data = doc.data();
@@ -315,25 +347,33 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
         _isLoadingCategories = false;
       });
     } catch (e) {
-      setState(() => _isLoadingCategories = false);
+      if (mounted) setState(() => _isLoadingCategories = false);
     }
   }
 
   void _showSupplierPickerModal() {
+    final bool isArabic = context.isArabicRead;
     FocusManager.instance.primaryFocus?.unfocus();
     showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       backgroundColor: Colors.white,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 12),
-            Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10))),
+            Container(
+              width: 40,
+              height: 5,
+              decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10)),
+            ),
             const SizedBox(height: 16),
-            Text('اختر من الموردين المسجلين', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16, color: appPrimaryColor)),
+            Text(
+              isArabic ? 'اختر من الموردين المسجلين' : 'Select Registered Supplier',
+              style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16, color: appPrimaryColor),
+            ),
             const Divider(),
             Flexible(
               child: StreamBuilder(
@@ -342,9 +382,12 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                   if (!snapshot.hasData) return Center(child: CircularProgressIndicator(color: appSecondaryColor));
                   var docs = snapshot.data!.docs;
                   if (docs.isEmpty) {
-                    return const Padding(
-                      padding: EdgeInsets.all(24.0),
-                      child: Text('لا يوجد موردون مسجلون حالياً', style: TextStyle(fontFamily: 'Cairo')),
+                    return Padding(
+                      padding: const EdgeInsets.all(24.0),
+                      child: Text(
+                        isArabic ? 'لا يوجد موردون مسجلون حالياً' : 'No registered suppliers found',
+                        style: const TextStyle(fontFamily: 'Cairo'),
+                      ),
                     );
                   }
                   return ListView.builder(
@@ -444,6 +487,7 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
   }
 
   void _addNewMainCategory(Map currentItem) {
+    final bool isArabic = context.isArabicRead;
     FocusManager.instance.primaryFocus?.unfocus();
     TextEditingController catController = TextEditingController();
     showModalBottomSheet(
@@ -451,23 +495,30 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Container(
           padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom + 20, left: 20, right: 20, top: 16),
           decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10))),
+              Container(
+                width: 40,
+                height: 5,
+                decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10)),
+              ),
               const SizedBox(height: 16),
-              Text('تصنيف أساسي جديد', style: TextStyle(fontFamily: 'Cairo', color: appPrimaryColor, fontWeight: FontWeight.bold, fontSize: 16)),
+              Text(
+                isArabic ? 'تصنيف أساسي جديد' : 'New Main Category',
+                style: TextStyle(fontFamily: 'Cairo', color: appPrimaryColor, fontWeight: FontWeight.bold, fontSize: 16),
+              ),
               const SizedBox(height: 16),
               TextField(
                 controller: catController,
                 autofocus: true,
                 style: const TextStyle(fontFamily: 'Cairo', fontSize: 14),
                 decoration: InputDecoration(
-                  hintText: 'اكتب اسم التصنيف هنا...',
+                  hintText: isArabic ? 'اكتب اسم التصنيف هنا...' : 'Enter category name here...',
                   isDense: true,
                   contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -478,7 +529,12 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: appSecondaryColor, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)), padding: const EdgeInsets.symmetric(vertical: 12)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: appSecondaryColor,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
                   onPressed: () async {
                     String newCat = catController.text.trim();
                     if (newCat.isNotEmpty) {
@@ -494,13 +550,19 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                         }
                       });
                       try {
-                        await FirebaseFirestore.instance.collection('categories').doc(newCat).set({'name': newCat, 'subCategories': ['General']}, SetOptions(merge: true));
+                        await FirebaseFirestore.instance.collection('categories').doc(newCat).set(
+                          {'name': newCat, 'subCategories': ['General']},
+                          SetOptions(merge: true),
+                        );
                       } catch (e) {
                         debugPrint("خطأ: $e");
                       }
                     }
                   },
-                  child: const Text('حفظ سريع', style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14)),
+                  child: Text(
+                    isArabic ? 'حفظ سريع' : 'Quick Save',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14),
+                  ),
                 ),
               )
             ],
@@ -511,6 +573,7 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
   }
 
   void _addNewSubCategory(String mainCategory, Map currentItem) {
+    final bool isArabic = context.isArabicRead;
     FocusManager.instance.primaryFocus?.unfocus();
     TextEditingController catController = TextEditingController();
     showModalBottomSheet(
@@ -518,23 +581,31 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Container(
           padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom + 20, left: 20, right: 20, top: 16),
           decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10))),
+              Container(
+                width: 40,
+                height: 5,
+                decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10)),
+              ),
               const SizedBox(height: 16),
-              Text('فرعي جديد لـ ($mainCategory)', style: TextStyle(fontFamily: 'Cairo', color: appPrimaryColor, fontWeight: FontWeight.bold, fontSize: 14), textAlign: TextAlign.center),
+              Text(
+                isArabic ? 'فرعي جديد لـ ($mainCategory)' : 'New Subcategory for ($mainCategory)',
+                style: TextStyle(fontFamily: 'Cairo', color: appPrimaryColor, fontWeight: FontWeight.bold, fontSize: 14),
+                textAlign: TextAlign.center,
+              ),
               const SizedBox(height: 16),
               TextField(
                 controller: catController,
                 autofocus: true,
                 style: const TextStyle(fontFamily: 'Cairo', fontSize: 14),
                 decoration: InputDecoration(
-                  hintText: 'اكتب اسم التصنيف هنا...',
+                  hintText: isArabic ? 'اكتب اسم التصنيف هنا...' : 'Enter subcategory name here...',
                   isDense: true,
                   contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -545,7 +616,12 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: appSecondaryColor, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)), padding: const EdgeInsets.symmetric(vertical: 12)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: appSecondaryColor,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
                   onPressed: () async {
                     String newSubCat = catController.text.trim();
                     if (newSubCat.isNotEmpty) {
@@ -577,7 +653,10 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                       }
                     }
                   },
-                  child: const Text('حفظ سريع', style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14)),
+                  child: Text(
+                    isArabic ? 'حفظ سريع' : 'Quick Save',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14),
+                  ),
                 ),
               )
             ],
@@ -588,6 +667,7 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
   }
 
   void _showCategorySelector(Map item, bool isMain) {
+    final bool isArabic = context.isArabicRead;
     FocusManager.instance.primaryFocus?.unfocus();
 
     showModalBottomSheet(
@@ -599,14 +679,23 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
           List options = isMain ? _localTaxonomy.keys.toList() : (_localTaxonomy[item['mainCategory']] as List? ?? []);
 
           return Directionality(
-            textDirection: TextDirection.rtl,
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 const SizedBox(height: 12),
-                Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10))),
+                Container(
+                  width: 40,
+                  height: 5,
+                  decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10)),
+                ),
                 const SizedBox(height: 16),
-                Text(isMain ? 'اختر التصنيف الأساسي' : 'اختر التصنيف الفرعي', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16, color: appPrimaryColor)),
+                Text(
+                  isMain
+                      ? (isArabic ? 'اختر التصنيف الأساسي' : 'Select Main Category')
+                      : (isArabic ? 'اختر التصنيف الفرعي' : 'Select Subcategory'),
+                  style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16, color: appPrimaryColor),
+                ),
                 const Divider(),
                 Flexible(
                   child: ListView.builder(
@@ -624,7 +713,9 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                               setState(() {
                                 if (isMain) {
                                   item['mainCategory'] = options[index];
-                                  item['subCategory'] = (_localTaxonomy[options[index]] as List).isNotEmpty ? (_localTaxonomy[options[index]] as List).first : 'General';
+                                  item['subCategory'] = (_localTaxonomy[options[index]] as List).isNotEmpty
+                                      ? (_localTaxonomy[options[index]] as List).first
+                                      : 'General';
                                 } else {
                                   item['subCategory'] = options[index];
                                 }
@@ -646,21 +737,44 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
   }
 
   Future<void> _approveAndSaveInvoice() async {
+    final bool isArabic = context.isArabicRead;
+
     if (_extractedItems.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: const Text('الفاتورة فارغة!', style: TextStyle(fontFamily: 'Cairo')), backgroundColor: alertRed));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isArabic ? 'الفاتورة فارغة!' : 'Invoice is empty!',
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
+          backgroundColor: alertRed,
+        ),
+      );
       return;
     }
     if (!_isAllItemsReady) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: const Text('تأكد من إكمال بيانات التصنيف لجميع الأصناف!', style: TextStyle(fontFamily: 'Cairo')), backgroundColor: alertRed));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isArabic
+                ? 'تأكد من إكمال بيانات التصنيف لجميع الأصناف!'
+                : 'Please complete category details for all items!',
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
+          backgroundColor: alertRed,
+        ),
+      );
       return;
     }
 
     FocusManager.instance.primaryFocus?.unfocus();
     HapticFeedback.heavyImpact();
-    showDialog(context: context, barrierDismissible: false, builder: (ctx) => Center(child: CircularProgressIndicator(color: appSecondaryColor)));
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => Center(child: CircularProgressIndicator(color: appSecondaryColor)),
+    );
 
     try {
-      // 🚀 الاعتماد على الاستنتاج التلقائي (Type Inference) لتمرير النوع الصارم بأمان
       var finalItemsToSave = _extractedItems.map((itemRaw) {
         Map item = itemRaw as Map;
         return <String, dynamic>{
@@ -682,7 +796,7 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
         supplierName: _supplierController.text.trim(),
         invoiceNumber: _invoiceNoController.text.trim(),
         invoiceDate: _selectedDate,
-        items: finalItemsToSave, // 🚀 سيتم قبولها كـ List> الآن
+        items: finalItemsToSave,
         source: 'ai',
       );
 
@@ -690,42 +804,58 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
       if (mounted) {
         showDialog(
           context: context,
-          builder: (dialogContext) => Dialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            backgroundColor: Colors.white,
-            child: Padding(
-              padding: const EdgeInsets.all(24.0),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(color: successGreen.withValues(alpha: 0.1), shape: BoxShape.circle),
-                    child: Icon(Icons.check_circle_rounded, color: successGreen, size: 60),
-                  ),
-                  const SizedBox(height: 20),
-                  Text('تم ترحيل الفاتورة بنجاح!', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18, color: appPrimaryColor), textAlign: TextAlign.center),
-                  const SizedBox(height: 12),
-                  const Text('تم تحديث المخزون، وتحديث حساب المورد، وإنشاء القيد المحاسبي بنجاح.', style: TextStyle(fontFamily: 'Cairo', fontSize: 14, color: Colors.black87), textAlign: TextAlign.center),
-                  const SizedBox(height: 24),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 50,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: appSecondaryColor,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        elevation: 0,
-                      ),
-                      onPressed: () {
-                        FocusManager.instance.primaryFocus?.unfocus();
-                        Navigator.pop(dialogContext);
-                        context.pop();
-                      },
-                      child: const Text('العودة للسجل', style: TextStyle(color: Colors.white, fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16)),
+          builder: (dialogContext) => Directionality(
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+            child: Dialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              backgroundColor: Colors.white,
+              child: Padding(
+                padding: const EdgeInsets.all(24.0),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(color: successGreen.withValues(alpha: 0.1), shape: BoxShape.circle),
+                      child: Icon(Icons.check_circle_rounded, color: successGreen, size: 60),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 20),
+                    Text(
+                      isArabic ? 'تم ترحيل الفاتورة بنجاح!' : 'Invoice Posted Successfully!',
+                      style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18, color: appPrimaryColor),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      isArabic
+                          ? 'تم تحديث المخزون، وتحديث حساب المورد، وإنشاء القيد المحاسبي بنجاح.'
+                          : 'Inventory, supplier account, and ledger entry have been updated successfully.',
+                      style: const TextStyle(fontFamily: 'Cairo', fontSize: 14, color: Colors.black87),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 24),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: appSecondaryColor,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          elevation: 0,
+                        ),
+                        onPressed: () {
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          Navigator.pop(dialogContext);
+                          context.pop();
+                        },
+                        child: Text(
+                          isArabic ? 'العودة للسجل' : 'Back to Log',
+                          style: const TextStyle(color: Colors.white, fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -733,7 +863,17 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
       }
     } catch (e) {
       if (mounted) Navigator.pop(context);
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('حدث خطأ أثناء الترحيل: $e', style: const TextStyle(fontFamily: 'Cairo')), backgroundColor: alertRed));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isArabic ? 'حدث خطأ أثناء الترحيل: $e' : 'Error while posting invoice: $e',
+              style: const TextStyle(fontFamily: 'Cairo'),
+            ),
+            backgroundColor: alertRed,
+          ),
+        );
+      }
     }
   }
 
@@ -749,33 +889,49 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
+    final String currency = isArabic ? 'ج.م' : 'EGP';
+
     if (_isLoadingCategories) {
-      return Scaffold(backgroundColor: appBackgroundColor, body: Center(child: CircularProgressIndicator(color: appSecondaryColor)));
+      return Scaffold(
+        backgroundColor: appBackgroundColor,
+        body: Center(child: CircularProgressIndicator(color: appSecondaryColor)),
+      );
     }
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: GestureDetector(
         onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
         child: Scaffold(
           backgroundColor: appBackgroundColor,
           appBar: AppBar(
             automaticallyImplyLeading: false,
-            title: const Text('مراجعة وتسكين الفاتورة', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18, color: Colors.white)),
+            leading: (!isArabic && Navigator.canPop(context))
+                ? IconButton(
+              icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 22),
+              onPressed: () => Navigator.pop(context),
+            )
+                : null,
+            title: Text(
+              context.tr('مراجعة وتسكين الفاتورة', 'Review & Map Invoice'),
+              style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18, color: Colors.white),
+            ),
             centerTitle: true,
             backgroundColor: appPrimaryColor,
             elevation: 0,
-            actions: [
-              if (Navigator.canPop(context))
-                Directionality(
-                  textDirection: TextDirection.ltr,
-                  child: IconButton(
-                    icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 22),
-                    onPressed: () => Navigator.pop(context),
-                  ),
+            actions: (isArabic && Navigator.canPop(context))
+                ? [
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: IconButton(
+                  icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 22),
+                  onPressed: () => Navigator.pop(context),
                 ),
-              if (Navigator.canPop(context)) const SizedBox(width: 8),
-            ],
+              ),
+              const SizedBox(width: 8),
+            ]
+                : null,
           ),
           body: SingleChildScrollView(
             padding: const EdgeInsets.all(12.0),
@@ -791,7 +947,11 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text('بيانات الفاتورة والمورد', textAlign: TextAlign.center, style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16, color: appSecondaryColor)),
+                        Text(
+                          context.tr('بيانات الفاتورة والمورد', 'Invoice & Supplier Details'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16, color: appSecondaryColor),
+                        ),
                         const SizedBox(height: 16),
                         TextField(
                           controller: _supplierController,
@@ -800,10 +960,10 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                           minLines: 1,
                           style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 12),
                           decoration: InputDecoration(
-                            labelText: 'اسم المورد',
-                            labelStyle: TextStyle(color: appSecondaryColor, fontSize: 12),
+                            labelText: context.tr('اسم المورد', 'Supplier Name'),
+                            labelStyle: TextStyle(color: appSecondaryColor, fontSize: 12, fontFamily: 'Cairo'),
                             suffixIcon: IconButton(
-                              tooltip: 'اختر من الموردين المسجلين',
+                              tooltip: context.tr('اختر من الموردين المسجلين', 'Select registered supplier'),
                               icon: Icon(Icons.storefront, color: appSecondaryColor, size: 20),
                               onPressed: _showSupplierPickerModal,
                             ),
@@ -822,8 +982,8 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13),
                                 decoration: InputDecoration(
-                                  labelText: 'رقم الفاتورة',
-                                  labelStyle: TextStyle(color: appSecondaryColor, fontSize: 13),
+                                  labelText: context.tr('رقم الفاتورة', 'Invoice Number'),
+                                  labelStyle: TextStyle(color: appSecondaryColor, fontSize: 13, fontFamily: 'Cairo'),
                                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                                   focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: appSecondaryColor, width: 2)),
                                   contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
@@ -840,8 +1000,8 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                                 readOnly: true,
                                 onTap: () => _selectDate(context),
                                 decoration: InputDecoration(
-                                  labelText: 'تاريخ الفاتورة',
-                                  labelStyle: TextStyle(color: appSecondaryColor, fontSize: 13),
+                                  labelText: context.tr('تاريخ الفاتورة', 'Invoice Date'),
+                                  labelStyle: TextStyle(color: appSecondaryColor, fontSize: 13, fontFamily: 'Cairo'),
                                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                                   focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: appSecondaryColor, width: 2)),
                                   suffixIcon: Icon(Icons.calendar_month, color: appSecondaryColor, size: 18),
@@ -858,11 +1018,19 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                           child: ElevatedButton.icon(
                             onPressed: () => _showProfitMarginModal(),
                             icon: const Icon(Icons.percent_rounded, size: 18),
-                            label: Text(
-                              _currentGlobalMargin == null
-                                  ? 'نسبة الربح العامة للفاتورة (اضغط للتطبيق)'
-                                  : 'نسبة الربح المطبقة: $_currentGlobalMargin% (اضغط للتغيير)',
-                              style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 12),
+                            label: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                _currentGlobalMargin == null
+                                    ? context.tr(
+                                  'نسبة الربح العامة للفاتورة (اضغط للتطبيق)',
+                                  'Global Invoice Profit Margin (Tap to apply)',
+                                )
+                                    : (isArabic
+                                    ? 'نسبة الربح المطبقة: ${context.fmtNum(_formatNumber(_currentGlobalMargin))}% (اضغط للتغيير)'
+                                    : 'Applied Margin: ${_formatNumber(_currentGlobalMargin)}% (Tap to change)'),
+                                style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 12),
+                              ),
                             ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: _currentGlobalMargin == null ? Colors.teal : Colors.teal.shade700,
@@ -891,7 +1059,10 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                     bool isNew = item['isNewProduct'];
                     bool isAutoMatched = item['isAutoMatched'] ?? false;
                     bool isCustom = item['isCustomMargin'] == true;
-                    bool isItemComplete = item['mappedName'] != null && item['mappedName'].toString().isNotEmpty && item['mainCategory'] != null && item['subCategory'] != null;
+                    bool isItemComplete = item['mappedName'] != null &&
+                        item['mappedName'].toString().isNotEmpty &&
+                        item['mainCategory'] != null &&
+                        item['subCategory'] != null;
                     Color cardBorderColor = isItemComplete ? (isNew ? appSecondaryColor : successGreen) : alertRed;
 
                     int qtyCarton = int.tryParse((item['qtyController'] as TextEditingController).text) ?? 0;
@@ -907,7 +1078,10 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                       color: Colors.white,
                       margin: const EdgeInsets.only(bottom: 16),
                       elevation: 3,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: cardBorderColor, width: 2)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: BorderSide(color: cardBorderColor, width: 2),
+                      ),
                       child: Padding(
                         padding: const EdgeInsets.all(14.0),
                         child: Column(
@@ -918,20 +1092,59 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                               children: [
                                 Row(
                                   children: [
-                                    Container(width: 32, height: 32, decoration: BoxDecoration(color: appPrimaryColor, shape: BoxShape.circle), child: Center(child: Text('${index + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)))),
+                                    Container(
+                                      width: 32,
+                                      height: 32,
+                                      decoration: BoxDecoration(color: appPrimaryColor, shape: BoxShape.circle),
+                                      child: Center(
+                                        child: Text(
+                                          context.fmtNum(index + 1),
+                                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                                        ),
+                                      ),
+                                    ),
                                     const SizedBox(width: 8),
-                                    IconButton(icon: const Icon(Icons.delete_outline, color: Colors.red), onPressed: () { FocusManager.instance.primaryFocus?.unfocus(); _removeItem(index); }),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline, color: Colors.red),
+                                      onPressed: () {
+                                        FocusManager.instance.primaryFocus?.unfocus();
+                                        _removeItem(index);
+                                      },
+                                    ),
                                   ],
                                 ),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                  decoration: BoxDecoration(color: (isAutoMatched || !isNew) ? successGreen.withValues(alpha: 0.15) : appSecondaryColor.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
+                                  decoration: BoxDecoration(
+                                    color: (isAutoMatched || !isNew)
+                                        ? successGreen.withValues(alpha: 0.15)
+                                        : appSecondaryColor.withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Icon(isAutoMatched ? Icons.auto_awesome : (isNew ? Icons.fiber_new_rounded : Icons.check_circle), size: 16, color: (isAutoMatched || !isNew) ? successGreen : appSecondaryColor),
+                                      Icon(
+                                        isAutoMatched
+                                            ? Icons.auto_awesome
+                                            : (isNew ? Icons.fiber_new_rounded : Icons.check_circle),
+                                        size: 16,
+                                        color: (isAutoMatched || !isNew) ? successGreen : appSecondaryColor,
+                                      ),
                                       const SizedBox(width: 6),
-                                      Text(isAutoMatched ? 'تم التعرف تلقائياً' : (isNew ? 'صنف جديد' : 'مربوط بصنف مسجل'), style: TextStyle(fontSize: 12, color: (isAutoMatched || !isNew) ? successGreen : appSecondaryColor, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+                                      Text(
+                                        isAutoMatched
+                                            ? context.tr('تم التعرف تلقائياً', 'Auto-Matched')
+                                            : (isNew
+                                            ? context.tr('صنف جديد', 'New Item')
+                                            : context.tr('مربوط بصنف مسجل', 'Linked to Existing')),
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: (isAutoMatched || !isNew) ? successGreen : appSecondaryColor,
+                                          fontWeight: FontWeight.bold,
+                                          fontFamily: 'Cairo',
+                                        ),
+                                      ),
                                     ],
                                   ),
                                 ),
@@ -944,8 +1157,8 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                               textAlign: TextAlign.center,
                               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                               decoration: InputDecoration(
-                                labelText: 'اسم الصنف',
-                                labelStyle: TextStyle(color: appSecondaryColor, fontSize: 12),
+                                labelText: context.tr('اسم الصنف', 'Item Name'),
+                                labelStyle: TextStyle(color: appSecondaryColor, fontSize: 12, fontFamily: 'Cairo'),
                                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                                 focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: appSecondaryColor, width: 2)),
                                 fillColor: isNew ? Colors.white : Colors.grey.shade100,
@@ -967,7 +1180,7 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                                     textAlign: TextAlign.center,
                                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Colors.teal),
                                     decoration: InputDecoration(
-                                      labelText: 'الكمية (كرتونة)',
+                                      labelText: context.tr('الكمية (كرتونة)', 'Qty (Cartons)'),
                                       labelStyle: const TextStyle(fontSize: 12, fontFamily: 'Cairo'),
                                       isDense: true,
                                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
@@ -984,9 +1197,9 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                                     textAlign: TextAlign.center,
                                     style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
                                     decoration: InputDecoration(
-                                      labelText: 'القطع بالكرتونة',
+                                      labelText: context.tr('القطع بالكرتونة', 'Units / Carton'),
                                       labelStyle: const TextStyle(fontSize: 12, fontFamily: 'Cairo'),
-                                      hintText: 'مثال: 12',
+                                      hintText: context.tr('مثال: 12', 'e.g., 12'),
                                       isDense: true,
                                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                                       focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: appSecondaryColor, width: 2)),
@@ -1011,7 +1224,9 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                                   Icon(Icons.inventory_2_rounded, size: 14, color: Colors.grey.shade600),
                                   const SizedBox(width: 4),
                                   Text(
-                                    'إجمالي عدد القطع = $totalPieces قطعة',
+                                    isArabic
+                                        ? 'إجمالي عدد القطع = ${context.fmtNum(totalPieces)} قطعة'
+                                        : 'Total Units = $totalPieces pcs',
                                     style: TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey.shade700),
                                   ),
                                 ],
@@ -1029,7 +1244,7 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                                         textAlign: TextAlign.center,
                                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                                         decoration: InputDecoration(
-                                          labelText: 'سعر الشراء (للكرتونة)',
+                                          labelText: context.tr('سعر الشراء (للكرتونة)', 'Cost / Carton'),
                                           labelStyle: const TextStyle(fontSize: 11, fontFamily: 'Cairo'),
                                           isDense: true,
                                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
@@ -1046,7 +1261,9 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                                       Padding(
                                         padding: const EdgeInsets.only(top: 4.0),
                                         child: Text(
-                                          'تكلفة القطعة = ${_formatNumber(unitCost)} ج.م',
+                                          isArabic
+                                              ? 'تكلفة القطعة = ${context.fmtNum(_formatNumber(unitCost))} $currency'
+                                              : 'Unit Cost = ${_formatNumber(unitCost)} $currency',
                                           style: TextStyle(fontFamily: 'Cairo', fontSize: 11, fontWeight: FontWeight.bold, color: Colors.blue.shade700),
                                         ),
                                       ),
@@ -1061,7 +1278,13 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                                       Row(
                                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                         children: [
-                                          Text('سعر البيع (للقطعة)', style: TextStyle(fontFamily: 'Cairo', fontSize: 11, fontWeight: FontWeight.w900, color: appSecondaryColor)),
+                                          Flexible(
+                                            child: Text(
+                                              context.tr('سعر البيع (للقطعة)', 'Sell / Unit'),
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(fontFamily: 'Cairo', fontSize: 11, fontWeight: FontWeight.w900, color: appSecondaryColor),
+                                            ),
+                                          ),
                                           InkWell(
                                             onTap: () => _showProfitMarginModal(targetItemIndex: index),
                                             child: Container(
@@ -1076,7 +1299,9 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                                                   const Icon(Icons.percent_rounded, size: 10, color: Colors.white),
                                                   const SizedBox(width: 2),
                                                   Text(
-                                                    item['itemMargin'] != null ? '${item['itemMargin']}' : 'نسبة',
+                                                    item['itemMargin'] != null
+                                                        ? context.fmtNum(_formatNumber(item['itemMargin']))
+                                                        : context.tr('نسبة', 'Margin'),
                                                     style: const TextStyle(fontFamily: 'Cairo', fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white),
                                                   ),
                                                 ],
@@ -1108,9 +1333,12 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text('إجمالي قيمة الصنف:', style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey, fontWeight: FontWeight.bold)),
                                 Text(
-                                  '${_formatNumber(cartonPrice * qtyCarton)} ج.م',
+                                  context.tr('إجمالي قيمة الصنف:', 'Item Total Value:'),
+                                  style: const TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey, fontWeight: FontWeight.bold),
+                                ),
+                                Text(
+                                  '${context.fmtNum(_formatNumber(cartonPrice * qtyCarton))} $currency',
                                   style: TextStyle(fontFamily: 'Cairo', fontSize: 14, color: appPrimaryColor, fontWeight: FontWeight.bold),
                                 ),
                               ],
@@ -1119,11 +1347,19 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
 
                             Container(
                               padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(color: appPrimaryColor.withValues(alpha: 0.02), border: Border.all(color: appSecondaryColor.withValues(alpha: 0.4)), borderRadius: BorderRadius.circular(10)),
+                              decoration: BoxDecoration(
+                                color: appPrimaryColor.withValues(alpha: 0.02),
+                                border: Border.all(color: appSecondaryColor.withValues(alpha: 0.4)),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  Text('التصنيف المحاسبي والمخزني:', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: appSecondaryColor)),
+                                  Text(
+                                    context.tr('التصنيف المحاسبي والمخزني:', 'Accounting & Stock Category:'),
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: appSecondaryColor, fontFamily: 'Cairo'),
+                                  ),
                                   const SizedBox(height: 12),
 
                                   Row(
@@ -1134,11 +1370,26 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                                           borderRadius: BorderRadius.circular(8),
                                           child: Container(
                                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                                            decoration: BoxDecoration(border: Border.all(color: Colors.grey.shade400), borderRadius: BorderRadius.circular(8), color: isNew ? Colors.white : Colors.grey.shade100),
+                                            decoration: BoxDecoration(
+                                              border: Border.all(color: Colors.grey.shade400),
+                                              borderRadius: BorderRadius.circular(8),
+                                              color: isNew ? Colors.white : Colors.grey.shade100,
+                                            ),
                                             child: Row(
                                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                               children: [
-                                                Expanded(child: Text(item['mainCategory'] ?? 'التصنيف الأساسي', style: TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.bold, color: isNew ? Colors.black87 : Colors.grey), overflow: TextOverflow.ellipsis)),
+                                                Expanded(
+                                                  child: Text(
+                                                    item['mainCategory'] ?? context.tr('التصنيف الأساسي', 'Main Category'),
+                                                    style: TextStyle(
+                                                      fontFamily: 'Cairo',
+                                                      fontSize: 12,
+                                                      fontWeight: FontWeight.bold,
+                                                      color: isNew ? Colors.black87 : Colors.grey,
+                                                    ),
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                ),
                                                 const Icon(Icons.arrow_drop_down, color: Colors.grey, size: 20),
                                               ],
                                             ),
@@ -1147,7 +1398,15 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                                       ),
                                       if (isNew) ...[
                                         const SizedBox(width: 8),
-                                        SizedBox(width: 40, child: IconButton(padding: EdgeInsets.zero, icon: Icon(Icons.add_circle, color: appSecondaryColor, size: 28), onPressed: () => _addNewMainCategory(item), tooltip: 'إضافة تصنيف')),
+                                        SizedBox(
+                                          width: 40,
+                                          child: IconButton(
+                                            padding: EdgeInsets.zero,
+                                            icon: Icon(Icons.add_circle, color: appSecondaryColor, size: 28),
+                                            onPressed: () => _addNewMainCategory(item),
+                                            tooltip: context.tr('إضافة تصنيف', 'Add Category'),
+                                          ),
+                                        ),
                                       ],
                                     ],
                                   ),
@@ -1161,11 +1420,26 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                                           borderRadius: BorderRadius.circular(8),
                                           child: Container(
                                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                                            decoration: BoxDecoration(border: Border.all(color: Colors.grey.shade400), borderRadius: BorderRadius.circular(8), color: isNew ? Colors.white : Colors.grey.shade100),
+                                            decoration: BoxDecoration(
+                                              border: Border.all(color: Colors.grey.shade400),
+                                              borderRadius: BorderRadius.circular(8),
+                                              color: isNew ? Colors.white : Colors.grey.shade100,
+                                            ),
                                             child: Row(
                                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                               children: [
-                                                Expanded(child: Text(item['subCategory'] ?? 'التصنيف الفرعي', style: TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.bold, color: isNew ? Colors.black87 : Colors.grey), overflow: TextOverflow.ellipsis)),
+                                                Expanded(
+                                                  child: Text(
+                                                    item['subCategory'] ?? context.tr('التصنيف الفرعي', 'Subcategory'),
+                                                    style: TextStyle(
+                                                      fontFamily: 'Cairo',
+                                                      fontSize: 12,
+                                                      fontWeight: FontWeight.bold,
+                                                      color: isNew ? Colors.black87 : Colors.grey,
+                                                    ),
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                ),
                                                 const Icon(Icons.arrow_drop_down, color: Colors.grey, size: 20),
                                               ],
                                             ),
@@ -1174,7 +1448,15 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                                       ),
                                       if (isNew) ...[
                                         const SizedBox(width: 8),
-                                        SizedBox(width: 40, child: IconButton(padding: EdgeInsets.zero, icon: Icon(Icons.add_circle, color: appSecondaryColor, size: 28), onPressed: () => _addNewSubCategory(item['mainCategory'], item), tooltip: 'إضافة تصنيف')),
+                                        SizedBox(
+                                          width: 40,
+                                          child: IconButton(
+                                            padding: EdgeInsets.zero,
+                                            icon: Icon(Icons.add_circle, color: appSecondaryColor, size: 28),
+                                            onPressed: () => _addNewSubCategory(item['mainCategory'], item),
+                                            tooltip: context.tr('إضافة تصنيف', 'Add Subcategory'),
+                                          ),
+                                        ),
                                       ],
                                     ],
                                   ),
@@ -1195,9 +1477,17 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                       FocusManager.instance.primaryFocus?.unfocus();
                       _addNewItemManually();
                     },
-                    style: OutlinedButton.styleFrom(foregroundColor: appPrimaryColor, side: BorderSide(color: appPrimaryColor, width: 2), padding: const EdgeInsets.symmetric(vertical: 14), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: appPrimaryColor,
+                      side: BorderSide(color: appPrimaryColor, width: 2),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
                     icon: const Icon(Icons.add),
-                    label: const Text('إضافة صنف جديد للفاتورة', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16)),
+                    label: Text(
+                      context.tr('إضافة صنف جديد للفاتورة', 'Add New Item to Invoice'),
+                      style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+                    ),
                   ),
                 ),
 
@@ -1205,9 +1495,21 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                   margin: const EdgeInsets.only(bottom: 40),
                   child: ElevatedButton.icon(
                     onPressed: _approveAndSaveInvoice,
-                    style: ElevatedButton.styleFrom(backgroundColor: appSecondaryColor, padding: const EdgeInsets.symmetric(vertical: 18), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: appSecondaryColor,
+                      padding: const EdgeInsets.symmetric(vertical: 18),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    ),
                     icon: const Icon(Icons.save_alt, color: Colors.white),
-                    label: Text('تأكيد وحفظ الفاتورة (${_formatNumber(_calculateGrandTotal)} EGP)', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white, fontFamily: 'Cairo')),
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        isArabic
+                            ? 'تأكيد وحفظ الفاتورة (${context.fmtNum(_formatNumber(_calculateGrandTotal))} $currency)'
+                            : 'Confirm & Save Invoice (${_formatNumber(_calculateGrandTotal)} $currency)',
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white, fontFamily: 'Cairo'),
+                      ),
+                    ),
                   ),
                 ),
               ],

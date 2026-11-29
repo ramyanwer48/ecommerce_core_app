@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import '../../../core/localization/locale_cubit.dart';
 
 class AdminBannerScreen extends StatelessWidget {
   const AdminBannerScreen({super.key});
@@ -11,34 +12,48 @@ class AdminBannerScreen extends StatelessWidget {
   final Color primaryNavy = const Color(0xFF0D1B2A);
   final Color brandOrange = const Color(0xFFFB8C00);
 
+  void _handleBackNavigation(BuildContext context) {
+    if (Navigator.canPop(context)) {
+      Navigator.pop(context);
+    } else {
+      context.go('/admin');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF5F7FA),
-      appBar: AppBar(
-        title: const Text('إدارة إعلانات المتجر', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18)),
-        backgroundColor: primaryNavy,
-        foregroundColor: Colors.white,
-        centerTitle: true,
-        automaticallyImplyLeading: false,
-        actions: [
-          // 🌟 الحل الأضمن والأبسط: استخدام Navigator.pop العادي لمنع أي إيرور لـ go_router
-          IconButton(
-            icon: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 20),
-            onPressed: () {
-              if (Navigator.canPop(context)) {
-                Navigator.pop(context);
-              } else {
-                context.go('/admin');
-              }
-            },
+    final bool isArabic = context.isArabic;
+
+    return Directionality(
+      textDirection: context.appDirection,
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF5F7FA),
+        appBar: AppBar(
+          title: Text(
+            context.tr('إدارة إعلانات المتجر', 'Store Banners Management'),
+            style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18),
           ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: Directionality(
-        textDirection: TextDirection.rtl,
-        child: StreamBuilder<QuerySnapshot>(
+          backgroundColor: primaryNavy,
+          foregroundColor: Colors.white,
+          centerTitle: true,
+          automaticallyImplyLeading: false,
+          leading: !isArabic
+              ? IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
+            onPressed: () => _handleBackNavigation(context),
+          )
+              : null,
+          actions: isArabic
+              ? [
+            IconButton(
+              icon: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 20),
+              onPressed: () => _handleBackNavigation(context),
+            ),
+            const SizedBox(width: 8),
+          ]
+              : null,
+        ),
+        body: StreamBuilder<QuerySnapshot>(
           stream: FirebaseFirestore.instance.collection('banners').snapshots(),
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
@@ -78,7 +93,11 @@ class AdminBannerScreen extends StatelessWidget {
       color: isFilled ? Colors.white : Colors.grey.shade100,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: isFilled ? Colors.transparent : Colors.grey.shade300, width: 1.5, style: isFilled ? BorderStyle.none : BorderStyle.solid),
+        side: BorderSide(
+          color: isFilled ? Colors.transparent : Colors.grey.shade300,
+          width: 1.5,
+          style: isFilled ? BorderStyle.none : BorderStyle.solid,
+        ),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
@@ -101,8 +120,12 @@ class AdminBannerScreen extends StatelessWidget {
                     ? null
                     : Center(
                   child: Text(
-                    '$slotNumber',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: isFilled ? brandOrange : Colors.grey.shade500),
+                    context.fmtNum(slotNumber),
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: isFilled ? brandOrange : Colors.grey.shade500,
+                    ),
                   ),
                 ),
               ),
@@ -114,23 +137,34 @@ class AdminBannerScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                        (data['title'] != null && data['title'].toString().isNotEmpty) ? data['title'] : 'بدون عنوان',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 15, color: primaryNavy)
+                      (data['title'] != null && data['title'].toString().isNotEmpty)
+                          ? data['title']
+                          : context.tr('بدون عنوان', 'Untitled'),
+                      style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 15, color: primaryNavy),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                        (data['subtitle'] != null && data['subtitle'].toString().isNotEmpty) ? data['subtitle'] : 'بدون تفاصيل',
-                        style: const TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey),
-                        maxLines: 1, overflow: TextOverflow.ellipsis
+                      (data['subtitle'] != null && data['subtitle'].toString().isNotEmpty)
+                          ? data['subtitle']
+                          : context.tr('بدون تفاصيل', 'No details'),
+                      style: const TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 )
                     : Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('خانة إعلانية فارغة', style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 15, color: Colors.grey.shade600)),
+                    Text(
+                      context.tr('خانة إعلانية فارغة', 'Empty Banner Slot'),
+                      style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 15, color: Colors.grey.shade600),
+                    ),
                     const SizedBox(height: 4),
-                    Text('اضغط هنا لإضافة إعلان في هذا المكان', style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey.shade500)),
+                    Text(
+                      context.tr('اضغط هنا لإضافة إعلان في هذا المكان', 'Tap here to add a banner in this slot'),
+                      style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.grey.shade500),
+                    ),
                   ],
                 ),
               ),
@@ -228,8 +262,21 @@ class _BannerEditSheetState extends State<_BannerEditSheet> {
   }
 
   Future<void> _saveBanner() async {
-    if (titleCtrl.text.trim().isEmpty && subCtrl.text.trim().isEmpty && _pickedImage == null && (imgCtrl.text.trim().isEmpty && (_removeExistingImage || widget.currentData?['imageUrl'] == null))) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لا يمكن حفظ إعلان فارغ تماماً', style: TextStyle(fontFamily: 'Cairo')), backgroundColor: Colors.red));
+    final bool isArabic = context.isArabicRead;
+
+    if (titleCtrl.text.trim().isEmpty &&
+        subCtrl.text.trim().isEmpty &&
+        _pickedImage == null &&
+        (imgCtrl.text.trim().isEmpty && (_removeExistingImage || widget.currentData?['imageUrl'] == null))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isArabic ? 'لا يمكن حفظ إعلان فارغ تماماً' : 'Cannot save a completely empty banner',
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
       return;
     }
 
@@ -245,8 +292,18 @@ class _BannerEditSheetState extends State<_BannerEditSheet> {
       if (uploadedUrl != null) {
         imageUrl = uploadedUrl;
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('فشل رفع الصورة', style: TextStyle(fontFamily: 'Cairo')), backgroundColor: Colors.red));
-        setState(() => _isLoading = false);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                isArabic ? 'فشل رفع الصورة' : 'Failed to upload image',
+                style: const TextStyle(fontFamily: 'Cairo'),
+              ),
+              backgroundColor: Colors.red,
+            ),
+          );
+          setState(() => _isLoading = false);
+        }
         return;
       }
     }
@@ -271,6 +328,7 @@ class _BannerEditSheetState extends State<_BannerEditSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     bool hasSavedImage = widget.currentData != null &&
@@ -279,7 +337,7 @@ class _BannerEditSheetState extends State<_BannerEditSheet> {
         !_removeExistingImage;
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Container(
         margin: const EdgeInsets.only(top: 60),
         padding: EdgeInsets.only(bottom: bottomInset > 0 ? bottomInset + 16 : 32, left: 24, right: 24, top: 16),
@@ -294,7 +352,8 @@ class _BannerEditSheetState extends State<_BannerEditSheet> {
             children: [
               Center(
                 child: Container(
-                  width: 40, height: 5,
+                  width: 40,
+                  height: 5,
                   decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10)),
                 ),
               ),
@@ -305,7 +364,13 @@ class _BannerEditSheetState extends State<_BannerEditSheet> {
                   const SizedBox(width: 40),
                   Expanded(
                     child: Text(
-                      widget.currentData == null ? 'تكوين الخانة رقم ${widget.slotNumber}' : 'تعديل الخانة رقم ${widget.slotNumber}',
+                      widget.currentData == null
+                          ? (isArabic
+                          ? 'تكوين الخانة رقم ${context.fmtNum(widget.slotNumber)}'
+                          : 'Configure Slot #${widget.slotNumber}')
+                          : (isArabic
+                          ? 'تعديل الخانة رقم ${context.fmtNum(widget.slotNumber)}'
+                          : 'Edit Slot #${widget.slotNumber}'),
                       style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: primaryNavy),
                       textAlign: TextAlign.center,
                     ),
@@ -324,7 +389,7 @@ class _BannerEditSheetState extends State<_BannerEditSheet> {
 
               _buildModernTextField(
                 controller: titleCtrl,
-                label: 'العنوان الرئيسي',
+                label: context.tr('العنوان الرئيسي', 'Main Title'),
                 icon: Icons.title_rounded,
                 onClear: () => setState(() => titleCtrl.clear()),
               ),
@@ -332,7 +397,7 @@ class _BannerEditSheetState extends State<_BannerEditSheet> {
 
               _buildModernTextField(
                 controller: subCtrl,
-                label: 'العنوان الفرعي (تفاصيل العرض)',
+                label: context.tr('العنوان الفرعي (تفاصيل العرض)', 'Subtitle (Offer Details)'),
                 icon: Icons.subtitles_rounded,
                 maxLines: 2,
                 onClear: () => setState(() => subCtrl.clear()),
@@ -355,12 +420,15 @@ class _BannerEditSheetState extends State<_BannerEditSheet> {
                         child: Image.network(widget.currentData!['imageUrl'], width: 45, height: 45, fit: BoxFit.cover),
                       ),
                       const SizedBox(width: 12),
-                      const Expanded(
-                        child: Text('يوجد صورة محفوظة مسبقاً', style: TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.bold, color: Colors.blueGrey)),
+                      Expanded(
+                        child: Text(
+                          context.tr('يوجد صورة محفوظة مسبقاً', 'Previously saved image'),
+                          style: const TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.bold, color: Colors.blueGrey),
+                        ),
                       ),
                       IconButton(
                         icon: const Icon(Icons.delete, color: Colors.red),
-                        tooltip: 'حذف الصورة الحالية',
+                        tooltip: context.tr('حذف الصورة الحالية', 'Remove current image'),
                         onPressed: () {
                           setState(() {
                             _removeExistingImage = true;
@@ -381,7 +449,7 @@ class _BannerEditSheetState extends State<_BannerEditSheet> {
                       textDirection: TextDirection.ltr,
                       child: _buildModernTextField(
                         controller: imgCtrl,
-                        label: 'Image URL (Optional)',
+                        label: context.tr('رابط الصورة (اختياري)', 'Image URL (Optional)'),
                         icon: Icons.link,
                         enabled: _pickedImage == null && !hasSavedImage,
                         onClear: () => setState(() => imgCtrl.clear()),
@@ -394,11 +462,19 @@ class _BannerEditSheetState extends State<_BannerEditSheet> {
                     child: ElevatedButton.icon(
                       onPressed: _pickImage,
                       icon: const Icon(Icons.photo_library, size: 18),
-                      label: Text(_pickedImage != null || hasSavedImage ? 'تغيير' : 'رفع صورة', style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+                      label: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          _pickedImage != null || hasSavedImage
+                              ? context.tr('تغيير', 'Change')
+                              : context.tr('رفع صورة', 'Upload'),
+                          style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+                        ),
+                      ),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: _pickedImage != null ? Colors.green : Colors.grey.shade800,
                         foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         elevation: 0,
                       ),
@@ -413,14 +489,21 @@ class _BannerEditSheetState extends State<_BannerEditSheet> {
                     children: [
                       const Icon(Icons.check_circle, color: Colors.green, size: 16),
                       const SizedBox(width: 4),
-                      const Text('تم اختيار صورة من المعرض', style: TextStyle(fontFamily: 'Cairo', color: Colors.green, fontSize: 12, fontWeight: FontWeight.bold)),
-                      const Spacer(),
+                      Expanded(
+                        child: Text(
+                          context.tr('تم اختيار صورة من المعرض', 'Image selected from gallery'),
+                          style: const TextStyle(fontFamily: 'Cairo', color: Colors.green, fontSize: 12, fontWeight: FontWeight.bold),
+                        ),
+                      ),
                       TextButton(
                         onPressed: () => setState(() {
                           _pickedImage = null;
                           _removeExistingImage = false;
                         }),
-                        child: const Text('إلغاء الصورة المرفوعة', style: TextStyle(color: Colors.red, fontFamily: 'Cairo', fontSize: 12)),
+                        child: Text(
+                          context.tr('إلغاء الصورة المرفوعة', 'Cancel image'),
+                          style: const TextStyle(color: Colors.red, fontFamily: 'Cairo', fontSize: 12),
+                        ),
                       )
                     ],
                   ),
@@ -441,7 +524,10 @@ class _BannerEditSheetState extends State<_BannerEditSheet> {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       elevation: 0,
                     ),
-                    child: const Text('حفظ ونشر التعديلات', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+                    child: Text(
+                      context.tr('حفظ ونشر التعديلات', 'Save & Publish Changes'),
+                      style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                    ),
                   ),
                   if (widget.currentData != null) ...[
                     const SizedBox(height: 12),
@@ -452,7 +538,10 @@ class _BannerEditSheetState extends State<_BannerEditSheet> {
                         padding: const EdgeInsets.symmetric(vertical: 16),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
-                      child: const Text('تفريغ هذه الخانة (حذف الإعلان بالكامل)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+                      child: Text(
+                        context.tr('تفريغ هذه الخانة (حذف الإعلان بالكامل)', 'Clear Slot (Delete Banner)'),
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                      ),
                     ),
                   ]
                 ],

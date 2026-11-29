@@ -46,3 +46,18 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+release_output/
+*.apk
+*.aab
+android/build/reports/
+
+release_output/
+*.apk
+*.aab
+android/build/reports/
+
+release_output/
+*.apk
+*.aab
+android/build/reports/

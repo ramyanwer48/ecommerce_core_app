@@ -7,6 +7,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/routing/routes.dart';
+import '../../../core/localization/locale_cubit.dart';
+import '../../auth/data/repos/auth_repo.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -22,15 +24,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final Color brandOrange = Colors.orange.shade600;
 
   Future<void> _logout(BuildContext context) async {
+    await AuthRepo.signOutGoogle();
     await FirebaseAuth.instance.signOut();
     final prefs = await SharedPreferences.getInstance();
+    final savedLang = prefs.getString('app_language_code');
     await prefs.clear();
+    if (savedLang != null) {
+      await prefs.setString('app_language_code', savedLang);
+    }
     if (context.mounted) {
       context.go(Routes.login);
     }
   }
 
   Future<void> _pickAndUploadImage(ImageSource source) async {
+    final bool isArabic = context.isArabicRead;
     try {
       final picker = ImagePicker();
       final pickedFile = await picker.pickImage(source: source, imageQuality: 70);
@@ -42,7 +50,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final file = File(pickedFile.path);
       final user = FirebaseAuth.instance.currentUser;
 
-      if (user == null) throw Exception('المستخدم غير مسجل الدخول');
+      if (user == null) {
+        throw Exception(isArabic ? 'المستخدم غير مسجل الدخول' : 'User is not signed in');
+      }
 
       final storageRef = FirebaseStorage.instance.ref().child('user_profiles/${user.uid}.jpg');
       await storageRef.putFile(file);
@@ -53,24 +63,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
       setState(() => _isUploading = false);
 
       if (mounted) {
-        // 🚀 الرسالة الجديدة (كبسولة شيك، سريعة، ولونها أخضر فخم)
         ScaffoldMessenger.of(context).clearSnackBars();
         ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: const Row(
+              content: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.verified_rounded, color: Colors.white, size: 20),
-                  SizedBox(width: 8),
-                  Text('تم تحديث صورتك', style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.bold)),
+                  const Icon(Icons.verified_rounded, color: Colors.white, size: 20),
+                  const SizedBox(width: 8),
+                  Text(
+                    isArabic ? 'تم تحديث صورتك' : 'Profile photo updated',
+                    style: const TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.bold),
+                  ),
                 ],
               ),
-              backgroundColor: const Color(0xFF10B981), // أخضر فخم
+              backgroundColor: const Color(0xFF10B981),
               behavior: SnackBarBehavior.floating,
               elevation: 0,
-              margin: const EdgeInsets.only(bottom: 24, left: 60, right: 60), // ملمومة في النص
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)), // شكل الكبسولة
-              duration: const Duration(milliseconds: 1500), // سريعة جداً (ثانية ونص)
+              margin: const EdgeInsets.only(bottom: 24, left: 60, right: 60),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+              duration: const Duration(milliseconds: 1500),
             )
         );
       }
@@ -80,12 +92,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ScaffoldMessenger.of(context).clearSnackBars();
         ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: const Row(
+              content: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.error_outline_rounded, color: Colors.white, size: 20),
-                  SizedBox(width: 8),
-                  Text('حدث خطأ، حاول مرة أخرى', style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.bold)),
+                  const Icon(Icons.error_outline_rounded, color: Colors.white, size: 20),
+                  const SizedBox(width: 8),
+                  Text(
+                    isArabic ? 'حدث خطأ، حاول مرة أخرى' : 'An error occurred, please try again',
+                    style: const TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.bold),
+                  ),
                 ],
               ),
               backgroundColor: Colors.red.shade700,
@@ -101,11 +116,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   void _showImageSourceDialog() {
+    final bool isArabic = context.isArabicRead;
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
       builder: (context) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Container(
           padding: const EdgeInsets.all(20),
           decoration: const BoxDecoration(
@@ -117,11 +133,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
             children: [
               Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10))),
               const SizedBox(height: 20),
-              const Text('تغيير الصورة الشخصية', style: TextStyle(fontFamily: 'Cairo', fontSize: 18, fontWeight: FontWeight.bold)),
+              Text(
+                isArabic ? 'تغيير الصورة الشخصية' : 'Change Profile Photo',
+                style: const TextStyle(fontFamily: 'Cairo', fontSize: 18, fontWeight: FontWeight.bold),
+              ),
               const SizedBox(height: 20),
               ListTile(
                 leading: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: brandOrange.withOpacity(0.1), shape: BoxShape.circle), child: Icon(Icons.camera_alt_rounded, color: brandOrange)),
-                title: const Text('التقاط صورة بالكاميرا', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+                title: Text(
+                  isArabic ? 'التقاط صورة بالكاميرا' : 'Take Photo with Camera',
+                  style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+                ),
                 onTap: () {
                   Navigator.pop(context);
                   _pickAndUploadImage(ImageSource.camera);
@@ -129,7 +151,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               ListTile(
                 leading: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: primaryNavy.withOpacity(0.1), shape: BoxShape.circle), child: Icon(Icons.photo_library_rounded, color: primaryNavy)),
-                title: const Text('اختيار من الاستوديو', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+                title: Text(
+                  isArabic ? 'اختيار من الاستوديو' : 'Choose from Gallery',
+                  style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+                ),
                 onTap: () {
                   Navigator.pop(context);
                   _pickAndUploadImage(ImageSource.gallery);
@@ -143,34 +168,47 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  Widget _buildBackButton(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: IconButton(
+        icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 22),
+        onPressed: () {
+          if (Navigator.canPop(context)) {
+            Navigator.pop(context);
+          } else {
+            Navigator.of(context, rootNavigator: true).maybePop();
+          }
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
     final user = FirebaseAuth.instance.currentUser;
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FA),
         appBar: AppBar(
-          automaticallyImplyLeading: false,
-          title: const Text('الملف الشخصي', style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 18)),
+          title: Text(
+            context.tr('حسابي', 'My Profile'),
+            style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontFamily: 'Cairo', fontSize: 18),
+          ),
           centerTitle: true,
           backgroundColor: primaryNavy,
-          foregroundColor: Colors.white,
           elevation: 0,
-          actions: [
-            Directionality(
-              textDirection: TextDirection.ltr,
-              child: IconButton(
-                icon: const Icon(Icons.arrow_back, color: Colors.white),
-                onPressed: () {
-                  HapticFeedback.lightImpact();
-                  if (Navigator.canPop(context)) Navigator.pop(context);
-                },
-              ),
-            ),
+          automaticallyImplyLeading: false,
+          leading: isArabic ? null : _buildBackButton(context),
+          actions: isArabic
+              ? [
+            _buildBackButton(context),
             const SizedBox(width: 8),
-          ],
+          ]
+              : null,
         ),
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(20.0),
@@ -179,7 +217,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               const SizedBox(height: 20),
 
               Stack(
-                alignment: Alignment.bottomLeft,
+                alignment: AlignmentDirectional.bottomEnd,
                 children: [
                   Container(
                     padding: const EdgeInsets.all(4),
@@ -198,9 +236,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           : null,
                     ),
                   ),
-                  Positioned(
+                  PositionedDirectional(
                     bottom: 0,
-                    left: 0,
+                    end: 0,
                     child: InkWell(
                       onTap: () {
                         HapticFeedback.selectionClick();
@@ -222,7 +260,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
               const SizedBox(height: 16),
 
               Text(
-                user?.email ?? 'مستخدم غير معروف',
+                user?.email ?? context.tr('مستخدم غير معروف', 'Unknown User'),
+                textDirection: user?.email != null ? TextDirection.ltr : context.appDirection,
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: primaryNavy, fontFamily: 'Cairo'),
               ),
               const SizedBox(height: 40),
@@ -234,8 +273,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   decoration: BoxDecoration(color: brandOrange.withOpacity(0.1), borderRadius: BorderRadius.circular(10)),
                   child: Icon(Icons.receipt_long_rounded, color: brandOrange),
                 ),
-                title: const Text('سجل الطلبات', style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 15)),
-                trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16, color: Colors.grey),
+                title: Text(
+                  context.tr('سجل الطلبات', 'Order History'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 15),
+                ),
+                trailing: const Icon(Icons.chevron_right, size: 22, color: Colors.grey),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: Colors.grey.shade200)),
                 tileColor: Colors.white,
                 onTap: () => context.push(Routes.orders),
@@ -250,8 +292,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   decoration: BoxDecoration(color: primaryNavy.withOpacity(0.1), borderRadius: BorderRadius.circular(10)),
                   child: Icon(Icons.location_on_rounded, color: primaryNavy),
                 ),
-                title: const Text('عناويني المحفوظة', style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 15)),
-                trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16, color: Colors.grey),
+                title: Text(
+                  context.tr('عناويني المحفوظة', 'Saved Addresses'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 15),
+                ),
+                trailing: const Icon(Icons.chevron_right, size: 22, color: Colors.grey),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: Colors.grey.shade200)),
                 tileColor: Colors.white,
                 onTap: () => context.push('/addresses'),
@@ -269,7 +314,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                   ),
                   icon: const Icon(Icons.logout_rounded, color: Colors.white),
-                  label: const Text('تسجيل الخروج', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white, fontFamily: 'Cairo')),
+                  label: Text(
+                    context.tr('تسجيل الخروج', 'Sign Out'),
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white, fontFamily: 'Cairo'),
+                  ),
                   onPressed: () => _logout(context),
                 ),
               ),

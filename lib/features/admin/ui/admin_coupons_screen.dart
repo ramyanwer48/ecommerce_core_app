@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../../core/localization/locale_cubit.dart';
 import '../logic/admin_coupons_cubit.dart';
 import '../data/repos/admin_coupons_repo.dart';
 
@@ -18,41 +19,63 @@ class AdminCouponsScreen extends StatelessWidget {
 class _AdminCouponsView extends StatelessWidget {
   const _AdminCouponsView();
 
+  void _handleBackNavigation(BuildContext context) {
+    if (Navigator.canPop(context)) {
+      Navigator.pop(context);
+    } else {
+      try {
+        Navigator.pushReplacementNamed(context, '/admin');
+      } catch (_) {}
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
+
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FA),
         appBar: AppBar(
-          title: const Text('إدارة كوبونات الخصم', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 18)),
+          title: Text(
+            context.tr('إدارة كوبونات الخصم', 'Promo Coupons'),
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+              fontSize: 18,
+              fontFamily: 'Cairo',
+            ),
+          ),
           centerTitle: true,
           backgroundColor: const Color(0xFF000826),
           iconTheme: const IconThemeData(color: Colors.white),
           elevation: 0,
           automaticallyImplyLeading: false,
-          actions: [
-            // 🌟 سهم الرجوع في أقصى الشمال واتجاهه للخارج بأمان تام
+          leading: !isArabic
+              ? IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
+            onPressed: () => _handleBackNavigation(context),
+          )
+              : null,
+          actions: isArabic
+              ? [
             IconButton(
               icon: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 20),
-              onPressed: () {
-                if (Navigator.canPop(context)) {
-                  Navigator.pop(context);
-                } else {
-                  try {
-                    Navigator.pushReplacementNamed(context, '/admin');
-                  } catch (_) {}
-                }
-              },
+              onPressed: () => _handleBackNavigation(context),
             ),
             const SizedBox(width: 8),
-          ],
+          ]
+              : null,
         ),
         floatingActionButton: FloatingActionButton.extended(
           onPressed: () => _showAddCouponBottomSheet(context),
           backgroundColor: const Color(0xFF000826),
           icon: const Icon(Icons.add, color: Colors.white),
-          label: const Text('إضافة كوبون جديد', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          label: Text(
+            context.tr('إضافة كوبون جديد', 'Add New Coupon'),
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+          ),
         ),
         body: BlocConsumer<AdminCouponsCubit, AdminCouponsState>(
           listener: (context, state) {
@@ -74,10 +97,10 @@ class _AdminCouponsView extends StatelessWidget {
             if (state is AdminCouponsLoaded) {
               final coupons = state.coupons;
               if (coupons.isEmpty) {
-                return const Center(
+                return Center(
                   child: Text(
-                    'لا توجد كوبونات مضافة حتى الآن 🎟️',
-                    style: TextStyle(fontSize: 16, color: Colors.grey, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                    context.tr('لا توجد كوبونات مضافة حتى الآن 🎟️', 'No coupons added yet 🎟️'),
+                    style: const TextStyle(fontSize: 16, color: Colors.grey, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
                   ),
                 );
               }
@@ -105,7 +128,9 @@ class _AdminCouponsView extends StatelessWidget {
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF000826)),
                       ),
                       subtitle: Text(
-                        'نسبة الخصم: ${coupon.discountPercentage}%',
+                        isArabic
+                            ? 'نسبة الخصم: ${context.fmtNum(coupon.discountPercentage)}%'
+                            : 'Discount: ${coupon.discountPercentage}%',
                         style: const TextStyle(color: Colors.black54, fontWeight: FontWeight.w500, fontFamily: 'Cairo'),
                       ),
                       trailing: Row(
@@ -137,6 +162,7 @@ class _AdminCouponsView extends StatelessWidget {
   }
 
   void _showAddCouponBottomSheet(BuildContext context) {
+    final bool isArabic = context.isArabicRead;
     final codeController = TextEditingController();
     final discountController = TextEditingController();
     final formKey = GlobalKey<FormState>();
@@ -157,38 +183,47 @@ class _AdminCouponsView extends StatelessWidget {
             right: 20,
           ),
           child: Directionality(
-            textDirection: TextDirection.rtl,
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
             child: Form(
               key: formKey,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Center(
-                    child: Text('إضافة كوبون خصم جديد', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+                  Center(
+                    child: Text(
+                      isArabic ? 'إضافة كوبون خصم جديد' : 'Add New Promo Coupon',
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                    ),
                   ),
                   const SizedBox(height: 20),
                   TextFormField(
                     controller: codeController,
-                    decoration: const InputDecoration(
-                      labelText: 'كود الكوبون (مثال: RAMY20)',
-                      labelStyle: TextStyle(fontFamily: 'Cairo'),
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: isArabic ? 'كود الكوبون (مثال: RAMY20)' : 'Coupon Code (e.g., RAMY20)',
+                      labelStyle: const TextStyle(fontFamily: 'Cairo'),
+                      border: const OutlineInputBorder(),
                     ),
-                    validator: (val) => val == null || val.isEmpty ? 'يرجى إدخال كود الكوبون' : null,
+                    validator: (val) => val == null || val.isEmpty
+                        ? (isArabic ? 'يرجى إدخال كود الكوبون' : 'Please enter coupon code')
+                        : null,
                   ),
                   const SizedBox(height: 16),
                   TextFormField(
                     controller: discountController,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'نسبة الخصم % (مثال: 15)',
-                      labelStyle: TextStyle(fontFamily: 'Cairo'),
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: isArabic ? 'نسبة الخصم % (مثال: 15)' : 'Discount % (e.g., 15)',
+                      labelStyle: const TextStyle(fontFamily: 'Cairo'),
+                      border: const OutlineInputBorder(),
                     ),
                     validator: (val) {
-                      if (val == null || val.isEmpty) return 'يرجى إدخال نسبة الخصم';
-                      if (double.tryParse(val) == null) return 'يرجى إدخال رقم صحيح';
+                      if (val == null || val.isEmpty) {
+                        return isArabic ? 'يرجى إدخال نسبة الخصم' : 'Please enter discount percentage';
+                      }
+                      if (double.tryParse(val) == null) {
+                        return isArabic ? 'يرجى إدخال رقم صحيح' : 'Please enter a valid number';
+                      }
                       return null;
                     },
                   ),
@@ -210,7 +245,10 @@ class _AdminCouponsView extends StatelessWidget {
                           Navigator.pop(sheetContext);
                         }
                       },
-                      child: const Text('حفظ وإضافة الكوبون', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+                      child: Text(
+                        isArabic ? 'حفظ وإضافة الكوبون' : 'Save & Add Coupon',
+                        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                      ),
                     ),
                   ),
                 ],
@@ -223,20 +261,32 @@ class _AdminCouponsView extends StatelessWidget {
   }
 
   void _showDeleteConfirmation(BuildContext context, String couponId) {
+    final bool isArabic = context.isArabicRead;
     final cubitInstance = context.read<AdminCouponsCubit>();
 
     showDialog(
       context: context,
       builder: (dialogContext) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('تأكيد الحذف', style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
-          content: const Text('هل أنت متأكد من رغبتك في حذف هذا الكوبون نهائياً؟', style: TextStyle(fontFamily: 'Cairo')),
+          title: Text(
+            isArabic ? 'تأكيد الحذف' : 'Confirm Deletion',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+          ),
+          content: Text(
+            isArabic
+                ? 'هل أنت متأكد من رغبتك في حذف هذا الكوبون نهائياً؟'
+                : 'Are you sure you want to permanently delete this coupon?',
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('تراجع', style: TextStyle(color: Colors.grey, fontFamily: 'Cairo')),
+              child: Text(
+                isArabic ? 'تراجع' : 'Cancel',
+                style: const TextStyle(color: Colors.grey, fontFamily: 'Cairo'),
+              ),
             ),
             ElevatedButton(
               onPressed: () {
@@ -244,7 +294,10 @@ class _AdminCouponsView extends StatelessWidget {
                 cubitInstance.deleteCoupon(couponId);
               },
               style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-              child: const Text('حذف', style: TextStyle(color: Colors.white, fontFamily: 'Cairo')),
+              child: Text(
+                isArabic ? 'حذف' : 'Delete',
+                style: const TextStyle(color: Colors.white, fontFamily: 'Cairo'),
+              ),
             ),
           ],
         ),

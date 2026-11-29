@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart' hide TextDirection;
+import '../../../core/localization/locale_cubit.dart';
+
+typedef _EntryMap = Map<String, dynamic>;
 
 class PartnerLedgerScreen extends StatefulWidget {
   final String partnerId;
@@ -46,6 +49,7 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
   }
 
   void _showPaymentSheet(BuildContext context, {DocumentSnapshot? existingDoc}) {
+    final bool isArabic = context.isArabicRead;
     final bool isEditing = existingDoc != null;
     final Map<String, dynamic>? data =
     isEditing ? existingDoc.data() as Map<String, dynamic>? : null;
@@ -59,10 +63,14 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
 
     bool isSupplier = widget.partnerType == 'supplier';
     String paymentTitle = isEditing
-        ? 'تعديل سند الصرف'
+        ? (isArabic ? 'تعديل سند الصرف' : 'Edit Payment Voucher')
         : (isSupplier
+        ? (isArabic
         ? 'تسجيل سند صرف (دفع للمورد)'
-        : 'تسجيل سند قبض (تحصيل من عميل)');
+        : 'Record Payment Voucher (Supplier)')
+        : (isArabic
+        ? 'تسجيل سند قبض (تحصيل من عميل)'
+        : 'Record Receipt Voucher (Customer)'));
     String actionWord = isSupplier ? 'دفعت' : 'حصلت';
 
     showModalBottomSheet(
@@ -70,7 +78,7 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Container(
           padding: EdgeInsets.only(
             bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
@@ -109,10 +117,10 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 24),
-
                 TextField(
                   controller: amountController,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 24,
@@ -120,7 +128,9 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                   ),
                   textAlign: TextAlign.center,
                   decoration: InputDecoration(
-                    labelText: 'المبلغ ($actionWord كام؟)',
+                    labelText: isArabic
+                        ? 'المبلغ ($actionWord كام؟)'
+                        : (isSupplier ? 'Amount Paid' : 'Amount Collected'),
                     labelStyle: TextStyle(
                       fontFamily: 'Cairo',
                       fontSize: 14,
@@ -133,7 +143,7 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                       borderRadius: BorderRadius.circular(12),
                       borderSide: BorderSide(color: brandOrange, width: 2),
                     ),
-                    suffixText: 'ج.م',
+                    suffixText: isArabic ? 'ج.م' : 'EGP',
                     suffixStyle: TextStyle(
                       fontFamily: 'Cairo',
                       color: brandOrange,
@@ -142,12 +152,11 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-
                 TextField(
                   controller: noteController,
                   style: const TextStyle(fontFamily: 'Cairo'),
                   decoration: InputDecoration(
-                    labelText: 'البيان (اختياري)',
+                    labelText: isArabic ? 'البيان (اختياري)' : 'Note (Optional)',
                     labelStyle: TextStyle(
                       fontFamily: 'Cairo',
                       color: Colors.grey.shade600,
@@ -162,7 +171,6 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                   ),
                 ),
                 const SizedBox(height: 32),
-
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: brandOrange,
@@ -173,13 +181,27 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                     elevation: 0,
                   ),
                   onPressed: () async {
-                    String amountText = amountController.text.trim();
+                    String amountText = amountController.text
+                        .trim()
+                        .replaceAll('٠', '0')
+                        .replaceAll('١', '1')
+                        .replaceAll('٢', '2')
+                        .replaceAll('٣', '3')
+                        .replaceAll('٤', '4')
+                        .replaceAll('٥', '5')
+                        .replaceAll('٦', '6')
+                        .replaceAll('٧', '7')
+                        .replaceAll('٨', '8')
+                        .replaceAll('٩', '9');
+
                     if (amountText.isEmpty) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
+                        SnackBar(
                           content: Text(
-                            'الرجاء إدخال المبلغ',
-                            style: TextStyle(fontFamily: 'Cairo'),
+                            isArabic
+                                ? 'الرجاء إدخال المبلغ'
+                                : 'Please enter the amount',
+                            style: const TextStyle(fontFamily: 'Cairo'),
                           ),
                         ),
                       );
@@ -189,10 +211,12 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                     double newAmount = double.tryParse(amountText) ?? 0;
                     if (newAmount <= 0) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
+                        SnackBar(
                           content: Text(
-                            'المبلغ يجب أن يكون أكبر من صفر',
-                            style: TextStyle(fontFamily: 'Cairo'),
+                            isArabic
+                                ? 'المبلغ يجب أن يكون أكبر من صفر'
+                                : 'Amount must be greater than zero',
+                            style: const TextStyle(fontFamily: 'Cairo'),
                           ),
                         ),
                       );
@@ -201,7 +225,6 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
 
                     try {
                       WriteBatch batch = _firestore.batch();
-                      // التوجيه المباشر إلى جدول الموردين الجديد
                       DocumentReference supplierRef = _firestore
                           .collection(_targetCollection)
                           .doc(widget.partnerId);
@@ -254,12 +277,18 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
 
                       if (ctx.mounted) {
                         Navigator.pop(ctx);
-                        ScaffoldMessenger.of(context).showSnackBar(
+                      }
+                      if (mounted) {
+                        ScaffoldMessenger.of(this.context).showSnackBar(
                           SnackBar(
                             content: Text(
                               isEditing
+                                  ? (isArabic
                                   ? 'تم تعديل السند وتحديث الرصيد بنجاح'
-                                  : 'تم تسجيل سند الصرف بنجاح وتحديث الرصيد',
+                                  : 'Voucher updated and balance adjusted successfully')
+                                  : (isArabic
+                                  ? 'تم تسجيل سند الصرف بنجاح وتحديث الرصيد'
+                                  : 'Payment voucher recorded and balance updated successfully'),
                               style: const TextStyle(fontFamily: 'Cairo'),
                             ),
                             backgroundColor: Colors.green,
@@ -267,11 +296,13 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                         );
                       }
                     } catch (e) {
-                      if (ctx.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
+                      if (mounted) {
+                        ScaffoldMessenger.of(this.context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              'خطأ أثناء الحفظ: $e',
+                              isArabic
+                                  ? 'خطأ أثناء الحفظ: $e'
+                                  : 'Error while saving: $e',
                               style: const TextStyle(fontFamily: 'Cairo'),
                             ),
                             backgroundColor: Colors.red,
@@ -281,7 +312,11 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                     }
                   },
                   child: Text(
-                    isEditing ? 'تعديل وحفظ التغيير' : 'حفظ وتسجيل سند الصرف',
+                    isEditing
+                        ? (isArabic ? 'تعديل وحفظ التغيير' : 'Save Changes')
+                        : (isArabic
+                        ? 'حفظ وتسجيل سند الصرف'
+                        : 'Save & Record Voucher'),
                     style: const TextStyle(
                       fontFamily: 'Cairo',
                       fontWeight: FontWeight.bold,
@@ -299,6 +334,7 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
   }
 
   Future<void> _deleteLedgerEntry(DocumentSnapshot doc) async {
+    final bool isArabic = context.isArabicRead;
     final data = doc.data() as Map<String, dynamic>?;
     if (data == null) return;
 
@@ -307,26 +343,37 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
     bool? confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: AlertDialog(
-          title: const Text(
-            'حذف الحركة',
-            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
           ),
-          content: const Text(
-            'هل أنت متأكد من حذف هذا السند؟ سيتم عكس أثره من رصيد المورد تلقائياً.',
-            style: TextStyle(fontFamily: 'Cairo'),
+          title: Text(
+            isArabic ? 'حذف الحركة' : 'Delete Transaction',
+            style: const TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          content: Text(
+            isArabic
+                ? 'هل أنت متأكد من حذف هذا السند؟ سيتم عكس أثره من رصيد المورد تلقائياً.'
+                : 'Are you sure you want to delete this voucher? Its effect on the balance will be reversed automatically.',
+            style: const TextStyle(fontFamily: 'Cairo'),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
+              child: Text(
+                isArabic ? 'إلغاء' : 'Cancel',
+                style: const TextStyle(fontFamily: 'Cairo'),
+              ),
             ),
             TextButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text(
-                'حذف وعكس الرصيد',
-                style: TextStyle(fontFamily: 'Cairo', color: Colors.red),
+              child: Text(
+                isArabic ? 'حذف وعكس الرصيد' : 'Delete & Reverse',
+                style: const TextStyle(fontFamily: 'Cairo', color: Colors.red),
               ),
             ),
           ],
@@ -339,7 +386,6 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
         WriteBatch batch = _firestore.batch();
         batch.delete(doc.reference);
 
-        // التحديث في جدول الموردين الجديد مباشرة
         DocumentReference supplierRef =
         _firestore.collection(_targetCollection).doc(widget.partnerId);
         batch.update(supplierRef, {
@@ -350,10 +396,12 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
+            SnackBar(
               content: Text(
-                'تم حذف السند وعكس الرصيد بنجاح',
-                style: TextStyle(fontFamily: 'Cairo'),
+                isArabic
+                    ? 'تم حذف السند وعكس الرصيد بنجاح'
+                    : 'Voucher deleted and balance reversed successfully',
+                style: const TextStyle(fontFamily: 'Cairo'),
               ),
               backgroundColor: Colors.orange,
             ),
@@ -364,7 +412,7 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                'خطأ أثناء الحذف: $e',
+                isArabic ? 'خطأ أثناء الحذف: $e' : 'Error while deleting: $e',
                 style: const TextStyle(fontFamily: 'Cairo'),
               ),
               backgroundColor: Colors.red,
@@ -375,12 +423,15 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
     }
   }
 
-  String _formatDate(Timestamp? timestamp) {
+  String _formatDate(BuildContext context, Timestamp? timestamp) {
     if (timestamp == null) return '';
-    return DateFormat('yyyy-MM-dd | hh:mm a').format(timestamp.toDate());
+    return context.fmtNum(
+      DateFormat('dd/MM/yyyy | hh:mm a').format(timestamp.toDate()),
+    );
   }
 
   void _showFilterBottomSheet(BuildContext context) {
+    final bool isArabic = context.isArabicRead;
     String tempFilterType = _filterType;
     DateTime? tempStart = _startDate;
     DateTime? tempEnd = _endDate;
@@ -391,9 +442,9 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         return StatefulBuilder(
-          builder: (context, setModalState) {
+          builder: (sheetContext, setModalState) {
             return Directionality(
-              textDirection: TextDirection.rtl,
+              textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
               child: Container(
                 padding: const EdgeInsets.all(20),
                 decoration: const BoxDecoration(
@@ -416,7 +467,7 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                     ),
                     const SizedBox(height: 20),
                     Text(
-                      'تصفية الحركات',
+                      isArabic ? 'تصفية الحركات' : 'Filter Transactions',
                       style: TextStyle(
                         fontFamily: 'Cairo',
                         fontWeight: FontWeight.bold,
@@ -426,9 +477,8 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 24),
-
                     Text(
-                      'نوع الحركة',
+                      isArabic ? 'نوع الحركة' : 'Transaction Type',
                       style: TextStyle(
                         fontFamily: 'Cairo',
                         fontWeight: FontWeight.bold,
@@ -439,21 +489,22 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                     const SizedBox(height: 12),
                     Wrap(
                       spacing: 8,
+                      runSpacing: 8,
                       children: [
                         _buildModalFilterChip(
-                          'الكل',
+                          isArabic ? 'الكل' : 'All',
                           'all',
                           tempFilterType,
                               (val) => setModalState(() => tempFilterType = val),
                         ),
                         _buildModalFilterChip(
-                          'فواتير مشتريات',
+                          isArabic ? 'فواتير مشتريات' : 'Purchase Invoices',
                           'purchase',
                           tempFilterType,
                               (val) => setModalState(() => tempFilterType = val),
                         ),
                         _buildModalFilterChip(
-                          'سندات صرف',
+                          isArabic ? 'سندات صرف' : 'Payment Vouchers',
                           'payment',
                           tempFilterType,
                               (val) => setModalState(() => tempFilterType = val),
@@ -461,9 +512,8 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                       ],
                     ),
                     const SizedBox(height: 24),
-
                     Text(
-                      'الفترة الزمنية',
+                      isArabic ? 'الفترة الزمنية' : 'Date Range',
                       style: TextStyle(
                         fontFamily: 'Cairo',
                         fontWeight: FontWeight.bold,
@@ -475,15 +525,21 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                     InkWell(
                       onTap: () async {
                         DateTimeRange? picked = await showDateRangePicker(
-                          context: context,
-                          initialDateRange: tempStart != null && tempEnd != null
-                              ? DateTimeRange(start: tempStart!, end: tempEnd!)
+                          context: sheetContext,
+                          initialDateRange:
+                          tempStart != null && tempEnd != null
+                              ? DateTimeRange(
+                            start: tempStart!,
+                            end: tempEnd!,
+                          )
                               : null,
                           firstDate: DateTime(2020),
                           lastDate: DateTime(2100),
-                          helpText: 'اختر الفترة (من - إلى)',
-                          cancelText: 'إلغاء',
-                          confirmText: 'تأكيد',
+                          helpText: isArabic
+                              ? 'اختر الفترة (من - إلى)'
+                              : 'Select Range (From - To)',
+                          cancelText: isArabic ? 'إلغاء' : 'Cancel',
+                          confirmText: isArabic ? 'تأكيد' : 'Confirm',
                           builder: (context, child) {
                             return Theme(
                               data: Theme.of(context).copyWith(
@@ -497,7 +553,9 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                                 ),
                               ),
                               child: Directionality(
-                                textDirection: TextDirection.rtl,
+                                textDirection: isArabic
+                                    ? TextDirection.rtl
+                                    : TextDirection.ltr,
                                 child: child!,
                               ),
                             );
@@ -524,28 +582,36 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              tempStart != null && tempEnd != null
-                                  ? '${DateFormat('yyyy-MM-dd').format(tempStart!)}  إلى  ${DateFormat('yyyy-MM-dd').format(tempEnd!)}'
-                                  : 'اختر من الكالندر (من - إلى)',
-                              style: TextStyle(
-                                fontFamily: 'Cairo',
-                                fontSize: 14,
-                                color: tempStart != null
-                                    ? primaryNavy
-                                    : Colors.grey.shade600,
-                                fontWeight: tempStart != null
-                                    ? FontWeight.bold
-                                    : FontWeight.normal,
+                            Flexible(
+                              child: Text(
+                                tempStart != null && tempEnd != null
+                                    ? (isArabic
+                                    ? '${DateFormat('dd/MM/yyyy').format(tempStart!)}  إلى  ${DateFormat('dd/MM/yyyy').format(tempEnd!)}'
+                                    : '${DateFormat('dd/MM/yyyy').format(tempStart!)}  to  ${DateFormat('dd/MM/yyyy').format(tempEnd!)}')
+                                    : (isArabic
+                                    ? 'اختر من الكالندر (من - إلى)'
+                                    : 'Pick from calendar (From - To)'),
+                                style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 14,
+                                  color: tempStart != null
+                                      ? primaryNavy
+                                      : Colors.grey.shade600,
+                                  fontWeight: tempStart != null
+                                      ? FontWeight.bold
+                                      : FontWeight.normal,
+                                ),
                               ),
                             ),
-                            Icon(Icons.calendar_month_rounded, color: brandOrange),
+                            Icon(
+                              Icons.calendar_month_rounded,
+                              color: brandOrange,
+                            ),
                           ],
                         ),
                       ),
                     ),
                     const SizedBox(height: 32),
-
                     Row(
                       children: [
                         Expanded(
@@ -564,11 +630,11 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                                 _startDate = tempStart;
                                 _endDate = tempEnd;
                               });
-                              Navigator.pop(context);
+                              Navigator.pop(ctx);
                             },
-                            child: const Text(
-                              'تطبيق الفلتر',
-                              style: TextStyle(
+                            child: Text(
+                              isArabic ? 'تطبيق الفلتر' : 'Apply Filter',
+                              style: const TextStyle(
                                 fontFamily: 'Cairo',
                                 fontWeight: FontWeight.bold,
                                 fontSize: 15,
@@ -582,7 +648,9 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                           child: OutlinedButton(
                             style: OutlinedButton.styleFrom(
                               padding: const EdgeInsets.symmetric(vertical: 14),
-                              side: BorderSide(color: primaryNavy.withOpacity(0.5)),
+                              side: BorderSide(
+                                color: primaryNavy.withOpacity(0.5),
+                              ),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(12),
                               ),
@@ -593,10 +661,10 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                                 _startDate = null;
                                 _endDate = null;
                               });
-                              Navigator.pop(context);
+                              Navigator.pop(ctx);
                             },
                             child: Text(
-                              'مسح الفلتر',
+                              isArabic ? 'مسح الفلتر' : 'Clear Filter',
                               style: TextStyle(
                                 fontFamily: 'Cairo',
                                 fontWeight: FontWeight.bold,
@@ -608,7 +676,7 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                         ),
                       ],
                     ),
-                    SizedBox(height: MediaQuery.of(context).viewInsets.bottom),
+                    SizedBox(height: MediaQuery.of(ctx).viewInsets.bottom),
                   ],
                 ),
               ),
@@ -649,28 +717,48 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
+    final String currency = isArabic ? 'ج.م' : 'EGP';
+    final String shortCurrency = isArabic ? 'ج' : 'EGP';
+    final bool isSupplier = widget.partnerType == 'supplier';
     bool hasFilter = _filterType != 'all' || _startDate != null;
 
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FA),
         appBar: AppBar(
           automaticallyImplyLeading: false,
-          actions: [
+          leading: !isArabic
+              ? IconButton(
+            icon: const Icon(
+              Icons.arrow_back_ios_new_rounded,
+              size: 20,
+              color: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(context),
+          )
+              : null,
+          actions: isArabic
+              ? [
             IconButton(
-              icon: const Icon(Icons.arrow_forward_ios, size: 20, color: Colors.white),
+              icon: const Icon(
+                Icons.arrow_forward_ios,
+                size: 20,
+                color: Colors.white,
+              ),
               onPressed: () => Navigator.pop(context),
             ),
             const SizedBox(width: 8),
-          ],
+          ]
+              : null,
           title: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              const Text(
-                'كشف حساب',
-                style: TextStyle(
+              Text(
+                context.tr('كشف حساب', 'Account Statement'),
+                style: const TextStyle(
                   fontFamily: 'Cairo',
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
@@ -699,12 +787,17 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
           children: [
             // شريط الفلتر
             Padding(
-              padding: const EdgeInsets.only(left: 16, right: 16, top: 16, bottom: 4),
+              padding: const EdgeInsets.only(
+                left: 16,
+                right: 16,
+                top: 16,
+                bottom: 4,
+              ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'تصفية الحركات',
+                    context.tr('تصفية الحركات', 'Filter Transactions'),
                     style: TextStyle(
                       fontFamily: 'Cairo',
                       fontWeight: FontWeight.bold,
@@ -776,15 +869,21 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                 if (snapshot.hasData && snapshot.data!.exists) {
                   var data = snapshot.data!.data() as Map<String, dynamic>;
                   liveBalance = _parseSafeDouble(data['balance']);
-                  phone = (data['phone'] ?? '').toString();
+                  phone = (data['phone'] ?? '').toString().trim();
                 }
 
                 bool isCreditor = liveBalance < 0;
 
                 return Container(
                   width: double.infinity,
-                  margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+                  margin: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 20,
+                  ),
                   decoration: BoxDecoration(
                     color: brandOrange.withOpacity(0.08),
                     borderRadius: BorderRadius.circular(20),
@@ -814,11 +913,17 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.store, size: 14, color: brandOrange),
+                                  Icon(
+                                    isSupplier ? Icons.store : Icons.person,
+                                    size: 14,
+                                    color: brandOrange,
+                                  ),
                                   const SizedBox(width: 4),
-                                  const Text(
-                                    'مورد',
-                                    style: TextStyle(
+                                  Text(
+                                    isSupplier
+                                        ? context.tr('مورد', 'Supplier')
+                                        : context.tr('عميل', 'Customer'),
+                                    style: const TextStyle(
                                       fontFamily: 'Cairo',
                                       color: Colors.black87,
                                       fontWeight: FontWeight.bold,
@@ -835,7 +940,9 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                                 const SizedBox(width: 6),
                                 Expanded(
                                   child: Text(
-                                    phone.isEmpty ? 'بدون هاتف' : phone,
+                                    phone.isEmpty
+                                        ? context.tr('بدون هاتف', 'No Phone')
+                                        : phone,
                                     style: TextStyle(
                                       fontFamily: 'Cairo',
                                       color: primaryNavy,
@@ -858,7 +965,7 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             Text(
-                              'الرصيد الإجمالي',
+                              context.tr('الرصيد الإجمالي', 'Total Balance'),
                               style: TextStyle(
                                 fontFamily: 'Cairo',
                                 color: Colors.grey.shade700,
@@ -877,7 +984,7 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                                 borderRadius: BorderRadius.circular(30),
                               ),
                               child: Text(
-                                '${_formatMoney(liveBalance.abs())} ج.م',
+                                '${context.fmtNum(_formatMoney(liveBalance.abs()))} $currency',
                                 style: const TextStyle(
                                   fontFamily: 'Cairo',
                                   color: Colors.white,
@@ -900,8 +1007,14 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                               ),
                               child: Text(
                                 isCreditor
-                                    ? 'دائن (له أموال)'
-                                    : 'مدين (عليه أموال)',
+                                    ? context.tr(
+                                  'دائن (له أموال)',
+                                  'Creditor (Payable)',
+                                )
+                                    : context.tr(
+                                  'مدين (عليه أموال)',
+                                  'Debtor (Receivable)',
+                                ),
                                 style: TextStyle(
                                   fontFamily: 'Cairo',
                                   color: isCreditor ? Colors.red : Colors.green,
@@ -923,7 +1036,7 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Center(
                 child: Text(
-                  'كشف الحركات',
+                  context.tr('كشف الحركات', 'Transactions Log'),
                   style: TextStyle(
                     fontFamily: 'Cairo',
                     fontWeight: FontWeight.bold,
@@ -957,28 +1070,30 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                         );
                       }
 
-                      List<Map<String, dynamic>> combinedEntries = [];
+                      List<_EntryMap> combinedEntries = [];
 
                       if (ledgerSnapshot.hasData) {
                         for (var doc in ledgerSnapshot.data!.docs) {
-                          var data = Map<String, dynamic>.from(
+                          var data = _EntryMap.from(
                             doc.data() as Map<String, dynamic>,
                           );
                           data['docId'] = doc.id;
                           data['source'] = 'payment';
-                          data['displayDate'] = data['date'] ?? data['timestamp'];
+                          data['displayDate'] =
+                              data['date'] ?? data['timestamp'];
                           combinedEntries.add(data);
                         }
                       }
 
                       if (purchasesSnapshot.hasData) {
                         for (var doc in purchasesSnapshot.data!.docs) {
-                          var data = Map<String, dynamic>.from(
+                          var data = _EntryMap.from(
                             doc.data() as Map<String, dynamic>,
                           );
                           data['docId'] = doc.id;
                           data['source'] = 'purchase';
-                          data['displayDate'] = data['date'] ?? data['createdAt'];
+                          data['displayDate'] =
+                              data['date'] ?? data['createdAt'];
                           combinedEntries.add(data);
                         }
                       }
@@ -1003,7 +1118,8 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                           if (t == null) return false;
                           DateTime d = t.toDate();
                           return d.isAfter(
-                            _startDate!.subtract(const Duration(seconds: 1)),
+                            _startDate!
+                                .subtract(const Duration(seconds: 1)),
                           ) &&
                               d.isBefore(
                                 endOfDay.add(const Duration(seconds: 1)),
@@ -1030,7 +1146,11 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                               ),
                               const SizedBox(height: 12),
                               Text(
-                                'لا توجد حركات تطابق الفلتر.',
+                                context.tr(
+                                  'لا توجد حركات تطابق الفلتر.',
+                                  'No transactions match the filter.',
+                                ),
+                                textAlign: TextAlign.center,
                                 style: TextStyle(
                                   fontFamily: 'Cairo',
                                   color: Colors.grey.shade600,
@@ -1055,13 +1175,20 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
 
                           bool isPurchase = entryData['source'] == 'purchase';
                           String title = isPurchase
+                              ? (isArabic
                               ? 'فاتورة مشتريات #${entryData['invoiceNumber'] ?? ''}'
-                              : 'سند صرف (دفعة نقدية)';
+                              : 'Purchase Invoice #${entryData['invoiceNumber'] ?? ''}')
+                              : context.tr(
+                            'سند صرف (دفعة نقدية)',
+                            'Payment Voucher (Cash)',
+                          );
                           double amount = isPurchase
                               ? _parseSafeDouble(entryData['totalAmount'])
                               : _parseSafeDouble(entryData['amount']);
                           String note = isPurchase
-                              ? '${entryData['itemCount'] ?? 0} أصناف'
+                              ? (isArabic
+                              ? '${context.fmtNum(entryData['itemCount'] ?? 0)} أصناف'
+                              : '${entryData['itemCount'] ?? 0} Items')
                               : (entryData['note'] ?? '').toString();
                           Timestamp? date =
                           entryData['displayDate'] as Timestamp?;
@@ -1102,10 +1229,15 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                                   );
                                 } else {
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
+                                    SnackBar(
                                       content: Text(
-                                        'فواتير المشتريات تُعرض وتُعدل من قسم المشتريات',
-                                        style: TextStyle(fontFamily: 'Cairo'),
+                                        context.tr(
+                                          'فواتير المشتريات تُعرض وتُعدل من قسم المشتريات',
+                                          'Purchase invoices are viewed and edited from the Purchases section',
+                                        ),
+                                        style: const TextStyle(
+                                          fontFamily: 'Cairo',
+                                        ),
                                       ),
                                     ),
                                   );
@@ -1145,7 +1277,7 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                                     ),
                                   ),
                                   Text(
-                                    _formatDate(date),
+                                    _formatDate(context, date),
                                     style: const TextStyle(
                                       fontFamily: 'Cairo',
                                       fontSize: 10,
@@ -1155,6 +1287,7 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                                 ],
                               ),
                               trailing: Column(
+                                mainAxisSize: MainAxisSize.min,
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
@@ -1168,7 +1301,7 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                                       borderRadius: BorderRadius.circular(20),
                                     ),
                                     child: Text(
-                                      '${_formatMoney(amount)} ج',
+                                      '${context.fmtNum(_formatMoney(amount))} $shortCurrency',
                                       style: const TextStyle(
                                         fontFamily: 'Cairo',
                                         fontWeight: FontWeight.bold,
@@ -1189,9 +1322,9 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                                         );
                                         _deleteLedgerEntry(docToDelete);
                                       },
-                                      child: const Text(
-                                        'حذف السند',
-                                        style: TextStyle(
+                                      child: Text(
+                                        context.tr('حذف السند', 'Delete'),
+                                        style: const TextStyle(
                                           fontFamily: 'Cairo',
                                           fontSize: 10,
                                           color: Colors.red,
@@ -1218,9 +1351,11 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
           backgroundColor: brandOrange,
           elevation: 2,
           icon: const Icon(Icons.add_card, color: Colors.white, size: 20),
-          label: const Text(
-            'سند صرف',
-            style: TextStyle(
+          label: Text(
+            isSupplier
+                ? context.tr('سند صرف', 'Payment Voucher')
+                : context.tr('سند قبض', 'Receipt Voucher'),
+            style: const TextStyle(
               fontFamily: 'Cairo',
               fontWeight: FontWeight.bold,
               color: Colors.white,

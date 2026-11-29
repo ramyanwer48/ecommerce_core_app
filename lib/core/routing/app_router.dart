@@ -214,8 +214,8 @@ class AppRouter {
         builder: (context, state) => MultiBlocProvider(
           providers: [
             BlocProvider(create: (context) => getIt<HomeCubit>()..fetchProducts()),
-            BlocProvider(create: (context) => getIt<FavoritesCubit>()),
-            BlocProvider(create: (context) => getIt<CartCubit>()),
+            BlocProvider.value(value: getIt<FavoritesCubit>()..fetchFavorites()),
+            BlocProvider.value(value: getIt<CartCubit>()),
           ],
           child: const MainLayoutScreen(),
         ),

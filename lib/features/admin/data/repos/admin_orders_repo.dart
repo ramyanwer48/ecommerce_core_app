@@ -176,4 +176,18 @@ class AdminOrdersRepo {
       });
     });
   }
+
+  // 3. 🌟 دالة الـ Stream لجلب الطلبات لحظياً (Real-time)
+  Stream<List<OrderModel>> getAllOrdersStream() {
+    return _firestore.collection('orders').snapshots().map((snapshot) {
+      List<OrderModel> orders = [];
+      for (var doc in snapshot.docs) {
+        var data = doc.data();
+        if (data['orderType'] == 'pos') continue;
+        orders.add(OrderModel.fromJson(data, doc.id));
+      }
+      orders.sort((a, b) => b.id.compareTo(a.id));
+      return orders;
+    });
+  }
 }

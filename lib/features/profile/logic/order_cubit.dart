@@ -1,45 +1,68 @@
+import 'dart:async'; // 👈 التعديل: استيراد مكتبة الـ Stream
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../data/repos/order_repo.dart';
-import '../data/models/order_model.dart'; // 🚀 استيراد الموديل ضروري هنا
+import '../data/models/order_model.dart';
 import 'order_state.dart';
 
 class OrderCubit extends Cubit<OrderState> {
   final OrderRepo _orderRepo;
 
+  // 👈 التعديل: متغير لحفظ اتصال الـ Stream الخاص بالعميل
+  StreamSubscription<List<OrderModel>>? _ordersSubscription;
+
   OrderCubit(this._orderRepo) : super(OrderInitial());
 
-  Future<void> fetchOrders() async {
+  // 👈 التعديل: دالة جلب الطلبات أصبحت لحظية وتقرأ من الـ Stream
+  void fetchOrders() {
     emit(OrderLoading());
+
+    // إغلاق أي اتصال قديم لضمان عدم تكرار البيانات
+    _ordersSubscription?.cancel();
+
     try {
-      final orders = await _orderRepo.getUserOrders();
-      emit(OrderLoaded(orders));
+      _ordersSubscription = _orderRepo.getUserOrdersStream().listen(
+            (orders) {
+          emit(OrderLoaded(orders));
+        },
+        onError: (error) {
+          emit(OrderError(error.toString()));
+        },
+      );
     } catch (e) {
       emit(OrderError(e.toString()));
     }
   }
 
-  // 👈 الدالة الخاصة لإلغاء الطلب من طرف العميل
   Future<void> cancelOrder(String orderId) async {
     try {
-      // إظهار حالة التحميل أثناء الإلغاء
-      emit(OrderLoading());
+      // تم حذف emit(OrderLoading()) و fetchOrders() من هنا
+      // لأن الداتابيز أول ما تتغير، الـ Stream هيحدث الـ UI فوراً
       await _orderRepo.cancelOrder(orderId);
-      // بعد نجاح الإلغاء في فايربيز، نقوم بجلب الطلبات مجدداً لتحديث الواجهة
-      await fetchOrders();
     } catch (e) {
       emit(OrderError(e.toString()));
     }
   }
 
-  // 🚀 الدالة الجديدة لرفع طلب المرتجع
   Future<void> requestReturn(OrderModel order) async {
     try {
-      emit(OrderLoading()); // إظهار التحميل أثناء إرسال الطلب
       await _orderRepo.requestReturn(order);
-      // تحديث الواجهة فوراً لتتغير حالة الطلب إلى (Return Requested) ويختفي زر الإرجاع
-      await fetchOrders();
     } catch (e) {
       emit(OrderError(e.toString()));
     }
+  }
+
+  Future<void> requestPartialReturn(OrderModel order, Map<String, int> returnQuantities) async {
+    try {
+      await _orderRepo.requestPartialReturn(order, returnQuantities);
+    } catch (e) {
+      emit(OrderError(e.toString()));
+    }
+  }
+
+  // 👈 التعديل: إغلاق الـ Stream عند غلق التطبيق
+  @override
+  Future<void> close() {
+    _ordersSubscription?.cancel();
+    return super.close();
   }
 }

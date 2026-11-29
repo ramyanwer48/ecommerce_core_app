@@ -35,6 +35,7 @@ class AdminRepo {
     required List<String> variations,
     required bool inStock,
     required int stockQuantity,
+    String warranty = '', // 👈 استقبال ضمان المنتج (اختياري)
   }) async {
 
     // تكوين "أول دفعة" للمنتج الجديد بناءً على تكلفة الشراء
@@ -52,6 +53,7 @@ class AdminRepo {
       'category': category,
       'subCategory': subCategory,
       'description': description,
+      'warranty': warranty, // 👈 حفظ ضمان المنتج فعلياً في فايربيس
       'imageUrl': imageUrl,
       'images': images,
       'variations': variations,

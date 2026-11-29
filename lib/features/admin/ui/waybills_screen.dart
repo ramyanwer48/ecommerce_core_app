@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:blue_thermal_printer/blue_thermal_printer.dart';
+import '../../../core/localization/locale_cubit.dart';
 import '../../../core/services/thermal_printer_service.dart';
+
+typedef _WaybillProduct = Map<String, dynamic>;
 
 class WaybillsScreen extends StatefulWidget {
   const WaybillsScreen({super.key});
@@ -16,10 +19,20 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
   final Color primaryNavy = const Color(0xFF0D1B2A);
   final Color brandOrange = Colors.orange.shade600;
 
+  void _handleBackNavigation(BuildContext context) {
+    if (Navigator.canPop(context)) {
+      Navigator.pop(context);
+    } else {
+      Navigator.pushReplacementNamed(context, '/admin');
+    }
+  }
+
   // 🌟 الدالة المُعدلة جراحياً لسحب اسم العميل الحقيقي وعنوانه بدقة تامة 🌟
-  Map<String, String> _extractAndCleanCustomerData(Map<String, dynamic> data) {
+  Map<String, String> _extractAndCleanCustomerData(
+      Map<String, dynamic> data, {
+        bool isArabic = true,
+      }) {
     String customerName = '';
-    String phoneStr = '';
     String addressStr = (data['address'] ?? data['shippingAddressString'] ?? '').toString();
 
     // 1. البحث في الحقول المباشرة المحتملة لاسم العميل
@@ -62,16 +75,19 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
 
     // 5. اللجوء للاسم الافتراضي الاحتياطي فقط لو استحال العثور على اسم
     if (customerName.isEmpty || customerName == 'عميل') {
-      customerName = 'عميل أونلاين';
+      customerName = isArabic ? 'عميل أونلاين' : 'Online Customer';
     }
 
     return {
       'name': customerName,
-      'address': addressStr.isEmpty ? 'العنوان غير متوفر' : addressStr,
+      'address': addressStr.isEmpty
+          ? (isArabic ? 'العنوان غير متوفر' : 'Address not available')
+          : addressStr,
     };
   }
 
   void _showConnectPrinterSheet() {
+    final bool isArabic = context.isArabicRead;
     List<BluetoothDevice> devices = [];
     bool isLoading = true;
 
@@ -79,94 +95,166 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
       context: context,
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) => StatefulBuilder(
-          builder: (context, setSheetState) {
-            if (isLoading && devices.isEmpty) {
-              _printerService.getBondedDevices().then((fetchedDevices) {
-                if (mounted) {
-                  setSheetState(() {
-                    devices = fetchedDevices;
-                    isLoading = false;
-                  });
-                }
-              });
-            }
-
-            return Directionality(
-              textDirection: TextDirection.rtl,
-              child: Container(
-                padding: const EdgeInsets.all(20),
-                decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10))),
-                    const SizedBox(height: 16),
-                    const Text('الاتصال بطابعة بوالص الشحن', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
-                    const SizedBox(height: 20),
-
-                    if (isLoading)
-                      const Center(child: CircularProgressIndicator())
-                    else if (devices.isEmpty)
-                      const Text('لم يتم العثور على طابعات بلوتوث مقترنة.', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold, fontFamily: 'Cairo'))
-                    else
-                      ListView.builder(
-                        shrinkWrap: true,
-                        itemCount: devices.length,
-                        itemBuilder: (context, index) {
-                          final device = devices[index];
-                          return ListTile(
-                            leading: const CircleAvatar(backgroundColor: Colors.blue, child: Icon(Icons.print, color: Colors.white)),
-                            title: Text(device.name ?? 'طابعة', style: const TextStyle(fontWeight: FontWeight.bold)),
-                            subtitle: Text(device.address ?? ''),
-                            onTap: () async {
-                              try {
-                                await _printerService.connectToPrinter(device);
-                                Navigator.pop(sheetCtx);
-                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم الاتصال بالطابعة بنجاح 🖨️', style: TextStyle(fontFamily: 'Cairo')), backgroundColor: Colors.green));
-                              } catch (e) {
-                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('فشل الاتصال: $e', style: const TextStyle(fontFamily: 'Cairo')), backgroundColor: Colors.red));
-                              }
-                            },
-                          );
-                        },
-                      ),
-                  ],
-                ),
-              ),
-            );
+        builder: (sheetContext, setSheetState) {
+          if (isLoading && devices.isEmpty) {
+            _printerService.getBondedDevices().then((fetchedDevices) {
+              if (mounted) {
+                setSheetState(() {
+                  devices = fetchedDevices;
+                  isLoading = false;
+                });
+              }
+            });
           }
+
+          return Directionality(
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+            child: Container(
+              padding: const EdgeInsets.all(20),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade300,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    isArabic ? 'الاتصال بطابعة بوالص الشحن' : 'Connect Waybill Printer',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      fontFamily: 'Cairo',
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  if (isLoading)
+                    const Center(child: CircularProgressIndicator())
+                  else if (devices.isEmpty)
+                    Text(
+                      isArabic
+                          ? 'لم يتم العثور على طابعات بلوتوث مقترنة.'
+                          : 'No paired Bluetooth printers found.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.red,
+                        fontWeight: FontWeight.bold,
+                        fontFamily: 'Cairo',
+                      ),
+                    )
+                  else
+                    ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: devices.length,
+                      itemBuilder: (context, index) {
+                        final device = devices[index];
+                        return ListTile(
+                          leading: const CircleAvatar(
+                            backgroundColor: Colors.blue,
+                            child: Icon(Icons.print, color: Colors.white),
+                          ),
+                          title: Text(
+                            device.name ?? (isArabic ? 'طابعة' : 'Printer'),
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          subtitle: Text(device.address ?? ''),
+                          onTap: () async {
+                            try {
+                              await _printerService.connectToPrinter(device);
+                              if (!mounted) return;
+                              if (sheetCtx.mounted) Navigator.pop(sheetCtx);
+                              ScaffoldMessenger.of(this.context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    isArabic
+                                        ? 'تم الاتصال بالطابعة بنجاح 🖨️'
+                                        : 'Printer connected successfully 🖨️',
+                                    style: const TextStyle(fontFamily: 'Cairo'),
+                                  ),
+                                  backgroundColor: Colors.green,
+                                ),
+                              );
+                            } catch (e) {
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(this.context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    isArabic
+                                        ? 'فشل الاتصال: $e'
+                                        : 'Connection failed: $e',
+                                    style: const TextStyle(fontFamily: 'Cairo'),
+                                  ),
+                                  backgroundColor: Colors.red,
+                                ),
+                              );
+                            }
+                          },
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
 
-  void _showWaybillPreview(Map<String, dynamic> orderData, String orderId, String unifiedOrderNumber) {
+  void _showWaybillPreview(
+      Map<String, dynamic> orderData,
+      String orderId,
+      String unifiedOrderNumber,
+      ) {
+    final bool isArabic = context.isArabicRead;
+    final String currency = isArabic ? 'ج.م' : 'EGP';
+    final String shortCurrency = isArabic ? 'ج' : 'EGP';
+
     List<dynamic> items = orderData['items'] ?? [];
     double total = (orderData['totalPrice'] ?? orderData['totalSellingAmount'] ?? 0).toDouble();
-    String paymentMethod = orderData['paymentMethod'] ?? 'كاش';
-    if (paymentMethod.toLowerCase() == 'cash' || paymentMethod == 'كاش') {
-      paymentMethod = 'الدفع عند الاستلام';
-    }
+    String rawPaymentMethod = (orderData['paymentMethod'] ?? 'كاش').toString();
+    bool isCashOnDelivery = rawPaymentMethod.toLowerCase() == 'cash' ||
+        rawPaymentMethod == 'كاش' ||
+        rawPaymentMethod == 'الدفع عند الاستلام';
 
-    Map<String, String> cleanData = _extractAndCleanCustomerData(orderData);
-    String correctCustomerName = cleanData['name'] ?? 'عميل أونلاين';
+    Map<String, String> cleanData = _extractAndCleanCustomerData(orderData, isArabic: isArabic);
+    String correctCustomerName = cleanData['name'] ?? (isArabic ? 'عميل أونلاين' : 'Online Customer');
     String cleanAddress = cleanData['address'] ?? '';
     String customerPhone = (orderData['phone'] ?? orderData['customerPhone'] ?? orderData['phoneNumber'] ?? '').toString();
 
     showDialog(
       context: context,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Dialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Container(
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: Colors.grey.shade100, borderRadius: BorderRadius.circular(16)),
+            decoration: BoxDecoration(
+              color: Colors.grey.shade100,
+              borderRadius: BorderRadius.circular(16),
+            ),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  const Text('معاينة بوليصة الشحن', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18)),
+                  Text(
+                    isArabic ? 'معاينة بوليصة الشحن' : 'Waybill Preview',
+                    style: const TextStyle(
+                      fontFamily: 'Cairo',
+                      fontWeight: FontWeight.bold,
+                      fontSize: 18,
+                    ),
+                  ),
                   const Divider(thickness: 2),
                   Container(
                     padding: const EdgeInsets.all(12),
@@ -185,25 +273,75 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        const Text('بيانات العميل:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, fontFamily: 'Cairo')),
-                        Text('الاسم: $correctCustomerName', style: const TextStyle(fontSize: 12, fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
-                        Text('الهاتف: $customerPhone', style: const TextStyle(fontSize: 12, fontFamily: 'Cairo')),
-                        Text('العنوان: $cleanAddress', style: const TextStyle(fontSize: 12, fontFamily: 'Cairo')),
+                        Text(
+                          isArabic ? 'بيانات العميل:' : 'Customer Details:',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                            fontFamily: 'Cairo',
+                          ),
+                        ),
+                        Text(
+                          isArabic ? 'الاسم: $correctCustomerName' : 'Name: $correctCustomerName',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontFamily: 'Cairo',
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        Text(
+                          isArabic ? 'الهاتف: $customerPhone' : 'Phone: $customerPhone',
+                          style: const TextStyle(fontSize: 12, fontFamily: 'Cairo'),
+                        ),
+                        Text(
+                          isArabic ? 'العنوان: $cleanAddress' : 'Address: $cleanAddress',
+                          style: const TextStyle(fontSize: 12, fontFamily: 'Cairo'),
+                        ),
                         const Divider(),
-                        const Text('المنتجات:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, fontFamily: 'Cairo')),
-                        ...items.map((item) => Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(child: Text('${item['quantity']} x ${item['name']}', style: const TextStyle(fontSize: 11, fontFamily: 'Cairo'), overflow: TextOverflow.ellipsis)),
-                            Text('${item['unitPrice'] ?? item['price']} ج', style: const TextStyle(fontSize: 11, fontFamily: 'Cairo')),
-                          ],
-                        )),
+                        Text(
+                          isArabic ? 'المنتجات:' : 'Items:',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                            fontFamily: 'Cairo',
+                          ),
+                        ),
+                        ...items.map(
+                              (item) => Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${context.fmtNum(item['quantity'])} x ${item['name']}',
+                                  style: const TextStyle(fontSize: 11, fontFamily: 'Cairo'),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              Text(
+                                '${context.fmtNum(item['unitPrice'] ?? item['price'])} $shortCurrency',
+                                style: const TextStyle(fontSize: 11, fontFamily: 'Cairo'),
+                              ),
+                            ],
+                          ),
+                        ),
                         const Divider(),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text('المطلوب تحصيله:', style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
-                            Text(paymentMethod == 'الدفع عند الاستلام' ? '$total ج.م' : 'مدفوع أونلاين', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green, fontFamily: 'Cairo')),
+                            Text(
+                              isArabic ? 'المطلوب تحصيله:' : 'Amount to Collect:',
+                              style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                            ),
+                            Text(
+                              isCashOnDelivery
+                                  ? '${context.fmtNum(total)} $currency'
+                                  : (isArabic ? 'مدفوع أونلاين' : 'Paid Online'),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.green,
+                                fontFamily: 'Cairo',
+                              ),
+                            ),
                           ],
                         ),
                       ],
@@ -215,7 +353,10 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
                       Expanded(
                         child: TextButton(
                           onPressed: () => Navigator.pop(ctx),
-                          child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo', color: Colors.red)),
+                          child: Text(
+                            isArabic ? 'إلغاء' : 'Cancel',
+                            style: const TextStyle(fontFamily: 'Cairo', color: Colors.red),
+                          ),
                         ),
                       ),
                       Expanded(
@@ -227,7 +368,17 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
                             _showAssignCourierSheet(orderData, orderId, unifiedOrderNumber);
                           },
                           icon: const Icon(Icons.print, size: 18, color: Colors.white),
-                          label: const Text('اختيار المندوب وطباعة', style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.white)),
+                          label: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              isArabic ? 'اختيار المندوب وطباعة' : 'Select Courier & Print',
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 12,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
                         ),
                       )
                     ],
@@ -241,27 +392,49 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
     );
   }
 
-  void _showAssignCourierSheet(Map<String, dynamic> orderData, String orderId, String unifiedOrderNumber) {
+  void _showAssignCourierSheet(
+      Map<String, dynamic> orderData,
+      String orderId,
+      String unifiedOrderNumber,
+      ) {
+    final bool isArabic = context.isArabicRead;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Container(
           padding: const EdgeInsets.only(top: 20, bottom: 20),
-          decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10))),
+              Container(
+                width: 40,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
               const SizedBox(height: 16),
-              const Text('تسليم الأوردر لمندوب الشحن', style: TextStyle(fontFamily: 'Cairo', fontSize: 18, fontWeight: FontWeight.bold)),
+              Text(
+                isArabic ? 'تسليم الأوردر لمندوب الشحن' : 'Assign Order to Courier',
+                style: const TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
               const Divider(),
               ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.4),
                 child: StreamBuilder<QuerySnapshot>(
-                  stream: _firestore.collection('couriers').where('isActive', isEqualTo: 'true').snapshots(), // أو اتركها حسب نوع البيانات عندك
+                  stream: _firestore.collection('couriers').where('isActive', isEqualTo: 'true').snapshots(),
                   builder: (context, snapshot) {
                     if (snapshot.connectionState == ConnectionState.waiting) {
                       return Center(child: CircularProgressIndicator(color: brandOrange));
@@ -272,13 +445,34 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
                         stream: _firestore.collection('couriers').where('isActive', isEqualTo: true).snapshots(),
                         builder: (context, snap2) {
                           if (!snap2.hasData || snap2.data!.docs.isEmpty) {
-                            return const Center(child: Text('لا توجد شركات شحن نشطة.', style: TextStyle(fontFamily: 'Cairo')));
+                            return Center(
+                              child: Text(
+                                isArabic
+                                    ? 'لا توجد شركات شحن نشطة.'
+                                    : 'No active shipping couriers found.',
+                                style: const TextStyle(fontFamily: 'Cairo'),
+                              ),
+                            );
                           }
-                          return _buildCouriersList(snap2.data!.docs, orderData, orderId, unifiedOrderNumber, ctx);
+                          return _buildCouriersList(
+                            snap2.data!.docs,
+                            orderData,
+                            orderId,
+                            unifiedOrderNumber,
+                            ctx,
+                            isArabic,
+                          );
                         },
                       );
                     }
-                    return _buildCouriersList(snapshot.data!.docs, orderData, orderId, unifiedOrderNumber, ctx);
+                    return _buildCouriersList(
+                      snapshot.data!.docs,
+                      orderData,
+                      orderId,
+                      unifiedOrderNumber,
+                      ctx,
+                      isArabic,
+                    );
                   },
                 ),
               ),
@@ -289,17 +483,30 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
     );
   }
 
-  Widget _buildCouriersList(List<QueryDocumentSnapshot> docs, Map<String, dynamic> orderData, String orderId, String unifiedOrderNumber, BuildContext ctx) {
+  Widget _buildCouriersList(
+      List<QueryDocumentSnapshot> docs,
+      Map<String, dynamic> orderData,
+      String orderId,
+      String unifiedOrderNumber,
+      BuildContext ctx,
+      bool isArabic,
+      ) {
     return ListView.builder(
       shrinkWrap: true,
       itemCount: docs.length,
       itemBuilder: (context, index) {
         var courier = docs[index];
-        String courierName = courier['name'] ?? 'غير معروف';
+        String courierName = courier['name'] ?? (isArabic ? 'غير معروف' : 'Unknown');
 
         return ListTile(
-          leading: CircleAvatar(backgroundColor: brandOrange.withOpacity(0.1), child: Icon(Icons.local_shipping, color: brandOrange)),
-          title: Text(courierName, style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+          leading: CircleAvatar(
+            backgroundColor: brandOrange.withOpacity(0.1),
+            child: Icon(Icons.local_shipping, color: brandOrange),
+          ),
+          title: Text(
+            courierName,
+            style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+          ),
           trailing: const Icon(Icons.print, color: Colors.grey),
           onTap: () async {
             Navigator.pop(ctx);
@@ -310,7 +517,15 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
     );
   }
 
-  Future<void> _assignAndPrint(Map<String, dynamic> orderData, String orderId, String unifiedOrderNumber, String courierId, String courierName) async {
+  Future<void> _assignAndPrint(
+      Map<String, dynamic> orderData,
+      String orderId,
+      String unifiedOrderNumber,
+      String courierId,
+      String courierName,
+      ) async {
+    final bool isArabic = context.isArabicRead;
+
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -318,7 +533,7 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
     );
 
     try {
-      List<Map<String, dynamic>> productsList = [];
+      final List<_WaybillProduct> productsList = [];
       if (orderData['items'] != null) {
         for (var item in orderData['items']) {
           productsList.add({
@@ -329,7 +544,7 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
         }
       }
 
-      Map<String, String> cleanData = _extractAndCleanCustomerData(orderData);
+      Map<String, String> cleanData = _extractAndCleanCustomerData(orderData, isArabic: true);
       String customerPhone = (orderData['phone'] ?? orderData['customerPhone'] ?? orderData['phoneNumber'] ?? '').toString();
 
       await _printerService.printWaybill(
@@ -352,25 +567,62 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
 
       if (mounted) {
         Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إسناد الطلب للمندوب وطباعة البوليصة بنجاح 🚀', style: TextStyle(fontFamily: 'Cairo')), backgroundColor: Colors.green));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isArabic
+                  ? 'تم إسناد الطلب للمندوب وطباعة البوليصة بنجاح 🚀'
+                  : 'Order assigned to courier and waybill printed successfully 🚀',
+              style: const TextStyle(fontFamily: 'Cairo'),
+            ),
+            backgroundColor: Colors.green,
+          ),
+        );
       }
     } catch (e) {
       if (mounted) {
         Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تأكد من الاتصال بالطابعة أولاً: $e', style: const TextStyle(fontFamily: 'Cairo')), backgroundColor: Colors.red));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isArabic
+                  ? 'تأكد من الاتصال بالطابعة أولاً: $e'
+                  : 'Make sure the printer is connected first: $e',
+              style: const TextStyle(fontFamily: 'Cairo'),
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
+    final String currency = isArabic ? 'ج.م' : 'EGP';
+
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FA),
         appBar: AppBar(
           automaticallyImplyLeading: false,
-          title: const Text('إصدار بوالص الشحن', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.white, fontSize: 18)),
+          leading: !isArabic
+              ? IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
+            onPressed: () => _handleBackNavigation(context),
+          )
+              : null,
+          title: Text(
+            context.tr('إصدار بوالص الشحن', 'Shipping Waybills'),
+            style: const TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+              fontSize: 18,
+            ),
+          ),
           centerTitle: true,
           backgroundColor: primaryNavy,
           actions: [
@@ -378,17 +630,13 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
               icon: const Icon(Icons.print_rounded, color: Colors.white),
               onPressed: _showConnectPrinterSheet,
             ),
-            const SizedBox(width: 4),
-            IconButton(
-              icon: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 20),
-              onPressed: () {
-                if (Navigator.canPop(context)) {
-                  Navigator.pop(context);
-                } else {
-                  Navigator.pushReplacementNamed(context, '/admin');
-                }
-              },
-            ),
+            if (isArabic) ...[
+              const SizedBox(width: 4),
+              IconButton(
+                icon: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 20),
+                onPressed: () => _handleBackNavigation(context),
+              ),
+            ],
             const SizedBox(width: 8),
           ],
         ),
@@ -405,7 +653,13 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
                   children: [
                     Icon(Icons.check_circle_outline, size: 60, color: Colors.green.shade300),
                     const SizedBox(height: 12),
-                    const Text('لا توجد طلبات معتمدة بانتظار التجهيز.', style: TextStyle(fontFamily: 'Cairo', color: Colors.grey, fontSize: 16)),
+                    Text(
+                      context.tr(
+                        'لا توجد طلبات معتمدة بانتظار التجهيز.',
+                        'No approved orders awaiting fulfillment.',
+                      ),
+                      style: const TextStyle(fontFamily: 'Cairo', color: Colors.grey, fontSize: 16),
+                    ),
                   ],
                 ),
               );
@@ -436,7 +690,7 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
                     ? 'ORD-$datePrefix-$orderNumberInt'
                     : 'ORD-${orderDoc.id.substring(0, orderDoc.id.length > 6 ? 6 : orderDoc.id.length).toUpperCase()}';
 
-                Map<String, String> cleanData = _extractAndCleanCustomerData(data);
+                Map<String, String> cleanData = _extractAndCleanCustomerData(data, isArabic: isArabic);
                 double total = (data['totalPrice'] ?? data['totalSellingAmount'] ?? 0).toDouble();
 
                 return Card(
@@ -446,7 +700,10 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
                     padding: const EdgeInsets.all(16),
                     child: Row(
                       children: [
-                        CircleAvatar(backgroundColor: brandOrange.withOpacity(0.1), child: Icon(Icons.qr_code_scanner, color: brandOrange)),
+                        CircleAvatar(
+                          backgroundColor: brandOrange.withOpacity(0.1),
+                          child: Icon(Icons.qr_code_scanner, color: brandOrange),
+                        ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Column(
@@ -466,8 +723,14 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                'العميل: ${cleanData['name']} | الإجمالي: $total ج.م',
-                                style: const TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.black87),
+                                isArabic
+                                    ? 'العميل: ${cleanData['name']} | الإجمالي: ${context.fmtNum(total)} $currency'
+                                    : 'Customer: ${cleanData['name']} | Total: $total $currency',
+                                style: const TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 12,
+                                  color: Colors.black87,
+                                ),
                               ),
                             ],
                           ),
@@ -479,7 +742,15 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           ),
                           onPressed: () => _showWaybillPreview(data, orderDoc.id, unifiedOrderNumber),
-                          child: const Text('معاينة الطباعة', style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.white, fontWeight: FontWeight.bold)),
+                          child: Text(
+                            context.tr('معاينة الطباعة', 'Print Preview'),
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 12,
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
                         ),
                       ],
                     ),

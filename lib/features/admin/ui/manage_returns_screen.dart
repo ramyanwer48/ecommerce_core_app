@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../../core/localization/locale_cubit.dart';
 import '../logic/admin_returns_cubit.dart';
 import '../logic/admin_returns_state.dart';
 import '../data/repos/admin_returns_repo.dart';
-import 'returns_log_screen.dart'; // (تأكد أن المسار مطابق لمكان وجود الملف عندك)
+import 'returns_log_screen.dart';
+
 class ManageReturnsScreen extends StatelessWidget {
   const ManageReturnsScreen({super.key});
 
@@ -30,18 +32,33 @@ class ManageReturnsView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
+
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FA),
         appBar: AppBar(
-          title: const Text('إدارة المرتجعات', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontFamily: 'Cairo', fontSize: 18)),
+          title: Text(
+            context.tr('إدارة المرتجعات', 'Returns Management'),
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+              fontFamily: 'Cairo',
+              fontSize: 18,
+            ),
+          ),
           centerTitle: true,
           backgroundColor: primaryNavy,
           elevation: 0,
           automaticallyImplyLeading: false,
+          leading: !isArabic
+              ? IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 22),
+            onPressed: () => Navigator.pop(context),
+          )
+              : null,
           actions: [
-            // 🚀 زرار أرشيف المرتجعات الأرشيفي مع نص واضح ليكون مفهوم للجميع
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
               child: TextButton.icon(
@@ -57,9 +74,9 @@ class ManageReturnsView extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
                 ),
                 icon: const Icon(Icons.archive_rounded, color: Colors.orangeAccent, size: 20),
-                label: const Text(
-                  'الأرشيف',
-                  style: TextStyle(
+                label: Text(
+                  context.tr('الأرشيف', 'Archive'),
+                  style: const TextStyle(
                     color: Colors.orangeAccent,
                     fontWeight: FontWeight.bold,
                     fontFamily: 'Cairo',
@@ -68,14 +85,16 @@ class ManageReturnsView extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(width: 4),
-            Directionality(
-              textDirection: TextDirection.ltr,
-              child: IconButton(
-                icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 22),
-                onPressed: () => Navigator.pop(context),
+            if (isArabic) ...[
+              const SizedBox(width: 4),
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: IconButton(
+                  icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 22),
+                  onPressed: () => Navigator.pop(context),
+                ),
               ),
-            ),
+            ],
             const SizedBox(width: 8),
           ],
         ),
@@ -88,11 +107,9 @@ class ManageReturnsView extends StatelessWidget {
                 builder: (ctx) => Center(child: CircularProgressIndicator(color: brandOrange)),
               );
             } else if (state is AdminReturnsActionSuccess) {
-              // 🚀 التأكد الجذري من إغلاق أي نوافذ مفتوحة (اللودينج) قبل إظهار رسالة النجاح
               Navigator.of(context, rootNavigator: true).pop();
               _showSuccessModal(context, state.message);
             } else if (state is AdminReturnsError) {
-              // 🚀 التأكد الجذري من إغلاق أي نوافذ مفتوحة (اللودينج) قبل إظهار رسالة الخطأ
               Navigator.of(context, rootNavigator: true).pop();
               _showErrorModal(context, state.error);
             }
@@ -113,7 +130,15 @@ class ManageReturnsView extends StatelessWidget {
                     children: [
                       Icon(Icons.assignment_turned_in_rounded, size: 80, color: Colors.grey.shade300),
                       const SizedBox(height: 16),
-                      Text('لا توجد طلبات مرتجعات معلقة', style: TextStyle(fontSize: 18, color: Colors.grey.shade600, fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+                      Text(
+                        context.tr('لا توجد طلبات مرتجعات معلقة', 'No pending return requests'),
+                        style: TextStyle(
+                          fontSize: 18,
+                          color: Colors.grey.shade600,
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     ],
                   ),
                 );
@@ -138,24 +163,26 @@ class ManageReturnsView extends StatelessWidget {
   }
 
   Widget _buildReturnCard(BuildContext context, Map returnData) {
+    final bool isArabic = context.isArabic;
     final String returnId = returnData['id']?.toString() ?? '';
     final String orderId = returnData['orderId']?.toString() ?? '';
-    final String orderNumber = returnData['orderNumber']?.toString() ?? 'غير متوفر';
+    final String orderNumber = returnData['orderNumber']?.toString() ?? context.tr('غير متوفر', 'N/A');
     final double totalRefund = (returnData['totalRefund'] ?? 0.0).toDouble();
-    final String reason = returnData['reason']?.toString() ?? 'لم يتم تحديد سبب';
+    final String reason = returnData['reason']?.toString() ?? context.tr('لم يتم تحديد سبب', 'No reason specified');
 
     String formattedDate = '';
     if (returnData['requestDate'] != null) {
       DateTime date = (returnData['requestDate'] as Timestamp).toDate();
-      formattedDate = '\u200E${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+      final String rawDate =
+          '\u200E${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+      formattedDate = context.fmtNum(rawDate);
     }
 
     final List items = (returnData['items'] ?? []) as List;
 
-    // 🚀 تصحيح الخطأ المطبعي في حساب عدد المنتجات الإضافية
     String productsSummary = items.isNotEmpty
-        ? '${(items.first as Map)['name'] ?? 'صنف'} ${items.length > 1 ? '+ ${items.length - 1} منتج آخر' : ''}'
-        : 'منتجات غير محددة';
+        ? '${(items.first as Map)['name'] ?? context.tr('صنف', 'Item')}${items.length > 1 ? (isArabic ? ' + ${context.fmtNum(items.length - 1)} منتج آخر' : ' + ${items.length - 1} more') : ''}'
+        : context.tr('منتجات غير محددة', 'Unspecified items');
 
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
@@ -178,7 +205,10 @@ class ManageReturnsView extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   decoration: BoxDecoration(color: Colors.orange.shade50, borderRadius: BorderRadius.circular(8)),
-                  child: Text('طلب مرتجع', style: TextStyle(color: Colors.orange.shade800, fontWeight: FontWeight.bold, fontSize: 12, fontFamily: 'Cairo')),
+                  child: Text(
+                    context.tr('طلب مرتجع', 'Return Request'),
+                    style: TextStyle(color: Colors.orange.shade800, fontWeight: FontWeight.bold, fontSize: 12, fontFamily: 'Cairo'),
+                  ),
                 ),
                 Text(
                   formattedDate,
@@ -192,11 +222,11 @@ class ManageReturnsView extends StatelessWidget {
               child: Divider(height: 1, thickness: 1, color: Color(0xFFEEEEEE)),
             ),
 
-            _buildInfoRow('رقم الطلب الأصلي:', orderNumber, Icons.receipt_long_rounded),
+            _buildInfoRow(context.tr('رقم الطلب الأصلي:', 'Original Order #:'), orderNumber, Icons.receipt_long_rounded),
             const SizedBox(height: 12),
-            _buildInfoRow('المنتجات المرتجعة:', productsSummary, Icons.shopping_bag_outlined),
+            _buildInfoRow(context.tr('المنتجات المرتجعة:', 'Returned Items:'), productsSummary, Icons.shopping_bag_outlined),
             const SizedBox(height: 12),
-            _buildInfoRow('سبب الإرجاع:', reason, Icons.help_outline_rounded, isMultiLine: true),
+            _buildInfoRow(context.tr('سبب الإرجاع:', 'Return Reason:'), reason, Icons.help_outline_rounded, isMultiLine: true),
 
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
@@ -206,8 +236,14 @@ class ManageReturnsView extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('المبلغ المسترد:', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14, color: Colors.black87)),
-                Text('${totalRefund.toStringAsFixed(2)} ج.م', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18, color: Colors.red.shade700)),
+                Text(
+                  context.tr('المبلغ المسترد:', 'Refund Amount:'),
+                  style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14, color: Colors.black87),
+                ),
+                Text(
+                  '${context.fmtNum(totalRefund.toStringAsFixed(2))} ${isArabic ? 'ج.م' : 'EGP'}',
+                  style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18, color: Colors.red.shade700),
+                ),
               ],
             ),
 
@@ -221,17 +257,26 @@ class ManageReturnsView extends StatelessWidget {
                       HapticFeedback.lightImpact();
                       _showActionConfirmation(
                         context: context,
-                        title: 'اعتماد المرتجع',
-                        message: 'هل أنت متأكد من الموافقة؟ سيتم خصم المبلغ من الخزينة وإرجاع المنتجات للمخزن.',
+                        title: context.trRead('اعتماد المرتجع', 'Approve Return'),
+                        message: context.trRead(
+                          'هل أنت متأكد من الموافقة؟ سيتم خصم المبلغ من الخزينة وإرجاع المنتجات للمخزن.',
+                          'Are you sure you want to approve? The amount will be deducted from the treasury and items returned to stock.',
+                        ),
                         isApprove: true,
                         onConfirm: () => context.read<AdminReturnsCubit>().approveRequest(returnId, returnData),
                       );
                     },
                     icon: const Icon(Icons.check_circle_outline, color: Colors.white, size: 20),
-                    label: const Text('اعتماد وخصم', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        context.tr('اعتماد وخصم', 'Approve & Refund'),
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                      ),
+                    ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.green.shade600,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
                       elevation: 0,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
@@ -244,17 +289,26 @@ class ManageReturnsView extends StatelessWidget {
                       HapticFeedback.lightImpact();
                       _showActionConfirmation(
                         context: context,
-                        title: 'رفض المرتجع',
-                        message: 'هل أنت متأكد من رفض هذا الطلب؟ لن يتم استرداد أي مبالغ.',
+                        title: context.trRead('رفض المرتجع', 'Reject Return'),
+                        message: context.trRead(
+                          'هل أنت متأكد من رفض هذا الطلب؟ لن يتم استرداد أي مبالغ.',
+                          'Are you sure you want to reject this request? No amount will be refunded.',
+                        ),
                         isApprove: false,
                         onConfirm: () => context.read<AdminReturnsCubit>().rejectRequest(returnId, orderId),
                       );
                     },
                     icon: const Icon(Icons.cancel_outlined, color: Colors.redAccent, size: 20),
-                    label: const Text('رفض الطلب', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        context.tr('رفض الطلب', 'Reject Request'),
+                        style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                      ),
+                    ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.red.shade50,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
                       elevation: 0,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: Colors.red.shade200)),
                     ),
@@ -288,11 +342,18 @@ class ManageReturnsView extends StatelessWidget {
     );
   }
 
-  void _showActionConfirmation({required BuildContext context, required String title, required String message, required bool isApprove, required VoidCallback onConfirm}) {
+  void _showActionConfirmation({
+    required BuildContext context,
+    required String title,
+    required String message,
+    required bool isApprove,
+    required VoidCallback onConfirm,
+  }) {
+    final bool isArabic = context.isArabicRead;
     showDialog(
       context: context,
       builder: (dialogContext) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           title: Row(
@@ -303,7 +364,9 @@ class ManageReturnsView extends StatelessWidget {
                 child: Icon(isApprove ? Icons.check_circle : Icons.warning_amber_rounded, color: isApprove ? Colors.green : Colors.red),
               ),
               const SizedBox(width: 12),
-              Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 18)),
+              Expanded(
+                child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 18)),
+              ),
             ],
           ),
           content: Text(message, style: const TextStyle(fontFamily: 'Cairo', fontSize: 14, height: 1.5)),
@@ -311,7 +374,10 @@ class ManageReturnsView extends StatelessWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('تراجع', style: TextStyle(color: Colors.grey, fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+              child: Text(
+                isArabic ? 'تراجع' : 'Cancel',
+                style: const TextStyle(color: Colors.grey, fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+              ),
             ),
             ElevatedButton(
               onPressed: () {
@@ -325,7 +391,12 @@ class ManageReturnsView extends StatelessWidget {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
               ),
-              child: Text(isApprove ? 'تأكيد الاعتماد' : 'تأكيد الرفض', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+              child: Text(
+                isApprove
+                    ? (isArabic ? 'تأكيد الاعتماد' : 'Confirm Approval')
+                    : (isArabic ? 'تأكيد الرفض' : 'Confirm Rejection'),
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+              ),
             ),
           ],
         ),
@@ -334,10 +405,11 @@ class ManageReturnsView extends StatelessWidget {
   }
 
   void _showSuccessModal(BuildContext context, String message) {
+    final bool isArabic = context.isArabicRead;
     showDialog(
       context: context,
       builder: (successContext) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Dialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           child: Padding(
@@ -351,7 +423,10 @@ class ManageReturnsView extends StatelessWidget {
                   child: const Icon(Icons.check_circle_rounded, color: Colors.green, size: 48),
                 ),
                 const SizedBox(height: 16),
-                const Text('تمت العملية بنجاح', style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 20)),
+                Text(
+                  isArabic ? 'تمت العملية بنجاح' : 'Operation Successful',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 20),
+                ),
                 const SizedBox(height: 8),
                 Text(message, textAlign: TextAlign.center, style: const TextStyle(fontFamily: 'Cairo', fontSize: 14, color: Colors.black87, height: 1.5)),
                 const SizedBox(height: 24),
@@ -365,7 +440,10 @@ class ManageReturnsView extends StatelessWidget {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       padding: const EdgeInsets.symmetric(vertical: 12),
                     ),
-                    child: const Text('حسناً', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 16)),
+                    child: Text(
+                      isArabic ? 'حسناً' : 'OK',
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 16),
+                    ),
                   ),
                 ),
               ],
@@ -377,24 +455,31 @@ class ManageReturnsView extends StatelessWidget {
   }
 
   void _showErrorModal(BuildContext context, String error) {
+    final bool isArabic = context.isArabicRead;
     showDialog(
       context: context,
       builder: (errorContext) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.error_outline, color: Colors.redAccent),
-              SizedBox(width: 8),
-              Text('تنبيه', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18)),
+              const Icon(Icons.error_outline, color: Colors.redAccent),
+              const SizedBox(width: 8),
+              Text(
+                isArabic ? 'تنبيه' : 'Notice',
+                style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18),
+              ),
             ],
           ),
           content: Text(error, style: const TextStyle(fontFamily: 'Cairo', height: 1.5)),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(errorContext),
-              child: Text('حسناً', style: TextStyle(color: primaryNavy, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+              child: Text(
+                isArabic ? 'حسناً' : 'OK',
+                style: TextStyle(color: primaryNavy, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+              ),
             ),
           ],
         ),

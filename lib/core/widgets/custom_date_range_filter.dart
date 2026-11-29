@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import '../localization/locale_cubit.dart';
 
 class CustomDateRangeFilter extends StatefulWidget {
   final Function(DateTime? start, DateTime? end) onFilterChanged;
 
-  const CustomDateRangeFilter({Key? key, required this.onFilterChanged}) : super(key: key);
+  const CustomDateRangeFilter({Key? key, required this.onFilterChanged})
+      : super(key: key);
 
   @override
   _CustomDateRangeFilterState createState() => _CustomDateRangeFilterState();
@@ -14,6 +16,7 @@ class _CustomDateRangeFilterState extends State<CustomDateRangeFilter> {
   DateTime? endDate;
 
   void _pickDateRange() async {
+    final bool isArabic = context.isArabicRead;
     DateTimeRange? pickedRange = await showDateRangePicker(
       context: context,
       initialDateRange: startDate != null && endDate != null
@@ -22,8 +25,8 @@ class _CustomDateRangeFilterState extends State<CustomDateRangeFilter> {
       firstDate: DateTime(2020),
       lastDate: DateTime.now().add(const Duration(days: 365)),
       // تخصيص النصوص والاتجاه لتكون "حفظ" على الشمال و"إلغاء" على اليمين
-      saveText: 'حفظ',
-      cancelText: 'إلغاء',
+      saveText: isArabic ? 'حفظ' : 'Save',
+      cancelText: isArabic ? 'إلغاء' : 'Cancel',
       builder: (context, child) {
         return Theme(
           data: ThemeData.light().copyWith(

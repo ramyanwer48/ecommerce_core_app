@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../../core/localization/locale_cubit.dart';
 import 'customer_ledger_screen.dart';
 
 class CustomersScreen extends StatefulWidget {
@@ -82,6 +83,7 @@ class _CustomersScreenState extends State<CustomersScreen>
   }
 
   void _showAddCustomerModal(BuildContext context) {
+    final bool isArabic = context.isArabicRead;
     final TextEditingController nameController = TextEditingController();
     final TextEditingController phoneController = TextEditingController();
 
@@ -93,7 +95,7 @@ class _CustomersScreenState extends State<CustomersScreen>
       ),
       builder: (BuildContext modalContext) {
         return Directionality(
-          textDirection: TextDirection.rtl,
+          textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
           child: Padding(
             padding: EdgeInsets.only(
               bottom: MediaQuery.of(modalContext).viewInsets.bottom,
@@ -110,7 +112,7 @@ class _CustomersScreenState extends State<CustomersScreen>
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'إضافة عميل جديد',
+                        isArabic ? 'إضافة عميل جديد' : 'Add New Customer',
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
@@ -142,8 +144,10 @@ class _CustomersScreenState extends State<CustomersScreen>
                   const SizedBox(height: 20),
                   TextField(
                     controller: nameController,
+                    style: const TextStyle(fontFamily: 'Cairo'),
                     decoration: InputDecoration(
-                      labelText: 'اسم العميل',
+                      labelText: isArabic ? 'اسم العميل' : 'Customer Name',
+                      labelStyle: const TextStyle(fontFamily: 'Cairo'),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),
@@ -154,8 +158,10 @@ class _CustomersScreenState extends State<CustomersScreen>
                   TextField(
                     controller: phoneController,
                     keyboardType: TextInputType.phone,
+                    style: const TextStyle(fontFamily: 'Cairo'),
                     decoration: InputDecoration(
-                      labelText: 'رقم الهاتف',
+                      labelText: isArabic ? 'رقم الهاتف' : 'Phone Number',
+                      labelStyle: const TextStyle(fontFamily: 'Cairo'),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),
@@ -185,21 +191,25 @@ class _CustomersScreenState extends State<CustomersScreen>
                         'balance': 0.0,
                         'createdAt': FieldValue.serverTimestamp(),
                       });
-                      if (context.mounted) {
-                        Navigator.pop(context);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
+                      if (modalContext.mounted) {
+                        Navigator.pop(modalContext);
+                      }
+                      if (mounted) {
+                        ScaffoldMessenger.of(this.context).showSnackBar(
+                          SnackBar(
                             content: Text(
-                              'تم حفظ العميل بنجاح',
-                              style: TextStyle(fontFamily: 'Cairo'),
+                              isArabic
+                                  ? 'تم حفظ العميل بنجاح'
+                                  : 'Customer saved successfully',
+                              style: const TextStyle(fontFamily: 'Cairo'),
                             ),
                           ),
                         );
                       }
                     },
-                    child: const Text(
-                      'حفظ البيانات',
-                      style: TextStyle(
+                    child: Text(
+                      isArabic ? 'حفظ البيانات' : 'Save Details',
+                      style: const TextStyle(
                         fontSize: 16,
                         fontFamily: 'Cairo',
                         fontWeight: FontWeight.bold,
@@ -218,13 +228,27 @@ class _CustomersScreenState extends State<CustomersScreen>
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
+    final String currency = isArabic ? 'ج.م' : 'EGP';
+
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FA),
         appBar: AppBar(
           automaticallyImplyLeading: false,
-          actions: [
+          leading: !isArabic
+              ? IconButton(
+            icon: const Icon(
+              Icons.arrow_back_ios_new_rounded,
+              size: 20,
+              color: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(context),
+          )
+              : null,
+          actions: isArabic
+              ? [
             IconButton(
               icon: const Icon(
                 Icons.arrow_forward_ios,
@@ -234,10 +258,11 @@ class _CustomersScreenState extends State<CustomersScreen>
               onPressed: () => Navigator.pop(context),
             ),
             const SizedBox(width: 8),
-          ],
-          title: const Text(
-            'حسابات العملاء',
-            style: TextStyle(
+          ]
+              : null,
+          title: Text(
+            context.tr('حسابات العملاء', 'Customer Accounts'),
+            style: const TextStyle(
               fontFamily: 'Cairo',
               fontWeight: FontWeight.bold,
               fontSize: 18,
@@ -263,7 +288,10 @@ class _CustomersScreenState extends State<CustomersScreen>
                 focusNode: _searchFocusNode,
                 style: const TextStyle(fontFamily: 'Cairo'),
                 decoration: InputDecoration(
-                  hintText: 'ابحث بالاسم أو رقم الهاتف...',
+                  hintText: context.tr(
+                    'ابحث بالاسم أو رقم الهاتف...',
+                    'Search by name or phone...',
+                  ),
                   hintStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
                   prefixIcon: const Icon(Icons.search, color: Colors.grey),
                   suffixIcon: _searchQuery.isNotEmpty
@@ -282,7 +310,6 @@ class _CustomersScreenState extends State<CustomersScreen>
                 ),
               ),
             ),
-
             Expanded(
               child: StreamBuilder<QuerySnapshot>(
                 stream: _firestore.collection(_customersCollection).snapshots(),
@@ -295,7 +322,9 @@ class _CustomersScreenState extends State<CustomersScreen>
                   if (snapshot.hasError) {
                     return Center(
                       child: Text(
-                        'حدث خطأ: ${snapshot.error}',
+                        isArabic
+                            ? 'حدث خطأ: ${snapshot.error}'
+                            : 'Error: ${snapshot.error}',
                         style: const TextStyle(fontFamily: 'Cairo'),
                       ),
                     );
@@ -375,15 +404,21 @@ class _CustomersScreenState extends State<CustomersScreen>
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text(
-                                'إجمالي الديون بالخارج',
-                                style: TextStyle(
-                                  fontFamily: 'Cairo',
-                                  color: Colors.white70,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.bold,
+                              Flexible(
+                                child: Text(
+                                  context.tr(
+                                    'إجمالي الديون بالخارج',
+                                    'Total Receivables',
+                                  ),
+                                  style: const TextStyle(
+                                    fontFamily: 'Cairo',
+                                    color: Colors.white70,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
                               ),
+                              const SizedBox(width: 8),
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 12,
@@ -394,7 +429,7 @@ class _CustomersScreenState extends State<CustomersScreen>
                                   borderRadius: BorderRadius.circular(20),
                                 ),
                                 child: Text(
-                                  '${_formatMoney(totalDebt)} ج.م',
+                                  '${context.fmtNum(_formatMoney(totalDebt))} $currency',
                                   style: const TextStyle(
                                     fontFamily: 'Cairo',
                                     fontWeight: FontWeight.bold,
@@ -407,7 +442,6 @@ class _CustomersScreenState extends State<CustomersScreen>
                           ),
                         ),
                       ),
-
                       Container(
                         color: Colors.white,
                         child: TabBar(
@@ -423,7 +457,9 @@ class _CustomersScreenState extends State<CustomersScreen>
                               child: FittedBox(
                                 fit: BoxFit.scaleDown,
                                 child: Text(
-                                  'الكل (${searchFiltered.length})',
+                                  isArabic
+                                      ? 'الكل (${context.fmtNum(searchFiltered.length)})'
+                                      : 'All (${searchFiltered.length})',
                                   style: const TextStyle(
                                     fontFamily: 'Cairo',
                                     fontWeight: FontWeight.bold,
@@ -436,7 +472,9 @@ class _CustomersScreenState extends State<CustomersScreen>
                               child: FittedBox(
                                 fit: BoxFit.scaleDown,
                                 child: Text(
-                                  'رصيد صفري (${clearedList.length})',
+                                  isArabic
+                                      ? 'رصيد صفري (${context.fmtNum(clearedList.length)})'
+                                      : 'Settled (${clearedList.length})',
                                   style: const TextStyle(
                                     fontFamily: 'Cairo',
                                     fontWeight: FontWeight.bold,
@@ -449,7 +487,9 @@ class _CustomersScreenState extends State<CustomersScreen>
                               child: FittedBox(
                                 fit: BoxFit.scaleDown,
                                 child: Text(
-                                  'أرصدة مستحقة (${debtorsList.length})',
+                                  isArabic
+                                      ? 'أرصدة مستحقة (${context.fmtNum(debtorsList.length)})'
+                                      : 'Due (${debtorsList.length})',
                                   style: const TextStyle(
                                     fontFamily: 'Cairo',
                                     fontWeight: FontWeight.bold,
@@ -461,22 +501,30 @@ class _CustomersScreenState extends State<CustomersScreen>
                           ],
                         ),
                       ),
-
                       Expanded(
                         child: TabBarView(
                           controller: _tabController,
                           children: [
                             _buildCustomersList(
+                              context,
                               searchFiltered,
-                              'لا توجد نتائج',
+                              context.tr('لا توجد نتائج', 'No results found'),
                             ),
                             _buildCustomersList(
+                              context,
                               clearedList,
-                              'لا يوجد عملاء بأرصدة صفرية',
+                              context.tr(
+                                'لا يوجد عملاء بأرصدة صفرية',
+                                'No customers with zero balance',
+                              ),
                             ),
                             _buildCustomersList(
+                              context,
                               debtorsList,
-                              'لا يوجد عملاء عليهم مستحقات',
+                              context.tr(
+                                'لا يوجد عملاء عليهم مستحقات',
+                                'No customers with due balances',
+                              ),
                             ),
                           ],
                         ),
@@ -492,9 +540,9 @@ class _CustomersScreenState extends State<CustomersScreen>
           onPressed: () => _showAddCustomerModal(context),
           backgroundColor: brandOrange,
           icon: const Icon(Icons.person_add, color: Colors.white),
-          label: const Text(
-            'إضافة عميل',
-            style: TextStyle(
+          label: Text(
+            context.tr('إضافة عميل', 'Add Customer'),
+            style: const TextStyle(
               fontFamily: 'Cairo',
               fontWeight: FontWeight.bold,
               color: Colors.white,
@@ -506,9 +554,13 @@ class _CustomersScreenState extends State<CustomersScreen>
   }
 
   Widget _buildCustomersList(
+      BuildContext context,
       List<QueryDocumentSnapshot> list,
       String emptyMessage,
       ) {
+    final bool isArabic = context.isArabic;
+    final String shortCurrency = isArabic ? 'ج' : 'EGP';
+
     if (list.isEmpty) {
       return Center(
         child: Column(
@@ -522,6 +574,7 @@ class _CustomersScreenState extends State<CustomersScreen>
             const SizedBox(height: 12),
             Text(
               emptyMessage,
+              textAlign: TextAlign.center,
               style: TextStyle(
                 fontFamily: 'Cairo',
                 fontSize: 16,
@@ -541,8 +594,11 @@ class _CustomersScreenState extends State<CustomersScreen>
         final doc = list[index];
         final data = doc.data() as Map<String, dynamic>;
         final customerId = doc.id;
-        final customerName = data['name'] ?? 'بدون اسم';
-        final customerPhone = data['phone'] ?? '';
+        final String rawName = (data['name'] ?? '').toString().trim();
+        final String customerName = rawName.isEmpty
+            ? context.tr('بدون اسم', 'No Name')
+            : rawName;
+        final String customerPhone = (data['phone'] ?? '').toString().trim();
         final double balance = _parseSafeBalance(data['balance']);
 
         bool hasDebt = balance > 0;
@@ -552,9 +608,12 @@ class _CustomersScreenState extends State<CustomersScreen>
         hasDebt ? Colors.red.shade50 : Colors.green.shade50;
         Color badgeTextColor =
         hasDebt ? Colors.red.shade700 : Colors.green.shade700;
-        String badgeText = hasDebt ? 'مستحقات' : 'صافي الحساب';
-        IconData badgeIcon =
-        hasDebt ? Icons.warning_amber_rounded : Icons.check_circle_outline;
+        String badgeText = hasDebt
+            ? context.tr('مستحقات', 'Due')
+            : context.tr('صافي الحساب', 'Settled');
+        IconData badgeIcon = hasDebt
+            ? Icons.warning_amber_rounded
+            : Icons.check_circle_outline;
 
         return Card(
           elevation: 1.5,
@@ -583,8 +642,12 @@ class _CustomersScreenState extends State<CustomersScreen>
             },
             child: Container(
               decoration: BoxDecoration(
-                border: Border(
+                border: isArabic
+                    ? Border(
                   right: BorderSide(color: cardBorderColor, width: 4),
+                )
+                    : Border(
+                  left: BorderSide(color: cardBorderColor, width: 4),
                 ),
               ),
               child: Padding(
@@ -619,14 +682,17 @@ class _CustomersScreenState extends State<CustomersScreen>
                           const SizedBox(height: 6),
                           Row(
                             children: [
-                              Text(
-                                customerPhone.isEmpty
-                                    ? 'بدون هاتف'
-                                    : customerPhone,
-                                style: const TextStyle(
-                                  fontFamily: 'Cairo',
-                                  fontSize: 12,
-                                  color: Colors.grey,
+                              Flexible(
+                                child: Text(
+                                  customerPhone.isEmpty
+                                      ? context.tr('بدون هاتف', 'No Phone')
+                                      : customerPhone,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 12,
+                                    color: Colors.grey,
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 8),
@@ -640,6 +706,7 @@ class _CustomersScreenState extends State<CustomersScreen>
                                   borderRadius: BorderRadius.circular(4),
                                 ),
                                 child: Row(
+                                  mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Icon(
                                       badgeIcon,
@@ -664,11 +731,12 @@ class _CustomersScreenState extends State<CustomersScreen>
                         ],
                       ),
                     ),
+                    const SizedBox(width: 8),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Text(
-                          'الرصيد',
+                          context.tr('الرصيد', 'Balance'),
                           style: TextStyle(
                             fontFamily: 'Cairo',
                             fontSize: 11,
@@ -678,7 +746,7 @@ class _CustomersScreenState extends State<CustomersScreen>
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${_formatMoney(balance)} ج',
+                          '${context.fmtNum(_formatMoney(balance))} $shortCurrency',
                           style: TextStyle(
                             fontFamily: 'Cairo',
                             fontWeight: FontWeight.bold,

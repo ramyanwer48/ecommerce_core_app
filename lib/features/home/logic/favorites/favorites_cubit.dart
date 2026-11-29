@@ -1,4 +1,3 @@
-// lib/features/home/logic/favorites/favorites_cubit.dart
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -20,9 +19,12 @@ class FavoritesCubit extends Cubit<FavoritesState> {
       return;
     }
 
-    emit(FavoritesLoading());
+    // ملاحظة: لا نقوم بعمل emit(FavoritesLoading()) إذا كانت البيانات محملة مسبقاً لمنع أي وميض (Flash)
+    if (state is! FavoritesLoaded) {
+      emit(FavoritesLoading());
+    }
+
     try {
-      // 1. جلب المستندات من مفضلة العميل
       final snapshot = await _firestore
           .collection('users')
           .doc(user.uid)
@@ -31,12 +33,10 @@ class FavoritesCubit extends Cubit<FavoritesState> {
 
       List<FavoriteModel> freshFavorites = [];
 
-      // 2. فحص كل منتج في المخزن الرئيسي لمعرفة حالته وسعره الجديد
       for (var doc in snapshot.docs) {
         final favoriteData = doc.data();
         final productId = doc.id;
 
-        // جلب الداتا الحية للمنتج من كوليكشن products
         final productDoc = await _firestore.collection('products').doc(productId).get();
 
         if (productDoc.exists) {
@@ -44,45 +44,74 @@ class FavoritesCubit extends Cubit<FavoritesState> {
           freshFavorites.add(
               FavoriteModel(
                 productId: productId,
-                name: productData['name'] ?? favoriteData['name'], // أحدث اسم
-                price: (productData['price'] ?? favoriteData['price']).toDouble(), // 👈 تحديث السعر لو الأدمن غيره
+                name: productData['name'] ?? favoriteData['name'],
+                price: (productData['price'] ?? favoriteData['price']).toDouble(),
                 imageUrl: favoriteData['imageUrl'],
-                isActive: productData['isActive'] ?? true, // 👈 السر هنا: قراءة حالة الإخفاء الحالية
+                isActive: productData['isActive'] ?? true,
               )
           );
         } else {
-          // لو المنتج تم حذفه نهائياً (Hard Delete) عن طريق الخطأ
           freshFavorites.add(
               FavoriteModel(
                 productId: productId,
                 name: favoriteData['name'],
                 price: favoriteData['price'].toDouble(),
                 imageUrl: favoriteData['imageUrl'],
-                isActive: false, // 👈 نعتبره غير متاح
+                isActive: false,
               )
           );
         }
       }
 
       final favoriteIds = freshFavorites.map((e) => e.productId).toList();
-
       emit(FavoritesLoaded(freshFavorites, favoriteIds));
     } catch (e) {
       emit(FavoritesError('حدث خطأ أثناء جلب المفضلة: $e'));
     }
   }
 
-  // إضافة أو إزالة منتج من المفضلة (Toggle)
+  // ⚡ إضافة أو إزالة منتج من المفضلة فورياً (Optimistic UI Update) لمنع أي تأخير أو فلاش
+  // ⚡ إضافة أو إزالة منتج من المفضلة فورياً (Optimistic UI Update) لمنع أي تأخير أو فلاش
   Future<void> toggleFavorite(ProductModel product) async {
     final user = _auth.currentUser;
     if (user == null) {
       emit(FavoritesError('يجب تسجيل الدخول لإضافة المنتجات للمفضلة'));
-      if (state is FavoritesLoaded) {
-        emit(FavoritesLoaded((state as FavoritesLoaded).favoriteProducts, (state as FavoritesLoaded).favoriteIds));
-      }
       return;
     }
 
+    // 1. الاحتفاظ بالحالة الحالية لتحديث الواجهة فوراً (أو البدء بقائمة فارغة إذا لم تكن محملة بعد)
+    final List<FavoriteModel> currentFavorites = state is FavoritesLoaded
+        ? List<FavoriteModel>.from((state as FavoritesLoaded).favoriteProducts)
+        : [];
+    final List<String> currentIds = state is FavoritesLoaded
+        ? List<String>.from((state as FavoritesLoaded).favoriteIds)
+        : [];
+
+    final bool isAlreadyFavorite = currentIds.contains(product.id);
+
+    if (isAlreadyFavorite) {
+      currentIds.remove(product.id);
+      currentFavorites.removeWhere((element) => element.productId == product.id);
+    } else {
+      currentIds.add(product.id);
+      final imageUrl = (product.images != null && product.images!.isNotEmpty)
+          ? product.images!.first
+          : product.imageUrl;
+      currentFavorites.add(
+        FavoriteModel(
+          productId: product.id,
+          name: product.name,
+          price: product.price,
+          imageUrl: imageUrl,
+          isActive: true,
+        ),
+      );
+    }
+
+    // 🚀 تحديث الواجهة فوراً (فقط للزر والكارد الخاص بيه من غير أي Loading أو فلاش)
+    emit(FavoritesLoaded(currentFavorites, currentIds));
+
+    // 2. تنفيذ التعديل في الخلفية مع فايرستور بصمت
     try {
       final docRef = _firestore
           .collection('users')
@@ -103,16 +132,12 @@ class FavoritesCubit extends Cubit<FavoritesState> {
           name: product.name,
           price: product.price,
           imageUrl: imageUrl,
-          isActive: true, // الافتراضي عند الإضافة
+          isActive: true,
         );
         await docRef.set(favoriteItem.toJson());
       }
-
-      // جلب البيانات مجدداً لتحديث الواجهة
-      await fetchFavorites();
-
     } catch (e) {
-      emit(FavoritesError('حدث خطأ أثناء التحديث: $e'));
+      // في حالة حدوث خطأ فادح في الشبكة، نعيد مزامنة القائمة الحقيقية
       await fetchFavorites();
     }
   }

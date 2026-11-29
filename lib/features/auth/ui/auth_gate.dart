@@ -22,11 +22,106 @@ class _AuthGateState extends State<AuthGate> {
     _checkGate();
   }
 
+  Future<bool> _hasAvailableBiometrics() async {
+    try {
+      final canCheck = await _localAuth.canCheckBiometrics;
+      final isSupported = await _localAuth.isDeviceSupported();
+      if (!canCheck || !isSupported) return false;
+      final available = await _localAuth.getAvailableBiometrics();
+      return available.isNotEmpty;
+    } catch (e) {
+      debugPrint("Biometric Capability Error: $e");
+      return false;
+    }
+  }
+
+  Future<void> _showBiometricRetryDialog(SharedPreferences prefs) async {
+    if (!mounted) return;
+    const Color primaryNavy = Color(0xFF0D1B2A);
+    final Color brandOrange = Colors.orange.shade600;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Column(
+            children: [
+              Icon(Icons.fingerprint, size: 56, color: brandOrange),
+              const SizedBox(height: 12),
+              const Text(
+                'تأكيد البصمة',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: primaryNavy,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 20,
+                  fontFamily: 'Cairo',
+                ),
+              ),
+            ],
+          ),
+          content: const Text(
+            'لم يتم التحقق من البصمة. يمكنك المحاولة مرة أخرى أو تسجيل الخروج للدخول بحساب آخر.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Colors.black87,
+              height: 1.5,
+              fontSize: 14,
+              fontFamily: 'Cairo',
+            ),
+          ),
+          actionsAlignment: MainAxisAlignment.spaceEvenly,
+          actions: [
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: brandOrange,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                _checkGate();
+              },
+              child: const Text(
+                'إعادة المحاولة',
+                style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+              ),
+            ),
+            TextButton(
+              onPressed: () async {
+                await prefs.setBool('isBiometricEnabled', false);
+                await FirebaseAuth.instance.signOut();
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+                if (mounted) context.go(Routes.login);
+              },
+              child: const Text(
+                'تسجيل الخروج',
+                style: TextStyle(
+                  color: Colors.redAccent,
+                  fontWeight: FontWeight.bold,
+                  fontFamily: 'Cairo',
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _checkGate() async {
     await Future.delayed(Duration.zero);
 
-    // 1. هل المستخدم مسجل دخول؟
-    final user = FirebaseAuth.instance.currentUser;
+    // 1. هل المستخدم مسجل دخول؟ (مع انتظار استعادة الجلسة بأمان)
+    final user = FirebaseAuth.instance.currentUser ??
+        await FirebaseAuth.instance.authStateChanges().first;
     if (user == null) {
       if (mounted) context.go(Routes.login);
       return;
@@ -37,20 +132,26 @@ class _AuthGateState extends State<AuthGate> {
     final isBiometricEnabled = prefs.getBool('isBiometricEnabled') ?? false;
 
     if (isBiometricEnabled) {
-      bool authenticated = false;
-      try {
-        authenticated = await _localAuth.authenticate(
-          localizedReason: 'قم بتأكيد البصمة للدخول إلى النظام',
-        );
-      } catch (e) {
-        debugPrint("Biometric Error: $e");
-      }
+      final hasBiometrics = await _hasAvailableBiometrics();
 
-      // لو رفض البصمة، تسجيل خروج وتوجيه للوجين
-      if (!authenticated) {
-        await FirebaseAuth.instance.signOut();
-        if (mounted) context.go(Routes.login);
-        return;
+      if (!hasBiometrics) {
+        // الجهاز لا يدعم البصمة أو لا توجد بصمة مسجلة: نلغي التفعيل تلقائياً وندخل مباشرة
+        await prefs.setBool('isBiometricEnabled', false);
+      } else {
+        bool authenticated = false;
+        try {
+          authenticated = await _localAuth.authenticate(
+            localizedReason: 'قم بتأكيد البصمة للدخول إلى النظام',
+          );
+        } catch (e) {
+          debugPrint("Biometric Error: $e");
+        }
+
+        // لو لم تنجح البصمة، نتيح إعادة المحاولة بدون تسجيل خروج إجباري مفاجئ
+        if (!authenticated) {
+          await _showBiometricRetryDialog(prefs);
+          return;
+        }
       }
     }
 

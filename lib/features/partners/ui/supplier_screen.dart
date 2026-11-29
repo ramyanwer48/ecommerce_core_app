@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../../core/localization/locale_cubit.dart';
 import 'supplier_ledger_screen.dart';
 
 class SupplierScreen extends StatefulWidget {
@@ -36,7 +37,8 @@ class _SupplierScreenState extends State<SupplierScreen> {
       if (oldSuppliersSnap.docs.isNotEmpty) {
         WriteBatch batch = _firestore.batch();
         for (var doc in oldSuppliersSnap.docs) {
-          DocumentReference newRef = _firestore.collection(_suppliersCollection).doc(doc.id);
+          DocumentReference newRef =
+          _firestore.collection(_suppliersCollection).doc(doc.id);
           batch.set(newRef, doc.data(), SetOptions(merge: true));
           batch.delete(doc.reference);
         }
@@ -54,6 +56,7 @@ class _SupplierScreenState extends State<SupplierScreen> {
   }
 
   void _showAddSupplierModal(BuildContext context) {
+    final bool isArabic = context.isArabicRead;
     final TextEditingController nameController = TextEditingController();
     final TextEditingController phoneController = TextEditingController();
 
@@ -63,12 +66,12 @@ class _SupplierScreenState extends State<SupplierScreen> {
       backgroundColor: Colors.transparent,
       builder: (BuildContext modalContext) {
         return StatefulBuilder(
-          builder: (BuildContext context, StateSetter setModalState) {
+          builder: (BuildContext sheetContext, StateSetter setModalState) {
             return Directionality(
-              textDirection: TextDirection.rtl,
+              textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
               child: Container(
                 padding: EdgeInsets.only(
-                  bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+                  bottom: MediaQuery.of(sheetContext).viewInsets.bottom + 20,
                   left: 20,
                   right: 20,
                   top: 20,
@@ -94,7 +97,7 @@ class _SupplierScreenState extends State<SupplierScreen> {
                         ),
                       ),
                       Text(
-                        'إضافة مورد جديد',
+                        isArabic ? 'إضافة مورد جديد' : 'Add New Supplier',
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
@@ -108,8 +111,11 @@ class _SupplierScreenState extends State<SupplierScreen> {
                         controller: nameController,
                         style: const TextStyle(fontFamily: 'Cairo'),
                         decoration: InputDecoration(
-                          labelText: 'اسم المورد',
-                          labelStyle: TextStyle(fontFamily: 'Cairo', color: Colors.grey.shade600),
+                          labelText: isArabic ? 'اسم المورد' : 'Supplier Name',
+                          labelStyle: TextStyle(
+                            fontFamily: 'Cairo',
+                            color: Colors.grey.shade600,
+                          ),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
                             borderSide: BorderSide(color: Colors.grey.shade300),
@@ -127,8 +133,13 @@ class _SupplierScreenState extends State<SupplierScreen> {
                         keyboardType: TextInputType.phone,
                         style: const TextStyle(fontFamily: 'Cairo'),
                         decoration: InputDecoration(
-                          labelText: 'رقم الهاتف (اختياري)',
-                          labelStyle: TextStyle(fontFamily: 'Cairo', color: Colors.grey.shade600),
+                          labelText: isArabic
+                              ? 'رقم الهاتف (اختياري)'
+                              : 'Phone Number (Optional)',
+                          labelStyle: TextStyle(
+                            fontFamily: 'Cairo',
+                            color: Colors.grey.shade600,
+                          ),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
                             borderSide: BorderSide(color: Colors.grey.shade300),
@@ -137,7 +148,8 @@ class _SupplierScreenState extends State<SupplierScreen> {
                             borderRadius: BorderRadius.circular(12),
                             borderSide: BorderSide(color: brandOrange, width: 2),
                           ),
-                          prefixIcon: Icon(Icons.phone_android, color: brandOrange),
+                          prefixIcon:
+                          Icon(Icons.phone_android, color: brandOrange),
                         ),
                       ),
                       const SizedBox(height: 32),
@@ -146,12 +158,15 @@ class _SupplierScreenState extends State<SupplierScreen> {
                           padding: const EdgeInsets.symmetric(vertical: 14),
                           backgroundColor: brandOrange,
                           foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
                           elevation: 0,
                         ),
                         onPressed: () async {
                           if (nameController.text.trim().isEmpty) return;
-                          DocumentReference docRef = _firestore.collection(_suppliersCollection).doc();
+                          DocumentReference docRef =
+                          _firestore.collection(_suppliersCollection).doc();
                           await docRef.set({
                             'id': docRef.id,
                             'name': nameController.text.trim(),
@@ -160,20 +175,26 @@ class _SupplierScreenState extends State<SupplierScreen> {
                             'balance': 0.0,
                             'createdAt': FieldValue.serverTimestamp(),
                           });
-                          if (context.mounted) {
-                            Navigator.pop(context);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('تم حفظ المورد بنجاح في جدول الموردين',
-                                    style: TextStyle(fontFamily: 'Cairo')),
+                          if (modalContext.mounted) {
+                            Navigator.pop(modalContext);
+                          }
+                          if (mounted) {
+                            ScaffoldMessenger.of(this.context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  isArabic
+                                      ? 'تم حفظ المورد بنجاح في جدول الموردين'
+                                      : 'Supplier saved successfully',
+                                  style: const TextStyle(fontFamily: 'Cairo'),
+                                ),
                                 backgroundColor: Colors.green,
                               ),
                             );
                           }
                         },
-                        child: const Text(
-                          'حفظ البيانات',
-                          style: TextStyle(
+                        child: Text(
+                          isArabic ? 'حفظ البيانات' : 'Save Details',
+                          style: const TextStyle(
                             fontSize: 16,
                             fontFamily: 'Cairo',
                             fontWeight: FontWeight.bold,
@@ -193,6 +214,7 @@ class _SupplierScreenState extends State<SupplierScreen> {
 
   // 🌟 شاشة الفلتر المتعدد المحدثة (مع زر X المربع الأنيق)
   void _showFilterModal(List<QueryDocumentSnapshot> allSuppliers) {
+    final bool isArabic = context.isArabicRead;
     List<String> tempSelected = List.from(_selectedSupplierIds);
 
     showModalBottomSheet(
@@ -201,12 +223,17 @@ class _SupplierScreenState extends State<SupplierScreen> {
       backgroundColor: Colors.transparent,
       builder: (BuildContext modalContext) {
         return StatefulBuilder(
-          builder: (BuildContext context, StateSetter setModalState) {
+          builder: (BuildContext sheetContext, StateSetter setModalState) {
             return Directionality(
-              textDirection: TextDirection.rtl,
+              textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
               child: Container(
-                height: MediaQuery.of(context).size.height * 0.7,
-                padding: const EdgeInsets.only(top: 16, left: 20, right: 20, bottom: 20),
+                height: MediaQuery.of(sheetContext).size.height * 0.7,
+                padding: const EdgeInsets.only(
+                  top: 16,
+                  left: 20,
+                  right: 20,
+                  bottom: 20,
+                ),
                 decoration: const BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -222,26 +249,33 @@ class _SupplierScreenState extends State<SupplierScreen> {
                       ),
                     ),
                     const SizedBox(height: 16),
-                    // هيدر نافذة الفلتر مع زر الإغلاق المربع
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          'تصفية حسب المورد',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            fontFamily: 'Cairo',
-                            color: primaryNavy,
+                        Expanded(
+                          child: Text(
+                            isArabic
+                                ? 'تصفية حسب المورد'
+                                : 'Filter by Supplier',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                              fontFamily: 'Cairo',
+                              color: primaryNavy,
+                            ),
                           ),
                         ),
                         Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
                             if (tempSelected.isNotEmpty)
                               TextButton(
-                                onPressed: () => setModalState(() => tempSelected.clear()),
+                                onPressed: () =>
+                                    setModalState(() => tempSelected.clear()),
                                 child: Text(
-                                  'إلغاء التحديد',
+                                  isArabic ? 'إلغاء التحديد' : 'Clear',
                                   style: TextStyle(
                                     fontFamily: 'Cairo',
                                     color: Colors.red.shade700,
@@ -256,11 +290,16 @@ class _SupplierScreenState extends State<SupplierScreen> {
                               decoration: BoxDecoration(
                                 color: Colors.white,
                                 borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: Colors.black, width: 1.5),
+                                border:
+                                Border.all(color: Colors.black, width: 1.5),
                               ),
                               child: IconButton(
-                                icon: const Icon(Icons.close_rounded, color: Colors.black, size: 16),
-                                onPressed: () => Navigator.pop(context),
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  color: Colors.black,
+                                  size: 16,
+                                ),
+                                onPressed: () => Navigator.pop(modalContext),
                                 padding: EdgeInsets.zero,
                               ),
                             ),
@@ -276,15 +315,28 @@ class _SupplierScreenState extends State<SupplierScreen> {
                           final doc = allSuppliers[index];
                           final data = doc.data() as Map<String, dynamic>;
                           final String id = doc.id;
-                          final String name = data['name'] ?? 'بدون اسم';
+                          final String rawName =
+                          (data['name'] ?? '').toString().trim();
+                          final String name = rawName.isEmpty
+                              ? (isArabic ? 'بدون اسم' : 'No Name')
+                              : rawName;
 
                           final bool isSelected = tempSelected.contains(id);
 
                           return CheckboxListTile(
-                            title: Text(name, style: const TextStyle(fontFamily: 'Cairo', fontSize: 14, fontWeight: FontWeight.bold)),
+                            title: Text(
+                              name,
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 14,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                             value: isSelected,
                             activeColor: brandOrange,
-                            checkboxShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                            checkboxShape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(6),
+                            ),
                             onChanged: (bool? value) {
                               setModalState(() {
                                 if (value == true) {
@@ -305,18 +357,20 @@ class _SupplierScreenState extends State<SupplierScreen> {
                       child: ElevatedButton(
                         style: ElevatedButton.styleFrom(
                           backgroundColor: brandOrange,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
                           elevation: 0,
                         ),
                         onPressed: () {
                           setState(() {
                             _selectedSupplierIds = List.from(tempSelected);
                           });
-                          Navigator.pop(context);
+                          Navigator.pop(modalContext);
                         },
-                        child: const Text(
-                          'تطبيق الفلتر',
-                          style: TextStyle(
+                        child: Text(
+                          isArabic ? 'تطبيق الفلتر' : 'Apply Filter',
+                          style: const TextStyle(
                             fontFamily: 'Cairo',
                             fontWeight: FontWeight.bold,
                             fontSize: 16,
@@ -337,22 +391,41 @@ class _SupplierScreenState extends State<SupplierScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
+    final String shortCurrency = isArabic ? 'ج' : 'EGP';
+
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FA),
         appBar: AppBar(
           automaticallyImplyLeading: false,
-          actions: [
+          leading: !isArabic
+              ? IconButton(
+            icon: const Icon(
+              Icons.arrow_back_ios_new_rounded,
+              size: 20,
+              color: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(context),
+          )
+              : null,
+          actions: isArabic
+              ? [
             IconButton(
-              icon: const Icon(Icons.arrow_forward_ios, size: 20, color: Colors.white),
+              icon: const Icon(
+                Icons.arrow_forward_ios,
+                size: 20,
+                color: Colors.white,
+              ),
               onPressed: () => Navigator.pop(context),
             ),
             const SizedBox(width: 8),
-          ],
-          title: const Text(
-            'حسابات الموردين',
-            style: TextStyle(
+          ]
+              : null,
+          title: Text(
+            context.tr('حسابات الموردين', 'Supplier Accounts'),
+            style: const TextStyle(
               fontFamily: 'Cairo',
               fontWeight: FontWeight.bold,
               fontSize: 18,
@@ -368,25 +441,40 @@ class _SupplierScreenState extends State<SupplierScreen> {
             // شريط البحث والفلتر
             Container(
               color: primaryNavy,
-              padding: const EdgeInsets.only(left: 16, right: 16, bottom: 16, top: 8),
+              padding: const EdgeInsets.only(
+                left: 16,
+                right: 16,
+                bottom: 16,
+                top: 8,
+              ),
               child: StreamBuilder<QuerySnapshot>(
                 stream: _firestore.collection(_suppliersCollection).snapshots(),
                 builder: (context, snapshot) {
-                  List<QueryDocumentSnapshot> allDocs = snapshot.hasData ? snapshot.data!.docs : [];
+                  List<QueryDocumentSnapshot> allDocs =
+                  snapshot.hasData ? snapshot.data!.docs : [];
                   bool hasFilter = _selectedSupplierIds.isNotEmpty;
 
                   return Row(
                     children: [
                       Expanded(
                         child: TextField(
-                          onChanged: (val) => setState(() => _searchQuery = val.toLowerCase()),
-                          style: const TextStyle(fontFamily: 'Cairo', fontSize: 14),
+                          onChanged: (val) =>
+                              setState(() => _searchQuery = val.toLowerCase()),
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 14,
+                          ),
                           decoration: InputDecoration(
-                            hintText: 'ابحث عن مورد...',
-                            prefixIcon: const Icon(Icons.search, color: Colors.grey),
+                            hintText: context.tr(
+                              'ابحث عن مورد...',
+                              'Search for a supplier...',
+                            ),
+                            prefixIcon:
+                            const Icon(Icons.search, color: Colors.grey),
                             filled: true,
                             fillColor: Colors.white,
-                            contentPadding: const EdgeInsets.symmetric(vertical: 0),
+                            contentPadding:
+                            const EdgeInsets.symmetric(vertical: 0),
                             border: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(12),
                               borderSide: BorderSide.none,
@@ -395,10 +483,10 @@ class _SupplierScreenState extends State<SupplierScreen> {
                         ),
                       ),
                       const SizedBox(width: 12),
-
                       if (hasFilter) ...[
                         InkWell(
-                          onTap: () => setState(() => _selectedSupplierIds.clear()),
+                          onTap: () =>
+                              setState(() => _selectedSupplierIds.clear()),
                           borderRadius: BorderRadius.circular(12),
                           child: Container(
                             height: 48,
@@ -408,13 +496,15 @@ class _SupplierScreenState extends State<SupplierScreen> {
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(color: Colors.red.shade200),
                             ),
-                            child: Icon(Icons.close_rounded, color: Colors.red.shade700),
+                            child: Icon(
+                              Icons.close_rounded,
+                              color: Colors.red.shade700,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 8),
                       ],
-
-                      // 🌟 زر الفلتر بإطار أبيض صريح حسب الطلب
+                      // 🌟 زر الفلتر بإطار أبيض صريح
                       InkWell(
                         onTap: () {
                           if (allDocs.isNotEmpty) {
@@ -428,12 +518,15 @@ class _SupplierScreenState extends State<SupplierScreen> {
                           decoration: BoxDecoration(
                             color: hasFilter ? brandOrange : Colors.transparent,
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.white, width: 1.5), // إطار أبيض
+                            border: Border.all(color: Colors.white, width: 1.5),
                           ),
                           child: Stack(
                             alignment: Alignment.center,
                             children: [
-                              const Icon(Icons.filter_list_rounded, color: Colors.white),
+                              const Icon(
+                                Icons.filter_list_rounded,
+                                color: Colors.white,
+                              ),
                               if (hasFilter)
                                 Positioned(
                                   top: 8,
@@ -445,7 +538,9 @@ class _SupplierScreenState extends State<SupplierScreen> {
                                       shape: BoxShape.circle,
                                     ),
                                     child: Text(
-                                      '${_selectedSupplierIds.length}',
+                                      context.fmtNum(
+                                        _selectedSupplierIds.length,
+                                      ),
                                       style: TextStyle(
                                         fontSize: 8,
                                         fontWeight: FontWeight.bold,
@@ -463,18 +558,21 @@ class _SupplierScreenState extends State<SupplierScreen> {
                 },
               ),
             ),
-
             Expanded(
               child: StreamBuilder<QuerySnapshot>(
                 stream: _firestore.collection(_suppliersCollection).snapshots(),
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting) {
-                    return Center(child: CircularProgressIndicator(color: brandOrange));
+                    return Center(
+                      child: CircularProgressIndicator(color: brandOrange),
+                    );
                   }
                   if (snapshot.hasError) {
                     return Center(
                       child: Text(
-                        'حدث خطأ: ${snapshot.error}',
+                        isArabic
+                            ? 'حدث خطأ: ${snapshot.error}'
+                            : 'Error: ${snapshot.error}',
                         style: const TextStyle(fontFamily: 'Cairo'),
                       ),
                     );
@@ -485,11 +583,18 @@ class _SupplierScreenState extends State<SupplierScreen> {
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.store_mall_directory_outlined,
-                              size: 80, color: Colors.grey.shade300),
+                          Icon(
+                            Icons.store_mall_directory_outlined,
+                            size: 80,
+                            color: Colors.grey.shade300,
+                          ),
                           const SizedBox(height: 16),
                           Text(
-                            'لا توجد حسابات موردين مسجلة حتى الآن.',
+                            context.tr(
+                              'لا توجد حسابات موردين مسجلة حتى الآن.',
+                              'No supplier accounts registered yet.',
+                            ),
+                            textAlign: TextAlign.center,
                             style: TextStyle(
                               fontFamily: 'Cairo',
                               fontSize: 16,
@@ -505,14 +610,16 @@ class _SupplierScreenState extends State<SupplierScreen> {
                   var suppliers = snapshot.data!.docs.toList();
 
                   if (_selectedSupplierIds.isNotEmpty) {
-                    suppliers =
-                        suppliers.where((doc) => _selectedSupplierIds.contains(doc.id)).toList();
+                    suppliers = suppliers
+                        .where((doc) => _selectedSupplierIds.contains(doc.id))
+                        .toList();
                   }
 
                   if (_searchQuery.isNotEmpty) {
                     suppliers = suppliers.where((doc) {
                       final data = doc.data() as Map<String, dynamic>;
-                      final name = (data['name'] ?? '').toString().toLowerCase();
+                      final name =
+                      (data['name'] ?? '').toString().toLowerCase();
                       return name.contains(_searchQuery);
                     }).toList();
                   }
@@ -529,8 +636,15 @@ class _SupplierScreenState extends State<SupplierScreen> {
                   if (suppliers.isEmpty) {
                     return Center(
                       child: Text(
-                        'لم يتم العثور على موردين يطابقون بحثك.',
-                        style: TextStyle(fontFamily: 'Cairo', color: Colors.grey.shade600),
+                        context.tr(
+                          'لم يتم العثور على موردين يطابقون بحثك.',
+                          'No suppliers match your search.',
+                        ),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          color: Colors.grey.shade600,
+                        ),
                       ),
                     );
                   }
@@ -542,8 +656,13 @@ class _SupplierScreenState extends State<SupplierScreen> {
                       final doc = suppliers[index];
                       final data = doc.data() as Map<String, dynamic>;
                       final supplierId = doc.id;
-                      final supplierName = data['name'] ?? 'بدون اسم';
-                      final supplierPhone = data['phone'] ?? '';
+                      final String rawName =
+                      (data['name'] ?? '').toString().trim();
+                      final String supplierName = rawName.isEmpty
+                          ? context.tr('بدون اسم', 'No Name')
+                          : rawName;
+                      final String supplierPhone =
+                      (data['phone'] ?? '').toString().trim();
                       final double balance = _parseSafeBalance(data['balance']);
 
                       String balanceText = balance < 0
@@ -555,7 +674,10 @@ class _SupplierScreenState extends State<SupplierScreen> {
                         margin: const EdgeInsets.only(bottom: 8),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
-                          side: BorderSide(color: Colors.grey.shade300, width: 1),
+                          side: BorderSide(
+                            color: Colors.grey.shade300,
+                            width: 1,
+                          ),
                         ),
                         child: InkWell(
                           onTap: () {
@@ -573,7 +695,10 @@ class _SupplierScreenState extends State<SupplierScreen> {
                           },
                           borderRadius: BorderRadius.circular(12),
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 10.0),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12.0,
+                              vertical: 10.0,
+                            ),
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.center,
                               children: [
@@ -583,15 +708,17 @@ class _SupplierScreenState extends State<SupplierScreen> {
                                     color: brandOrange.withValues(alpha: 0.1),
                                     shape: BoxShape.circle,
                                   ),
-                                  child: Icon(Icons.storefront_rounded,
-                                      color: brandOrange, size: 20),
+                                  child: Icon(
+                                    Icons.storefront_rounded,
+                                    color: brandOrange,
+                                    size: 20,
+                                  ),
                                 ),
                                 const SizedBox(width: 12),
-
-                                // 🌟 اسم المورد مرن ولا يقص أبداً
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                    CrossAxisAlignment.start,
                                     children: [
                                       Text(
                                         supplierName,
@@ -608,13 +735,22 @@ class _SupplierScreenState extends State<SupplierScreen> {
                                       Row(
                                         children: [
                                           Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
                                             decoration: BoxDecoration(
-                                              color: brandOrange.withValues(alpha: 0.1),
-                                              borderRadius: BorderRadius.circular(4),
+                                              color: brandOrange.withValues(
+                                                alpha: 0.1,
+                                              ),
+                                              borderRadius:
+                                              BorderRadius.circular(4),
                                             ),
                                             child: Text(
-                                              'مورد معتمد',
+                                              context.tr(
+                                                'مورد معتمد',
+                                                'Verified Supplier',
+                                              ),
                                               style: TextStyle(
                                                 fontSize: 9,
                                                 fontFamily: 'Cairo',
@@ -634,12 +770,16 @@ class _SupplierScreenState extends State<SupplierScreen> {
                                               ),
                                             ),
                                             const SizedBox(width: 8),
-                                            Text(
-                                              supplierPhone,
-                                              style: TextStyle(
-                                                fontFamily: 'Cairo',
-                                                fontSize: 11,
-                                                color: Colors.grey.shade600,
+                                            Flexible(
+                                              child: Text(
+                                                supplierPhone,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontFamily: 'Cairo',
+                                                  fontSize: 11,
+                                                  color: Colors.grey.shade600,
+                                                ),
                                               ),
                                             ),
                                           ]
@@ -649,22 +789,28 @@ class _SupplierScreenState extends State<SupplierScreen> {
                                   ),
                                 ),
                                 const SizedBox(width: 8),
-
                                 // 🌟 كارت الرصيد (خلفية كحلي ورقم برتقالي)
                                 Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
                                   decoration: BoxDecoration(
                                     color: primaryNavy,
                                     borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(color: brandOrange, width: 1.2),
+                                    border: Border.all(
+                                      color: brandOrange,
+                                      width: 1.2,
+                                    ),
                                   ),
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment: CrossAxisAlignment.center,
+                                    crossAxisAlignment:
+                                    CrossAxisAlignment.center,
                                     children: [
-                                      const Text(
-                                        'الرصيد',
-                                        style: TextStyle(
+                                      Text(
+                                        context.tr('الرصيد', 'Balance'),
+                                        style: const TextStyle(
                                           fontFamily: 'Cairo',
                                           fontSize: 9,
                                           color: Colors.white70,
@@ -674,11 +820,12 @@ class _SupplierScreenState extends State<SupplierScreen> {
                                       const SizedBox(height: 2),
                                       Row(
                                         mainAxisSize: MainAxisSize.min,
-                                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                                        crossAxisAlignment:
+                                        CrossAxisAlignment.baseline,
                                         textBaseline: TextBaseline.alphabetic,
                                         children: [
                                           Text(
-                                            balanceText,
+                                            context.fmtNum(balanceText),
                                             style: TextStyle(
                                               fontFamily: 'Cairo',
                                               fontWeight: FontWeight.bold,
@@ -687,9 +834,9 @@ class _SupplierScreenState extends State<SupplierScreen> {
                                             ),
                                           ),
                                           const SizedBox(width: 2),
-                                          const Text(
-                                            'ج',
-                                            style: TextStyle(
+                                          Text(
+                                            shortCurrency,
+                                            style: const TextStyle(
                                               fontFamily: 'Cairo',
                                               color: Colors.white70,
                                               fontSize: 10,
@@ -718,9 +865,9 @@ class _SupplierScreenState extends State<SupplierScreen> {
           backgroundColor: brandOrange,
           elevation: 2,
           icon: const Icon(Icons.add, color: Colors.white, size: 20),
-          label: const Text(
-            'إضافة مورد',
-            style: TextStyle(
+          label: Text(
+            context.tr('إضافة مورد', 'Add Supplier'),
+            style: const TextStyle(
               fontFamily: 'Cairo',
               fontWeight: FontWeight.bold,
               color: Colors.white,

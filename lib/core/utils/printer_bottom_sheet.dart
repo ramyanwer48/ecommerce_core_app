@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:blue_thermal_printer/blue_thermal_printer.dart';
+import '../localization/locale_cubit.dart';
 import '../services/thermal_printer_service.dart';
+
+typedef _ProductMap = Map<String, dynamic>;
 
 void showPrinterBottomSheet({
   required BuildContext context,
-  required String orderNumber,               // 👈 تم التعديل إلى String
+  required String orderNumber,
   required String customerName,
   required String phone,
   required String address,
@@ -12,47 +15,78 @@ void showPrinterBottomSheet({
   required double discountAmount,
   required double totalAmount,
   required String paymentMethod,
-  required List<Map<String, dynamic>> products,
+  required List<_ProductMap> products,
 }) {
-  // ... (باقي الكود كما هو)
+  final bool isArabic = context.isArabicRead;
   final printerService = ThermalPrinterService();
   List<BluetoothDevice> devices = [];
   bool isLoading = true;
-  String? connectingDeviceAddress; // حل مشكلة اللودينج (حفظ عنوان الجهاز الجاري الاتصال به فقط)
+  String? connectingDeviceAddress;
 
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
     builder: (sheetContext) {
       return StatefulBuilder(
-        builder: (BuildContext context, StateSetter setState) {
+        builder: (BuildContext modalContext, StateSetter setState) {
           if (isLoading && devices.isEmpty) {
             printerService.getBondedDevices().then((fetchedDevices) {
-              setState(() {
-                devices = fetchedDevices;
-                isLoading = false;
-              });
+              if (sheetContext.mounted) {
+                setState(() {
+                  devices = fetchedDevices;
+                  isLoading = false;
+                });
+              }
             });
           }
 
           return Directionality(
-            textDirection: TextDirection.rtl,
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
             child: Container(
               padding: const EdgeInsets.all(20),
-              decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10))),
+                  Container(
+                    width: 40,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade300,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
                   const SizedBox(height: 16),
-                  const Text('اختر طابعة الفواتير (Bluetooth)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+                  Text(
+                    isArabic
+                        ? 'اختر طابعة الفواتير (Bluetooth)'
+                        : 'Select Receipt Printer (Bluetooth)',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      fontFamily: 'Cairo',
+                    ),
+                  ),
                   const SizedBox(height: 20),
-
                   if (isLoading)
                     const Center(child: CircularProgressIndicator())
                   else if (devices.isEmpty)
-                    const Text('لم يتم العثور على طابعات مقترنة.', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold))
+                    Text(
+                      isArabic
+                          ? 'لم يتم العثور على طابعات مقترنة.'
+                          : 'No paired printers found.',
+                      style: const TextStyle(
+                        color: Colors.red,
+                        fontWeight: FontWeight.bold,
+                        fontFamily: 'Cairo',
+                      ),
+                    )
                   else
                     ListView.separated(
                       shrinkWrap: true,
@@ -61,22 +95,47 @@ void showPrinterBottomSheet({
                       separatorBuilder: (context, index) => const Divider(),
                       itemBuilder: (context, index) {
                         final device = devices[index];
-                        bool isThisDeviceConnecting = connectingDeviceAddress == device.address;
+                        bool isThisDeviceConnecting =
+                            connectingDeviceAddress == device.address;
 
                         return ListTile(
-                          leading: CircleAvatar(backgroundColor: Colors.blue.shade50, child: const Icon(Icons.print_rounded, color: Colors.blue)),
-                          title: Text(device.name ?? 'طابعة غير معروفة', style: const TextStyle(fontWeight: FontWeight.bold)),
+                          leading: CircleAvatar(
+                            backgroundColor: Colors.blue.shade50,
+                            child: const Icon(
+                              Icons.print_rounded,
+                              color: Colors.blue,
+                            ),
+                          ),
+                          title: Text(
+                            device.name ??
+                                (isArabic
+                                    ? 'طابعة غير معروفة'
+                                    : 'Unknown Printer'),
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
                           subtitle: Text(device.address ?? ''),
                           trailing: isThisDeviceConnecting
-                              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                              : const Icon(Icons.bluetooth_connected, color: Colors.green),
-                          // منع الضغط على أي جهاز آخر أثناء الاتصال
-                          onTap: connectingDeviceAddress != null ? null : () async {
-                            setState(() { connectingDeviceAddress = device.address; });
+                              ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                            ),
+                          )
+                              : const Icon(
+                            Icons.bluetooth_connected,
+                            color: Colors.green,
+                          ),
+                          onTap: connectingDeviceAddress != null
+                              ? null
+                              : () async {
+                            setState(() {
+                              connectingDeviceAddress = device.address;
+                            });
                             try {
-                              await printerService.connectToPrinter(device);
+                              await printerService
+                                  .connectToPrinter(device);
 
-                              // 👈 تمرير البيانات المالية المحدثة لدالة الطباعة
                               await printerService.printOrderReceipt(
                                 orderNumber: orderNumber,
                                 customerName: customerName,
@@ -90,12 +149,48 @@ void showPrinterBottomSheet({
                               );
 
                               await printerService.disconnectPrinter();
-                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تمت الطباعة بنجاح! 🖨️'), backgroundColor: Colors.green));
-                              Navigator.pop(sheetContext);
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context)
+                                    .showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      isArabic
+                                          ? 'تمت الطباعة بنجاح! 🖨️'
+                                          : 'Printed successfully! 🖨️',
+                                      style: const TextStyle(
+                                        fontFamily: 'Cairo',
+                                      ),
+                                    ),
+                                    backgroundColor: Colors.green,
+                                  ),
+                                );
+                              }
+                              if (sheetContext.mounted) {
+                                Navigator.pop(sheetContext);
+                              }
                             } catch (e) {
-                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ: ${e.toString()}'), backgroundColor: Colors.red));
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context)
+                                    .showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      isArabic
+                                          ? 'خطأ: ${e.toString()}'
+                                          : 'Error: ${e.toString()}',
+                                      style: const TextStyle(
+                                        fontFamily: 'Cairo',
+                                      ),
+                                    ),
+                                    backgroundColor: Colors.red,
+                                  ),
+                                );
+                              }
                             } finally {
-                              setState(() { connectingDeviceAddress = null; });
+                              if (sheetContext.mounted) {
+                                setState(() {
+                                  connectingDeviceAddress = null;
+                                });
+                              }
                             }
                           },
                         );

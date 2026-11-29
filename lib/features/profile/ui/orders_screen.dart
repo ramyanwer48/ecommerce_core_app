@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../../core/localization/locale_cubit.dart';
 import '../logic/order_cubit.dart';
 import '../logic/order_state.dart';
 import '../data/models/order_model.dart';
@@ -13,50 +14,52 @@ class OrdersScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
+
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FA),
         appBar: AppBar(
-          title: const Text('سجل الطلبات', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontFamily: 'Cairo', fontSize: 18)),
+          title: Text(
+            context.tr('سجل الطلبات', 'Order History'),
+            style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontFamily: 'Cairo', fontSize: 18),
+          ),
           centerTitle: true,
           backgroundColor: primaryNavy,
           elevation: 0,
+          // 👈 تم إزالة سهم الرجوع تماماً لأنه شاشة رئيسية في البار السفلي
           automaticallyImplyLeading: false,
-          actions: [
-            Directionality(
-              textDirection: TextDirection.ltr,
-              child: IconButton(
-                icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 22),
-                onPressed: () => Navigator.pop(context),
-              ),
-            ),
-            const SizedBox(width: 8),
-          ],
+          actions: const [],
         ),
         body: BlocConsumer<OrderCubit, OrderState>(
           listener: (context, state) {
-            // 🚀 تم حذف السطر اللي كان بيقفل الشاشة بالغلط
             if (state is OrderError) {
-              // رسالة الخطأ الأنيقة بدلاً من الشريط الأحمر
+              final bool ar = context.isArabicRead;
               showDialog(
                 context: context,
                 builder: (context) => Directionality(
-                  textDirection: TextDirection.rtl,
+                  textDirection: ar ? TextDirection.rtl : TextDirection.ltr,
                   child: AlertDialog(
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    title: const Row(
+                    title: Row(
                       children: [
-                        Icon(Icons.error_outline, color: Colors.redAccent),
-                        SizedBox(width: 8),
-                        Text('تنبيه', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18)),
+                        const Icon(Icons.error_outline, color: Colors.redAccent),
+                        const SizedBox(width: 8),
+                        Text(
+                          ar ? 'تنبيه' : 'Alert',
+                          style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18),
+                        ),
                       ],
                     ),
                     content: Text(state.error, style: const TextStyle(fontFamily: 'Cairo', height: 1.5)),
                     actions: [
                       TextButton(
                         onPressed: () => Navigator.pop(context),
-                        child: Text('حسناً', style: TextStyle(color: primaryNavy, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+                        child: Text(
+                          ar ? 'حسناً' : 'OK',
+                          style: TextStyle(color: primaryNavy, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                        ),
                       ),
                     ],
                   ),
@@ -78,7 +81,10 @@ class OrdersScreen extends StatelessWidget {
                     children: [
                       Icon(Icons.inbox_rounded, size: 80, color: Colors.grey.shade300),
                       const SizedBox(height: 16),
-                      Text('لا توجد طلبات حتى الآن', style: TextStyle(fontSize: 18, color: Colors.grey.shade600, fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+                      Text(
+                        context.tr('لا توجد طلبات حتى الآن', 'No orders yet'),
+                        style: TextStyle(fontSize: 18, color: Colors.grey.shade600, fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+                      ),
                     ],
                   ),
                 );
@@ -101,13 +107,17 @@ class OrdersScreen extends StatelessWidget {
                     if (order.items.length == 1) {
                       productsSummary = order.items.first.name;
                     } else {
-                      productsSummary = '${order.items.first.name} + ${order.items.length - 1} منتج آخر';
+                      int othersCount = order.items.length - 1;
+                      productsSummary = isArabic
+                          ? '${order.items.first.name} + ${context.fmtNum(othersCount)} منتج آخر'
+                          : '${order.items.first.name} + $othersCount more ${othersCount == 1 ? 'item' : 'items'}';
                     }
                   } else {
-                    productsSummary = 'منتجات غير محددة';
+                    productsSummary = context.tr('منتجات غير محددة', 'Unspecified items');
                   }
 
                   final int remainingReturnDays = _getRemainingReturnDays(order.date, maxDays: 14);
+                  final String formattedDate = '${order.date.day.toString().padLeft(2, '0')}/${order.date.month.toString().padLeft(2, '0')}/${order.date.year}';
 
                   return Container(
                     margin: const EdgeInsets.only(bottom: 16),
@@ -127,7 +137,7 @@ class OrdersScreen extends StatelessWidget {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              _buildStatusBadge(order.status),
+                              _buildStatusBadge(order.status, isArabic),
                               Text(
                                 displayOrderNumber,
                                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: primaryNavy, fontFamily: 'Cairo', letterSpacing: 0.5),
@@ -150,7 +160,10 @@ class OrdersScreen extends StatelessWidget {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text('المنتجات المطلوبة:', style: TextStyle(fontSize: 13, color: Colors.black54, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+                                Text(
+                                  context.tr('المنتجات المطلوبة:', 'Ordered Items:'),
+                                  style: const TextStyle(fontSize: 13, color: Colors.black54, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                                ),
                                 const SizedBox(height: 8),
                                 Row(
                                   children: [
@@ -182,15 +195,21 @@ class OrdersScreen extends StatelessWidget {
                                 text: TextSpan(
                                   style: const TextStyle(fontFamily: 'Cairo'),
                                   children: [
-                                    const TextSpan(text: 'الإجمالي: ', style: TextStyle(color: Colors.black54, fontSize: 14, fontWeight: FontWeight.bold)),
-                                    TextSpan(text: '${order.totalPrice.toStringAsFixed(2)} ج.م', style: TextStyle(color: brandOrange, fontWeight: FontWeight.bold, fontSize: 16)),
+                                    TextSpan(
+                                      text: context.tr('الإجمالي: ', 'Total: '),
+                                      style: const TextStyle(color: Colors.black54, fontSize: 14, fontWeight: FontWeight.bold),
+                                    ),
+                                    TextSpan(
+                                      text: '${context.fmtNum(order.totalPrice.toStringAsFixed(2))} ${context.currency}',
+                                      style: TextStyle(color: brandOrange, fontWeight: FontWeight.bold, fontSize: 16),
+                                    ),
                                   ],
                                 ),
                               ),
                               Directionality(
                                 textDirection: TextDirection.ltr,
                                 child: Text(
-                                  '\u200E${order.date.day.toString().padLeft(2, '0')}/${order.date.month.toString().padLeft(2, '0')}/${order.date.year}',
+                                  '\u200E${context.fmtNum(formattedDate)}',
                                   style: const TextStyle(color: Colors.black87, fontSize: 14, fontFamily: 'Cairo', fontWeight: FontWeight.bold),
                                 ),
                               ),
@@ -199,7 +218,7 @@ class OrdersScreen extends StatelessWidget {
 
                           const SizedBox(height: 24),
 
-                          _buildOrderTracker(order.status),
+                          _buildOrderTracker(order.status, isArabic),
 
                           if (order.status.toLowerCase() == 'pending') ...[
                             const SizedBox(height: 20),
@@ -211,7 +230,10 @@ class OrdersScreen extends StatelessWidget {
                                   _showCancelConfirmation(context, order.id);
                                 },
                                 icon: const Icon(Icons.cancel_outlined, color: Colors.redAccent, size: 20),
-                                label: const Text('إلغاء الطلب', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14)),
+                                label: Text(
+                                  context.tr('إلغاء الطلب', 'Cancel Order'),
+                                  style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14),
+                                ),
                                 style: TextButton.styleFrom(
                                   padding: const EdgeInsets.symmetric(vertical: 10),
                                   backgroundColor: Colors.red.withOpacity(0.05),
@@ -221,21 +243,23 @@ class OrdersScreen extends StatelessWidget {
                             ),
                           ],
 
-                          if (order.status.toLowerCase() == 'delivered' && remainingReturnDays >= 0) ...[
+                          if ((order.status.toLowerCase() == 'delivered' || order.status.toLowerCase() == 'partial return requested') && remainingReturnDays >= 0) ...[
                             const SizedBox(height: 20),
                             SizedBox(
                               width: double.infinity,
                               child: ElevatedButton.icon(
                                 onPressed: () {
                                   HapticFeedback.lightImpact();
-                                  _showReturnConfirmation(context, order);
+                                  _showPartialReturnBottomSheet(context, order);
                                 },
                                 icon: const Icon(Icons.assignment_return_rounded, color: Colors.white, size: 20),
                                 label: Text(
-                                    remainingReturnDays == 0
-                                        ? 'طلب إرجاع (اليوم الأخير)'
-                                        : 'طلب إرجاع (متبقي $remainingReturnDays يوم)',
-                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14)
+                                  remainingReturnDays == 0
+                                      ? context.tr('طلب إرجاع منتجات (اليوم الأخير)', 'Request Return (Last Day)')
+                                      : (isArabic
+                                      ? 'طلب إرجاع منتجات (متبقي ${context.fmtNum(remainingReturnDays)} يوم)'
+                                      : 'Request Return ($remainingReturnDays ${remainingReturnDays == 1 ? 'day' : 'days'} left)'),
+                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14),
                                 ),
                                 style: ElevatedButton.styleFrom(
                                   padding: const EdgeInsets.symmetric(vertical: 10),
@@ -260,7 +284,7 @@ class OrdersScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildStatusBadge(String status) {
+  Widget _buildStatusBadge(String status, bool isArabic) {
     Color bgColor;
     Color textColor;
     String text;
@@ -269,42 +293,47 @@ class OrdersScreen extends StatelessWidget {
       case 'pending':
         bgColor = brandOrange.withOpacity(0.15);
         textColor = brandOrange;
-        text = 'قيد الانتظار';
+        text = isArabic ? 'قيد الانتظار' : 'Pending';
         break;
       case 'processing':
         bgColor = Colors.blue.withOpacity(0.15);
         textColor = Colors.blue;
-        text = 'جاري التجهيز';
+        text = isArabic ? 'جاري التجهيز' : 'Processing';
         break;
       case 'waybill':
         bgColor = Colors.indigo.withOpacity(0.15);
         textColor = Colors.indigo;
-        text = 'بوليصة الشحن';
+        text = isArabic ? 'بوليصة الشحن' : 'Waybill';
         break;
       case 'shipped':
         bgColor = Colors.purple.withOpacity(0.15);
         textColor = Colors.purple;
-        text = 'في الطريق';
+        text = isArabic ? 'في الطريق' : 'Shipped';
         break;
       case 'delivered':
         bgColor = Colors.green.withOpacity(0.15);
         textColor = Colors.green;
-        text = 'تم التسليم';
+        text = isArabic ? 'تم التسليم' : 'Delivered';
         break;
       case 'cancelled':
         bgColor = Colors.red.withOpacity(0.15);
         textColor = Colors.red;
-        text = 'ملغي';
+        text = isArabic ? 'ملغي' : 'Cancelled';
         break;
       case 'return requested':
         bgColor = Colors.orangeAccent.withOpacity(0.15);
         textColor = Colors.orange.shade800;
-        text = 'جاري الإرجاع';
+        text = isArabic ? 'جاري الإرجاع' : 'Return Requested';
+        break;
+      case 'partial return requested':
+        bgColor = Colors.orangeAccent.withOpacity(0.15);
+        textColor = Colors.orange.shade800;
+        text = isArabic ? 'مرتجع جزئي' : 'Partial Return';
         break;
       case 'returned':
         bgColor = Colors.grey.withOpacity(0.15);
         textColor = Colors.grey.shade800;
-        text = 'تم الإرجاع';
+        text = isArabic ? 'تم الإرجاع' : 'Returned';
         break;
       default:
         bgColor = Colors.grey.withOpacity(0.15);
@@ -320,10 +349,12 @@ class OrdersScreen extends StatelessWidget {
   }
 
   void _showCancelConfirmation(BuildContext context, String orderId) {
+    final bool isArabic = context.isArabicRead;
+
     showDialog(
       context: context,
       builder: (dialogContext) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           title: Row(
@@ -334,15 +365,26 @@ class OrdersScreen extends StatelessWidget {
                 child: const Icon(Icons.warning_amber_rounded, color: Colors.orange),
               ),
               const SizedBox(width: 12),
-              const Text('تأكيد الإلغاء', style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 18)),
+              Text(
+                isArabic ? 'تأكيد الإلغاء' : 'Confirm Cancellation',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 18),
+              ),
             ],
           ),
-          content: const Text('هل أنت متأكد من رغبتك في إلغاء هذا الطلب؟\nلا يمكن التراجع عن هذه الخطوة.', style: TextStyle(fontFamily: 'Cairo', fontSize: 14, height: 1.5)),
+          content: Text(
+            isArabic
+                ? 'هل أنت متأكد من رغبتك في إلغاء هذا الطلب؟\nلا يمكن التراجع عن هذه الخطوة.'
+                : 'Are you sure you want to cancel this order?\nThis action cannot be undone.',
+            style: const TextStyle(fontFamily: 'Cairo', fontSize: 14, height: 1.5),
+          ),
           actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('تراجع', style: TextStyle(color: Colors.grey, fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+              child: Text(
+                isArabic ? 'تراجع' : 'Back',
+                style: const TextStyle(color: Colors.grey, fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+              ),
             ),
             ElevatedButton(
               onPressed: () {
@@ -356,7 +398,10 @@ class OrdersScreen extends StatelessWidget {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
               ),
-              child: const Text('نعم، إلغاء الطلب', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+              child: Text(
+                isArabic ? 'نعم، إلغاء الطلب' : 'Yes, Cancel Order',
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+              ),
             ),
           ],
         ),
@@ -364,103 +409,263 @@ class OrdersScreen extends StatelessWidget {
     );
   }
 
-  void _showReturnConfirmation(BuildContext context, OrderModel order) {
-    showDialog(
-      context: context,
-      builder: (dialogContext) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: brandOrange.withOpacity(0.1), shape: BoxShape.circle),
-                child: Icon(Icons.assignment_return, color: brandOrange),
-              ),
-              const SizedBox(width: 12),
-              const Text('طلب إرجاع', style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 18)),
-            ],
-          ),
-          content: const Text(
-              'هل تريد تقديم طلب لإرجاع هذا الطلب؟\nسيتم مراجعة الطلب من قبل الإدارة للتواصل معك وإتمام الإرجاع.',
-              style: TextStyle(fontFamily: 'Cairo', fontSize: 14, height: 1.5)
-          ),
-          actionsPadding: const EdgeInsets.only(bottom: 16, left: 16, right: 16),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('تراجع', style: TextStyle(color: Colors.grey, fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                HapticFeedback.heavyImpact();
-                Navigator.pop(dialogContext); // قفل نافذة التأكيد
+  void _showPartialReturnBottomSheet(BuildContext parentContext, OrderModel order) {
+    final bool isArabic = parentContext.isArabicRead;
+    final String currency = isArabic ? 'ج.م' : 'EGP';
+    Map<String, int> selectedReturnQuantities = {};
 
-                // 🚀 إرسال الطلب للفايربيس
-                context.read<OrderCubit>().requestReturn(order);
+    for (var item in order.items) {
+      selectedReturnQuantities[item.productId] = 0;
+    }
 
-                // 🚀 ظهور نافذة النجاح الأنيقة في المنتصف بدلاً من الشريط السفلي
-                showDialog(
-                  context: context,
-                  builder: (successContext) => Directionality(
-                    textDirection: TextDirection.rtl,
-                    child: Dialog(
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                      child: Padding(
-                        padding: const EdgeInsets.all(24.0),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(color: brandOrange.withOpacity(0.1), shape: BoxShape.circle),
-                              child: Icon(Icons.check_circle_rounded, color: brandOrange, size: 48),
-                            ),
-                            const SizedBox(height: 16),
-                            const Text('تم إرسال الطلب', style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 20)),
-                            const SizedBox(height: 8),
-                            const Text(
-                              'تم إرسال طلب المرتجع للإدارة بنجاح، سيتم مراجعته والتواصل معك قريباً.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontFamily: 'Cairo', fontSize: 14, color: Colors.black87, height: 1.5),
-                            ),
-                            const SizedBox(height: 24),
-                            SizedBox(
-                              width: double.infinity,
-                              child: ElevatedButton(
-                                onPressed: () => Navigator.pop(successContext),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: primaryNavy,
-                                  elevation: 0,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
-                                ),
-                                child: const Text('حسناً', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 16)),
-                              ),
-                            ),
-                          ],
-                        ),
+    showModalBottomSheet(
+      context: parentContext,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (bottomSheetContext) {
+        return StatefulBuilder(
+          builder: (BuildContext context, StateSetter setState) {
+            double totalRefundEstimation = 0.0;
+            int totalSelectedItems = 0;
+
+            for (var item in order.items) {
+              final qty = selectedReturnQuantities[item.productId] ?? 0;
+              totalRefundEstimation = totalRefundEstimation + (item.unitPrice * qty);
+              totalSelectedItems = totalSelectedItems + qty;
+            }
+
+            return Directionality(
+              textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+              child: Container(
+                padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.only(topLeft: Radius.circular(24), topRight: Radius.circular(24)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(height: 12),
+                    Container(width: 50, height: 5, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10))),
+                    const SizedBox(height: 16),
+
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.assignment_return_rounded, color: Color(0xFFFF9F0A)),
+                          const SizedBox(width: 8),
+                          Text(
+                            isArabic ? 'تحديد منتجات للإرجاع' : 'Select Items to Return',
+                            style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18, color: Color(0xFF0D1B2A)),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                );
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: brandOrange,
-                elevation: 0,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                    const SizedBox(height: 16),
+                    const Divider(height: 1, thickness: 1, color: Color(0xFFEEEEEE)),
+
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.5),
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                        itemCount: order.items.length,
+                        separatorBuilder: (context, index) => const Divider(color: Color(0xFFEEEEEE), height: 24),
+                        itemBuilder: (context, index) {
+                          final item = order.items[index];
+                          final int maxReturnable = item.quantity - item.returnedQuantity;
+                          final int currentSelection = selectedReturnQuantities[item.productId] ?? 0;
+
+                          return Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(item.name, style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14), maxLines: 2, overflow: TextOverflow.ellipsis),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '${AppLanguageHelper.formatNumbers(item.unitPrice.toStringAsFixed(2), isArabic)} $currency',
+                                      style: const TextStyle(fontFamily: 'Cairo', color: Color(0xFFFF9F0A), fontWeight: FontWeight.bold, fontSize: 13),
+                                    ),
+                                    if (item.returnedQuantity > 0)
+                                      Text(
+                                        isArabic
+                                            ? '(تم إرجاع ${AppLanguageHelper.formatNumbers(item.returnedQuantity.toString(), true)} مسبقاً)'
+                                            : '(Previously returned: ${item.returnedQuantity})',
+                                        style: TextStyle(fontFamily: 'Cairo', color: Colors.grey.shade600, fontSize: 11),
+                                      ),
+                                  ],
+                                ),
+                              ),
+
+                              if (maxReturnable > 0)
+                                Container(
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF8F9FA),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: Colors.grey.shade300),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      InkWell(
+                                        onTap: currentSelection < maxReturnable ? () {
+                                          HapticFeedback.selectionClick();
+                                          setState(() => selectedReturnQuantities[item.productId] = currentSelection + 1);
+                                        } : null,
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(8.0),
+                                          child: Icon(Icons.add, size: 20, color: currentSelection < maxReturnable ? brandOrange : Colors.grey),
+                                        ),
+                                      ),
+                                      Text(
+                                        AppLanguageHelper.formatNumbers('$currentSelection', isArabic),
+                                        style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+                                      ),
+                                      InkWell(
+                                        onTap: currentSelection > 0 ? () {
+                                          HapticFeedback.selectionClick();
+                                          setState(() => selectedReturnQuantities[item.productId] = currentSelection - 1);
+                                        } : null,
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(8.0),
+                                          child: Icon(Icons.remove, size: 20, color: currentSelection > 0 ? primaryNavy : Colors.grey),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              else
+                                Text(
+                                  isArabic ? 'غير متاح للإرجاع' : 'Not eligible',
+                                  style: const TextStyle(fontFamily: 'Cairo', color: Colors.redAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+
+                    const Divider(height: 1, thickness: 1, color: Color(0xFFEEEEEE)),
+
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), offset: const Offset(0, -4), blurRadius: 10)],
+                      ),
+                      child: Column(
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                isArabic ? 'إجمالي المرتجع التقريبي:' : 'Estimated Refund:',
+                                style: const TextStyle(fontFamily: 'Cairo', color: Colors.black54, fontWeight: FontWeight.bold),
+                              ),
+                              Text(
+                                '${AppLanguageHelper.formatNumbers(totalRefundEstimation.toStringAsFixed(2), isArabic)} $currency',
+                                style: const TextStyle(fontFamily: 'Cairo', color: Color(0xFF0D1B2A), fontWeight: FontWeight.bold, fontSize: 18),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 16),
+                          SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton(
+                              onPressed: totalSelectedItems > 0 ? () {
+                                HapticFeedback.heavyImpact();
+                                Navigator.pop(bottomSheetContext);
+                                parentContext.read<OrderCubit>().requestPartialReturn(order, selectedReturnQuantities);
+                                _showSuccessReturnDialog(parentContext);
+                              } : null,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: totalSelectedItems > 0 ? brandOrange : Colors.grey.shade300,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                elevation: 0,
+                              ),
+                              child: Text(
+                                isArabic
+                                    ? 'تأكيد طلب الإرجاع (${AppLanguageHelper.formatNumbers('$totalSelectedItems', true)})'
+                                    : 'Confirm Return Request ($totalSelectedItems)',
+                                style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              child: const Text('تأكيد الطلب', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _showSuccessReturnDialog(BuildContext context) {
+    final bool isArabic = context.isArabicRead;
+
+    showDialog(
+      context: context,
+      builder: (successContext) => Directionality(
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+        child: Dialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          child: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(color: brandOrange.withOpacity(0.1), shape: BoxShape.circle),
+                  child: Icon(Icons.check_circle_rounded, color: brandOrange, size: 48),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  isArabic ? 'تم إرسال الطلب' : 'Request Sent',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 20),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  isArabic
+                      ? 'تم إرسال طلب المرتجع للإدارة بنجاح، سيتم مراجعته والتواصل معك قريباً.'
+                      : 'Your return request has been submitted successfully. Our team will review it and contact you soon.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontFamily: 'Cairo', fontSize: 14, color: Colors.black87, height: 1.5),
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.pop(successContext),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: primaryNavy,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    child: Text(
+                      isArabic ? 'حسناً' : 'OK',
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 16),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildOrderTracker(String status) {
+  Widget _buildOrderTracker(String status, bool isArabic) {
     int currentStep = 0;
     switch (status.toLowerCase()) {
       case 'pending': currentStep = 0; break;
@@ -469,17 +674,21 @@ class OrdersScreen extends StatelessWidget {
       case 'shipped': currentStep = 3; break;
       case 'delivered': currentStep = 4; break;
       case 'return requested': currentStep = 4; break;
+      case 'partial return requested': currentStep = 4; break;
       case 'returned': currentStep = 4; break;
       case 'cancelled':
         return Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(color: Colors.red.withOpacity(0.05), borderRadius: BorderRadius.circular(12)),
-          child: const Row(
+          child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.cancel, color: Colors.redAccent, size: 20),
-              SizedBox(width: 8),
-              Text('تم إلغاء الطلب', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold, fontSize: 15, fontFamily: 'Cairo')),
+              const Icon(Icons.cancel, color: Colors.redAccent, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                isArabic ? 'تم إلغاء الطلب' : 'Order Cancelled',
+                style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold, fontSize: 15, fontFamily: 'Cairo'),
+              ),
             ],
           ),
         );
@@ -487,11 +696,11 @@ class OrdersScreen extends StatelessWidget {
     }
 
     final steps = [
-      {'title': 'الطلب', 'icon': Icons.receipt_long_rounded},
-      {'title': 'التجهيز', 'icon': Icons.inventory_2_rounded},
-      {'title': 'البوليصة', 'icon': Icons.print_rounded},
-      {'title': 'الشحن', 'icon': Icons.local_shipping_rounded},
-      {'title': 'التوصيل', 'icon': Icons.check_circle_rounded},
+      {'title': isArabic ? 'الطلب' : 'Ordered', 'icon': Icons.receipt_long_rounded},
+      {'title': isArabic ? 'التجهيز' : 'Preparing', 'icon': Icons.inventory_2_rounded},
+      {'title': isArabic ? 'البوليصة' : 'Waybill', 'icon': Icons.print_rounded},
+      {'title': isArabic ? 'الشحن' : 'Shipped', 'icon': Icons.local_shipping_rounded},
+      {'title': isArabic ? 'التوصيل' : 'Delivered', 'icon': Icons.check_circle_rounded},
     ];
 
     return Row(

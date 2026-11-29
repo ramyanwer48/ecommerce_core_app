@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:image_cropper/image_cropper.dart';
 import 'package:go_router/go_router.dart';
+import '../../../core/localization/locale_cubit.dart';
 import '../../../core/routing/routes.dart';
 import '../services/ai_invoice_service.dart';
 
@@ -40,12 +41,15 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
   }
 
   Future<void> _cropImage(String sourcePath) async {
+    final bool isArabic = context.isArabicRead;
+    final String cropTitle = isArabic ? 'تحديد حدود الفاتورة' : 'Crop Invoice Bounds';
+
     final croppedFile = await ImageCropper().cropImage(
       sourcePath: sourcePath,
       compressQuality: 90,
       uiSettings: [
         AndroidUiSettings(
-          toolbarTitle: 'تحديد حدود الفاتورة',
+          toolbarTitle: cropTitle,
           toolbarColor: primaryNavy,
           toolbarWidgetColor: Colors.white,
           activeControlsWidgetColor: brandOrange,
@@ -54,7 +58,7 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
           hideBottomControls: false,
         ),
         IOSUiSettings(
-          title: 'تحديد حدود الفاتورة',
+          title: cropTitle,
         ),
       ],
     );
@@ -85,6 +89,7 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
 
   Future<void> _simulateAiParsing() async {
     if (_selectedFile == null) return;
+    final bool isArabic = context.isArabicRead;
     setState(() => _isAnalyzing = true);
     HapticFeedback.heavyImpact();
 
@@ -96,21 +101,30 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
       if (extractedData != null) {
         context.push(Routes.invoiceReview, extra: extractedData);
       } else {
-        _showErrorDialog("⚠️ الخدمة نجحت ولكنها أعادت بيانات فارغة (Null).");
+        _showErrorDialog(
+          isArabic
+              ? '⚠️ الخدمة نجحت ولكنها أعادت بيانات فارغة (Null).'
+              : '⚠️ The service succeeded but returned empty data (Null).',
+        );
       }
     } catch (e, stackTrace) {
       if (!mounted) return;
       setState(() => _isAnalyzing = false);
-      debugPrint("❌ AI Parsing Error StackTrace: $stackTrace");
-      _showErrorDialog("❌ خطأ تقني صريح:\n${e.toString()}");
+      debugPrint('❌ AI Parsing Error StackTrace: $stackTrace');
+      _showErrorDialog(
+        isArabic
+            ? '❌ خطأ تقني صريح:\n${e.toString()}'
+            : '❌ Technical Error:\n${e.toString()}',
+      );
     }
   }
 
   void _showErrorDialog(String errorMsg) {
+    final bool isArabic = context.isArabicRead;
     showDialog(
       context: context,
-      builder: (context) => Directionality(
-        textDirection: TextDirection.rtl,
+      builder: (dialogContext) => Directionality(
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: AlertDialog(
           backgroundColor: Colors.white,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -118,17 +132,46 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
             children: [
               const Icon(Icons.error_outline_rounded, color: Colors.red),
               const SizedBox(width: 8),
-              const Text('عذراً، حدث خطأ', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16, color: Colors.red)),
+              Expanded(
+                child: Text(
+                  isArabic ? 'عذراً، حدث خطأ' : 'Sorry, an error occurred',
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                    color: Colors.red,
+                  ),
+                ),
+              ),
             ],
           ),
           content: SingleChildScrollView(
-            child: Text(errorMsg, style: TextStyle(fontFamily: 'Cairo', fontSize: 13, height: 1.5, color: Colors.grey.shade700)),
+            child: Text(
+              errorMsg,
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 13,
+                height: 1.5,
+                color: Colors.grey.shade700,
+              ),
+            ),
           ),
           actions: [
             ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: primaryNavy, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)), elevation: 0),
-              onPressed: () => Navigator.pop(context),
-              child: const Text('حسناً', style: TextStyle(color: Colors.white, fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: primaryNavy,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                elevation: 0,
+              ),
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(
+                isArabic ? 'حسناً' : 'OK',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ),
           ],
         ),
@@ -139,19 +182,26 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
   @override
   Widget build(BuildContext context) {
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Scaffold(
         backgroundColor: bgSoftColor,
         appBar: AppBar(
           automaticallyImplyLeading: false,
-          title: Text('الفاتورة الذكية', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18, color: primaryNavy)),
+          title: Text(
+            context.tr('الفاتورة الذكية', 'Smart Invoice'),
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.bold,
+              fontSize: 18,
+              color: primaryNavy,
+            ),
+          ),
           centerTitle: true,
           backgroundColor: Colors.transparent,
           elevation: 0,
-          // 🚀 التعديل هنا: نقلنا زرار الإغلاق المربع للشمال
           actions: [
             Padding(
-              padding: const EdgeInsets.only(left: 16.0, top: 8, bottom: 8),
+              padding: const EdgeInsetsDirectional.only(end: 16.0, top: 8, bottom: 8),
               child: InkWell(
                 onTap: () {
                   HapticFeedback.lightImpact();
@@ -163,6 +213,8 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
                 },
                 borderRadius: BorderRadius.circular(8),
                 child: Container(
+                  width: 36,
+                  height: 36,
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(8),
@@ -177,7 +229,7 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
         body: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 20),
-            child: _isAnalyzing ? _buildAnalyzingState() : _buildUploadState(),
+            child: _isAnalyzing ? _buildAnalyzingState(context) : _buildUploadState(context),
           ),
         ),
       ),
@@ -185,7 +237,7 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
   }
 
   // 🚀 واجهة الرفع بهوية التطبيق (كارت كحلي، إطار برتقالي)
-  Widget _buildUploadState() {
+  Widget _buildUploadState(BuildContext context) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(32),
@@ -224,17 +276,20 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
           ),
           const SizedBox(height: 32),
 
-          const Text(
-            'مسح البيان الذكي',
+          Text(
+            context.tr('مسح البيان الذكي', 'Smart Invoice Scan'),
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.white),
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.white),
           ),
           const SizedBox(height: 12),
 
           Text(
-            'صور الفاتورة وسيقوم الذكاء الاصطناعي\nباستخراج الأصناف والأسعار في ثوانٍ.',
+            context.tr(
+              'صور الفاتورة وسيقوم الذكاء الاصطناعي\nباستخراج الأصناف والأسعار في ثوانٍ.',
+              'Capture the invoice and AI will\nextract items and prices in seconds.',
+            ),
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 14, color: Colors.white70, fontFamily: 'Cairo', height: 1.6),
+            style: const TextStyle(fontSize: 14, color: Colors.white70, fontFamily: 'Cairo', height: 1.6),
           ),
           const SizedBox(height: 40),
 
@@ -252,7 +307,10 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               ),
               icon: const Icon(Icons.camera_alt_rounded, size: 24, color: Colors.white),
-              label: const Text('التقاط بالكاميرا', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.white)),
+              label: Text(
+                context.tr('التقاط بالكاميرا', 'Capture with Camera'),
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.white),
+              ),
             ),
           ),
 
@@ -272,7 +330,10 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               ),
               icon: Icon(Icons.photo_library_rounded, size: 24, color: primaryNavy),
-              label: Text('اختيار من الاستوديو', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: primaryNavy)),
+              label: Text(
+                context.tr('اختيار من الاستوديو', 'Choose from Gallery'),
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: primaryNavy),
+              ),
             ),
           ),
         ],
@@ -281,7 +342,7 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
   }
 
   // 🚀 واجهة التحميل بنفس الستايل (كارت كحلي بإطار برتقالي)
-  Widget _buildAnalyzingState() {
+  Widget _buildAnalyzingState(BuildContext context) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 50, horizontal: 20),
@@ -305,16 +366,22 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
                   Transform.scale(
                     scale: 1.0 + (_pulseController.value * 0.5),
                     child: Container(
-                      width: 100, height: 100,
+                      width: 100,
+                      height: 100,
                       decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: brandOrange.withOpacity((1.0 - _pulseController.value) * 0.3)
+                        shape: BoxShape.circle,
+                        color: brandOrange.withOpacity((1.0 - _pulseController.value) * 0.3),
                       ),
                     ),
                   ),
                   Container(
-                    width: 90, height: 90,
-                    decoration: BoxDecoration(color: brandOrange, shape: BoxShape.circle, boxShadow: [BoxShadow(color: brandOrange.withOpacity(0.5), blurRadius: 20)]),
+                    width: 90,
+                    height: 90,
+                    decoration: BoxDecoration(
+                      color: brandOrange,
+                      shape: BoxShape.circle,
+                      boxShadow: [BoxShadow(color: brandOrange.withOpacity(0.5), blurRadius: 20)],
+                    ),
                     child: const Icon(Icons.auto_awesome, size: 40, color: Colors.white),
                   ),
                 ],
@@ -323,16 +390,19 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
           ),
           const SizedBox(height: 40),
 
-          const Text(
-            'جاري المعالجة الذكية...',
-            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.white),
+          Text(
+            context.tr('جاري المعالجة الذكية...', 'Smart Processing...'),
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.white),
           ),
           const SizedBox(height: 12),
 
           Text(
-            'الذكاء الاصطناعي يقرأ فاتورتك الآن\nويستخرج البيانات بدقة.',
+            context.tr(
+              'الذكاء الاصطناعي يقرأ فاتورتك الآن\nويستخرج البيانات بدقة.',
+              'AI is reading your invoice now\nand extracting data accurately.',
+            ),
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 14, color: Colors.white70, fontFamily: 'Cairo', fontWeight: FontWeight.w600, height: 1.5),
+            style: const TextStyle(fontSize: 14, color: Colors.white70, fontFamily: 'Cairo', fontWeight: FontWeight.w600, height: 1.5),
           ),
           const SizedBox(height: 30),
 

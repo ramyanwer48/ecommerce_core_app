@@ -1,6 +1,9 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../../core/localization/locale_cubit.dart';
 import '../../home/data/models/product_model.dart';
 import 'cart_state.dart';
+
+typedef CartJsonItem = Map<String, dynamic>;
 
 // كلاس لربط المنتج بكميته المطلوبة في السلة
 class CartItemModel {
@@ -16,7 +19,7 @@ class CartCubit extends Cubit<CartState> {
   final List<CartItemModel> _items = [];
 
   // 👇 إضافة Getter لتحويل بيانات السلة لـ JSON لإرسالها للسيرفر أو لـ CheckoutRepo
-  List<Map<String, dynamic>> get cartItemsAsMap {
+  List<CartJsonItem> get cartItemsAsMap {
     return _items.map((item) => {
       'productId': item.product.id,
       'name': item.product.name,
@@ -29,9 +32,14 @@ class CartCubit extends Cubit<CartState> {
   // 1. إضافة منتج للسلة مع فحص المخزون المتاح
   void addToCart(ProductModel product) {
     final availableStock = product.stockQuantity;
+    final bool isArabic = LocaleCubit.currentIsArabic;
 
     if (availableStock <= 0) {
-      emit(CartError("عذراً، هذا المنتج غير متوفر في المخزن حالياً"));
+      emit(CartError(
+        isArabic
+            ? "عذراً، هذا المنتج غير متوفر في المخزن حالياً"
+            : "Sorry, this product is currently out of stock",
+      ));
       _calculateTotal();
       return;
     }
@@ -42,7 +50,11 @@ class CartCubit extends Cubit<CartState> {
       if (_items[existingIndex].quantity < availableStock) {
         _items[existingIndex].quantity++;
       } else {
-        emit(CartError("لا يمكنك إضافة المزيد، الكمية المتوفرة هي $availableStock قطع فقط"));
+        emit(CartError(
+          isArabic
+              ? "لا يمكنك إضافة المزيد، الكمية المتوفرة هي ${AppLanguageHelper.formatNumbers(availableStock.toString(), true)} قطع فقط"
+              : "You cannot add more, only $availableStock items are available in stock",
+        ));
       }
     } else {
       _items.add(CartItemModel(product: product));
@@ -55,12 +67,17 @@ class CartCubit extends Cubit<CartState> {
     final existingIndex = _items.indexWhere((item) => item.product.id == product.id);
     if (existingIndex >= 0) {
       final availableStock = product.stockQuantity;
+      final bool isArabic = LocaleCubit.currentIsArabic;
 
       if (_items[existingIndex].quantity < availableStock) {
         _items[existingIndex].quantity++;
         _calculateTotal();
       } else {
-        emit(CartError("عذراً، أقصى كمية متوفرة في المخزن هي $availableStock فقط"));
+        emit(CartError(
+          isArabic
+              ? "عذراً، أقصى كمية متوفرة في المخزن هي ${AppLanguageHelper.formatNumbers(availableStock.toString(), true)} فقط"
+              : "Sorry, the maximum available quantity in stock is $availableStock",
+        ));
         _calculateTotal();
       }
     }

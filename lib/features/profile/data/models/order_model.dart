@@ -8,6 +8,7 @@ class OrderItemModel {
   final double costPrice; // 🚀 الإضافة المطلوبة للـ FIFO: سعر تكلفة/شراء القطعة الفعلي من المخزن
   final int quantity;
   final double totalCost;
+  final int returnedQuantity; // 👈 التعديل: إضافة الكمية المرتجعة
 
   OrderItemModel({
     required this.productId,
@@ -17,6 +18,7 @@ class OrderItemModel {
     this.costPrice = 0.0, // 👈 تم الإضافة هنا
     required this.quantity,
     required this.totalCost,
+    this.returnedQuantity = 0, // 👈 التعديل: القيمة الافتراضية
   });
 
   factory OrderItemModel.fromJson(Map<String, dynamic> json) {
@@ -28,6 +30,7 @@ class OrderItemModel {
       costPrice: (json['costPrice'] ?? 0.0).toDouble(), // 👈 القراءة من الفايربيس
       quantity: (json['quantity'] ?? 1).toInt(),
       totalCost: (json['totalCost'] ?? 0.0).toDouble(),
+      returnedQuantity: (json['returnedQuantity'] ?? 0).toInt(), // 👈 التعديل: القراءة من الفايربيز
     );
   }
 
@@ -40,6 +43,7 @@ class OrderItemModel {
       'costPrice': costPrice, // 👈 الحفظ في الفايربيس
       'quantity': quantity,
       'totalCost': totalCost,
+      'returnedQuantity': returnedQuantity, // 👈 التعديل: الحفظ في الفايربيز
     };
   }
 }

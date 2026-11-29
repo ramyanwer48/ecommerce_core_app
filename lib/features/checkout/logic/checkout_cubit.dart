@@ -2,7 +2,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../data/repos/checkout_repo.dart';
 import '../data/models/coupon_model.dart';
 import '../../../core/networking/paymob_manager.dart';
-
+import 'package:cloud_firestore/cloud_firestore.dart';
 // --- الحالات (States) ---
 abstract class CheckoutState {}
 class CheckoutInitial extends CheckoutState {}
@@ -139,32 +139,77 @@ class CheckoutCubit extends Cubit<CheckoutState> {
   }
 
   // الدالة الجديدة: إنشاء الطلب وخصم المخزون بنظام الدفعات (FIFO) والقيد المحاسبي
+  // الدالة الجديدة: إنشاء الطلب وخصم المخزون بنظام الدفعات (FIFO) والقيد المحاسبي + كاش باك الأمانة
+  // الدالة الجديدة: إنشاء الطلب وخصم المخزون بنظام الدفعات (FIFO) والقيد المحاسبي + كاش باك الأمانة
+  // الدالة الجديدة: إنشاء الطلب وخصم المخزون بنظام الدفعات (FIFO) والقيد المحاسبي + كاش باك الأمانة
   Future<void> placeOrder({
     required String userId,
-    required List<Map<String, dynamic>> cartItems,
+    required List cartItems,
     required double totalSellingAmount,
-    required Map<String, dynamic> shippingAddress,
+    required Map shippingAddress,
     required String paymentMethod,
-    String orderType = 'online', // 🚀 التعديل: نوع الطلب افتراضياً أونلاين
+    String orderType = 'online',
+    double earnedCashback = 0.0,
+    double usedCashback = 0.0,
   }) async {
     emit(CheckoutOrderLoading());
     try {
       double discountAmount = subTotal - totalSellingAmount;
 
-      // 🚀 التعديل: لو الطلب من المحل يبقى Delivered فوراً، لو أونلاين يبقى Pending
       String finalStatus = (orderType == 'pos') ? 'Delivered' : 'Pending';
 
       await _repo.placeOrderWithFIFO(
         userId: userId,
-        cartItems: cartItems,
+        cartItems: cartItems.cast(),
         subtotal: subTotal,
         discountAmount: discountAmount,
         totalSellingAmount: totalSellingAmount,
-        shippingAddress: shippingAddress,
+        shippingAddress: shippingAddress.cast(),
         paymentMethod: paymentMethod,
-        orderType: orderType, // 👈 إرسال نوع الطلب للريبو
-        status: finalStatus,  // 👈 إرسال الحالة للريبو
+        orderType: orderType,
+        status: finalStatus,
       );
+
+      // ربط بيانات كاش باك الأمانة بالأوردر وتحديث محفظة العميل
+      if (userId != 'guest' && userId.isNotEmpty) {
+        final firestore = FirebaseFirestore.instance;
+
+        // 1. خصم الرصيد المستخدم من محفظة العميل فوراً
+        if (usedCashback > 0) {
+          await firestore.collection('users').doc(userId).set({
+            'cashbackBalance': FieldValue.increment(-usedCashback),
+          }, SetOptions(merge: true));
+        }
+
+        // 2. تسجيل قيمة الكاش باك المستحقة داخل مستند الأوردر ليُصرف عند التسليم (Delivered)
+        if (earnedCashback > 0 || usedCashback > 0) {
+          final userOrdersSnap = await firestore
+              .collection('orders')
+              .where('userId', isEqualTo: userId)
+              .get();
+
+          if (userOrdersSnap.docs.isNotEmpty) {
+            final sortedDocs = userOrdersSnap.docs.toList()
+              ..sort((a, b) {
+                final aTime = (a.data()['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
+                final bTime = (b.data()['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
+                return bTime.compareTo(aTime);
+              });
+
+            await sortedDocs.first.reference.update({
+              'earnedCashback': earnedCashback,
+              'usedCashback': usedCashback,
+              'cashbackCredited': orderType == 'pos',
+            });
+
+            if (orderType == 'pos' && earnedCashback > 0) {
+              await firestore.collection('users').doc(userId).set({
+                'cashbackBalance': FieldValue.increment(earnedCashback),
+              }, SetOptions(merge: true));
+            }
+          }
+        }
+      }
 
       emit(CheckoutOrderSuccess());
     } catch (e) {

@@ -20,6 +20,7 @@ class AddProductCubit extends Cubit<AddProductState> {
     required List<String> variations,
     required bool inStock,
     required int stockQuantity,
+    String warranty = '',          // 👈 استقبال ضمان المنتج من الشاشة
   }) async {
     emit(AddProductLoading());
     try {
@@ -50,6 +51,7 @@ class AddProductCubit extends Cubit<AddProductState> {
         variations: variations,
         inStock: inStock,
         stockQuantity: stockQuantity,
+        warranty: warranty,         // 👈 إرسال الضمان إلى ملف الـ Repo ليتم حفظه
       );
 
       emit(AddProductSuccess());

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../../core/localization/locale_cubit.dart';
 import '../data/repos/address_repo.dart';
 import '../logic/address_cubit.dart';
 import 'add_address_bottom_sheet.dart';
@@ -39,34 +40,42 @@ class AddressesScreen extends StatelessWidget {
       create: (context) => AddressCubit(AddressRepo())..fetchAddresses(),
       child: Builder(
         builder: (context) {
+          final bool isArabic = context.isArabic;
+
+          final Widget backButton = Directionality(
+            textDirection: TextDirection.ltr,
+            child: IconButton(
+              icon: const Icon(Icons.chevron_left, size: 28, color: Colors.white),
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                Navigator.pop(context);
+              },
+            ),
+          );
+
           return Directionality(
-            textDirection: TextDirection.rtl,
+            textDirection: context.appDirection,
             child: Scaffold(
               backgroundColor: const Color(0xFFF5F7FA),
               appBar: AppBar(
-                automaticallyImplyLeading: false, // 👈 لغينا السهم اللي بيظهر يمين
+                automaticallyImplyLeading: false,
                 title: Text(
-                  isPickerMode ? 'اختر عنوان التوصيل' : 'عناوين الاستلام',
+                  isPickerMode
+                      ? context.tr('اختر عنوان التوصيل', 'Select Delivery Address')
+                      : context.tr('عناوين الاستلام', 'Delivery Addresses'),
                   style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18, color: Colors.white),
                 ),
                 centerTitle: true,
                 backgroundColor: primaryNavy,
                 foregroundColor: Colors.white,
                 elevation: 0,
-                // 🚀 نقلنا السهم ناحية الشمال عن طريق وضعه في الـ actions
-                actions: [
-                  Directionality(
-                    textDirection: TextDirection.ltr, // عشان السهم أبو شرطة يبص في الاتجاه العادي
-                    child: IconButton(
-                      icon: const Icon(Icons.arrow_back, color: Colors.white), // السهم أبو شرطة
-                      onPressed: () {
-                        HapticFeedback.lightImpact();
-                        Navigator.pop(context);
-                      },
-                    ),
-                  ),
+                leading: isArabic ? null : backButton,
+                actions: isArabic
+                    ? [
+                  backButton,
                   const SizedBox(width: 8),
-                ],
+                ]
+                    : null,
               ),
               body: Column(
                 children: [
@@ -91,12 +100,15 @@ class AddressesScreen extends StatelessWidget {
                                   Icon(Icons.location_off_rounded, size: 80, color: Colors.grey.shade300),
                                   const SizedBox(height: 16),
                                   Text(
-                                    'لا توجد عناوين محفوظة حالياً',
+                                    context.tr('لا توجد عناوين محفوظة حالياً', 'No saved addresses yet'),
                                     style: TextStyle(fontFamily: 'Cairo', fontSize: 16, color: Colors.grey.shade600, fontWeight: FontWeight.bold),
                                   ),
                                   const SizedBox(height: 8),
                                   Text(
-                                    'قم بإضافة عنوانك الأول لتسهيل عملية الطلب',
+                                    context.tr(
+                                      'قم بإضافة عنوانك الأول لتسهيل عملية الطلب',
+                                      'Add your first address to make ordering faster',
+                                    ),
                                     style: TextStyle(fontFamily: 'Cairo', fontSize: 13, color: Colors.grey.shade500),
                                   ),
                                 ],
@@ -156,7 +168,10 @@ class AddressesScreen extends StatelessWidget {
                                                   children: [
                                                     Icon(Icons.check_circle, color: brandOrange, size: 14),
                                                     const SizedBox(width: 4),
-                                                    Text('الافتراضي', style: TextStyle(color: brandOrange, fontSize: 11, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+                                                    Text(
+                                                      context.tr('الافتراضي', 'Default'),
+                                                      style: TextStyle(color: brandOrange, fontSize: 11, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                                                    ),
                                                   ],
                                                 ),
                                               )
@@ -166,7 +181,10 @@ class AddressesScreen extends StatelessWidget {
                                                   HapticFeedback.lightImpact();
                                                   context.read<AddressCubit>().setDefaultAddress(address.id);
                                                 },
-                                                child: Text('تعيين كافتراضي', style: TextStyle(fontFamily: 'Cairo', color: Colors.blue.shade700, fontSize: 12, fontWeight: FontWeight.bold)),
+                                                child: Text(
+                                                  context.tr('تعيين كافتراضي', 'Set as Default'),
+                                                  style: TextStyle(fontFamily: 'Cairo', color: Colors.blue.shade700, fontSize: 12, fontWeight: FontWeight.bold),
+                                                ),
                                               )
                                           ],
                                         ),
@@ -181,7 +199,7 @@ class AddressesScreen extends StatelessWidget {
                                         const SizedBox(height: 12),
 
                                         Align(
-                                          alignment: Alignment.centerLeft,
+                                          alignment: AlignmentDirectional.centerEnd,
                                           child: InkWell(
                                             onTap: () {
                                               HapticFeedback.heavyImpact();
@@ -196,7 +214,10 @@ class AddressesScreen extends StatelessWidget {
                                                 children: [
                                                   Icon(Icons.delete_outline, color: Colors.red.shade700, size: 16),
                                                   const SizedBox(width: 4),
-                                                  Text('حذف', style: TextStyle(fontFamily: 'Cairo', fontSize: 11, fontWeight: FontWeight.bold, color: Colors.red.shade700)),
+                                                  Text(
+                                                    context.tr('حذف', 'Delete'),
+                                                    style: TextStyle(fontFamily: 'Cairo', fontSize: 11, fontWeight: FontWeight.bold, color: Colors.red.shade700),
+                                                  ),
                                                 ],
                                               ),
                                             ),
@@ -245,7 +266,10 @@ class AddressesScreen extends StatelessWidget {
                           minimumSize: const Size(double.infinity, 50),
                         ),
                         icon: const Icon(Icons.add_location_alt_outlined),
-                        label: const Text('إضافة عنوان جديد', style: TextStyle(fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.bold)),
+                        label: Text(
+                          context.tr('إضافة عنوان جديد', 'Add New Address'),
+                          style: const TextStyle(fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
                       ),
                     ),
                   )
@@ -275,22 +299,40 @@ class AddressesScreen extends StatelessWidget {
   }
 
   void _showDeleteDialog(BuildContext context, AddressCubit cubit, String addressId) {
+    final bool isArabic = context.isArabicRead;
     showDialog(
         context: context,
         builder: (ctx) => Directionality(
-          textDirection: TextDirection.rtl,
+          textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
           child: AlertDialog(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            title: const Text('تأكيد الحذف', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
-            content: const Text('هل أنت متأكد من حذف هذا العنوان بشكل نهائي؟', style: TextStyle(fontFamily: 'Cairo', fontSize: 14)),
+            title: Text(
+              isArabic ? 'تأكيد الحذف' : 'Confirm Delete',
+              style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+            ),
+            content: Text(
+              isArabic
+                  ? 'هل أنت متأكد من حذف هذا العنوان بشكل نهائي؟'
+                  : 'Are you sure you want to permanently delete this address?',
+              style: const TextStyle(fontFamily: 'Cairo', fontSize: 14),
+            ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo', color: Colors.grey))),
               TextButton(
-                  onPressed: () {
-                    cubit.deleteAddress(addressId);
-                    Navigator.pop(ctx);
-                  },
-                  child: const Text('حذف', style: TextStyle(fontFamily: 'Cairo', color: Colors.red, fontWeight: FontWeight.bold))
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(
+                  isArabic ? 'إلغاء' : 'Cancel',
+                  style: const TextStyle(fontFamily: 'Cairo', color: Colors.grey),
+                ),
+              ),
+              TextButton(
+                onPressed: () {
+                  cubit.deleteAddress(addressId);
+                  Navigator.pop(ctx);
+                },
+                child: Text(
+                  isArabic ? 'حذف' : 'Delete',
+                  style: const TextStyle(fontFamily: 'Cairo', color: Colors.red, fontWeight: FontWeight.bold),
+                ),
               ),
             ],
           ),

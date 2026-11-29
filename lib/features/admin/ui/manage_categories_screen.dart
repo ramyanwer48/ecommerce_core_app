@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../../core/localization/locale_cubit.dart';
 
 class ManageCategoriesScreen extends StatefulWidget {
   const ManageCategoriesScreen({super.key});
@@ -15,8 +16,9 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
   final Color appSecondaryColor = const Color(0xFFFF9F0A);
   final Color appBackgroundColor = const Color(0xFFF4F6F9);
 
-  // 🪟 إضافة تصنيف أساسي جديد (تم تحويله إلى Bottom Sheet سلس وسريع)
+  // 🪟 إضافة تصنيف أساسي جديد (Bottom Sheet سلس وسريع)
   void _showAddMainCategoryModal(BuildContext context) {
+    final bool isArabic = context.isArabicRead;
     final nameController = TextEditingController();
     bool isSaving = false;
 
@@ -27,97 +29,7 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (contextModal, setModalState) {
           return Directionality(
-            textDirection: TextDirection.rtl,
-            child: Padding(
-              padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom, left: 20, right: 20, top: 20),
-              child: Container(
-                padding: const EdgeInsets.all(20),
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const SizedBox(width: 40),
-                        Text('إضافة تصنيف أساسي جديد', style: TextStyle(fontWeight: FontWeight.bold, color: appPrimaryColor, fontFamily: 'Cairo', fontSize: 18)),
-                        IconButton(
-                          onPressed: () => Navigator.pop(ctx),
-                          icon: Container(
-                            padding: const EdgeInsets.all(4),
-                            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.black87, width: 1.2)),
-                            child: const Icon(Icons.close_rounded, color: Colors.black87, size: 20),
-                          ),
-                        )
-                      ],
-                    ),
-                    const Divider(height: 20),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: nameController,
-                      autofocus: true,
-                      style: const TextStyle(fontFamily: 'Cairo'),
-                      decoration: InputDecoration(
-                        labelText: 'اسم التصنيف (مثال: Laptops)',
-                        labelStyle: const TextStyle(fontFamily: 'Cairo'),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: appSecondaryColor, width: 2)),
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: appSecondaryColor,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        elevation: 0,
-                      ),
-                      onPressed: isSaving ? null : () async {
-                        String newMain = nameController.text.trim();
-                        if (newMain.isNotEmpty) {
-                          setModalState(() => isSaving = true);
-                          await _firestore.collection('categories').doc(newMain).set({
-                            'name': newMain,
-                            'subCategories': ['General'],
-                          }, SetOptions(merge: true));
-
-                          if (ctx.mounted) {
-                            Navigator.pop(ctx);
-                          }
-                        }
-                      },
-                      child: isSaving
-                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                          : const Text('حفظ التصنيف', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 16)),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  // 🪟 إضافة تصنيف فرعي داخل قسم أساسي (Bottom Sheet سلس)
-  void _showAddSubCategoryModal(BuildContext context, String mainCategoryDocId) {
-    final nameController = TextEditingController();
-    bool isSaving = false;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(
-        builder: (contextModal, setModalState) {
-          return Directionality(
-            textDirection: TextDirection.rtl,
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
             child: Padding(
               padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom, left: 20, right: 20, top: 20),
               child: Container(
@@ -136,9 +48,9 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
                         const SizedBox(width: 40),
                         Expanded(
                           child: Text(
-                              'إضافة فرعي لـ ($mainCategoryDocId)',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontWeight: FontWeight.bold, color: appPrimaryColor, fontFamily: 'Cairo', fontSize: 16)
+                            isArabic ? 'إضافة تصنيف أساسي جديد' : 'Add New Main Category',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontWeight: FontWeight.bold, color: appPrimaryColor, fontFamily: 'Cairo', fontSize: 18),
                           ),
                         ),
                         IconButton(
@@ -158,7 +70,111 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
                       autofocus: true,
                       style: const TextStyle(fontFamily: 'Cairo'),
                       decoration: InputDecoration(
-                        labelText: 'اسم التصنيف الفرعي',
+                        labelText: isArabic ? 'اسم التصنيف (مثال: Laptops)' : 'Category Name (e.g., Laptops)',
+                        labelStyle: const TextStyle(fontFamily: 'Cairo'),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: appSecondaryColor, width: 2)),
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: appSecondaryColor,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        elevation: 0,
+                      ),
+                      onPressed: isSaving
+                          ? null
+                          : () async {
+                        String newMain = nameController.text.trim();
+                        if (newMain.isNotEmpty) {
+                          setModalState(() => isSaving = true);
+                          await _firestore.collection('categories').doc(newMain).set({
+                            'name': newMain,
+                            'subCategories': ['General'],
+                          }, SetOptions(merge: true));
+
+                          if (ctx.mounted) {
+                            Navigator.pop(ctx);
+                          }
+                        }
+                      },
+                      child: isSaving
+                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                          : Text(
+                        isArabic ? 'حفظ التصنيف' : 'Save Category',
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 16),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  // 🪟 إضافة تصنيف فرعي داخل قسم أساسي (Bottom Sheet سلس)
+  void _showAddSubCategoryModal(BuildContext context, String mainCategoryDocId) {
+    final bool isArabic = context.isArabicRead;
+    final nameController = TextEditingController();
+    bool isSaving = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (contextModal, setModalState) {
+          return Directionality(
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom, left: 20, right: 20, top: 20),
+              child: Container(
+                padding: const EdgeInsets.all(20),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const SizedBox(width: 40),
+                        Expanded(
+                          child: Text(
+                            isArabic
+                                ? 'إضافة فرعي لـ ($mainCategoryDocId)'
+                                : 'Add Subcategory to ($mainCategoryDocId)',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontWeight: FontWeight.bold, color: appPrimaryColor, fontFamily: 'Cairo', fontSize: 16),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.black87, width: 1.2)),
+                            child: const Icon(Icons.close_rounded, color: Colors.black87, size: 20),
+                          ),
+                        )
+                      ],
+                    ),
+                    const Divider(height: 20),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: nameController,
+                      autofocus: true,
+                      style: const TextStyle(fontFamily: 'Cairo'),
+                      decoration: InputDecoration(
+                        labelText: isArabic ? 'اسم التصنيف الفرعي' : 'Subcategory Name',
                         labelStyle: const TextStyle(fontFamily: 'Cairo'),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                         focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: appSecondaryColor, width: 2)),
@@ -172,7 +188,9 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                         elevation: 0,
                       ),
-                      onPressed: isSaving ? null : () async {
+                      onPressed: isSaving
+                          ? null
+                          : () async {
                         String newSub = nameController.text.trim();
                         if (newSub.isNotEmpty) {
                           setModalState(() => isSaving = true);
@@ -187,7 +205,10 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
                       },
                       child: isSaving
                           ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                          : const Text('إضافة التصنيف الفرعي', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 16)),
+                          : Text(
+                        isArabic ? 'إضافة التصنيف الفرعي' : 'Add Subcategory',
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 16),
+                      ),
                     ),
                     const SizedBox(height: 10),
                   ],
@@ -202,16 +223,28 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
 
   // 🗑️ حذف تصنيف فرعي
   void _deleteSubCategory(String mainCategoryDocId, String subCategory) {
+    final bool isArabic = context.isArabicRead;
     showDialog(
       context: context,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('تأكيد الحذف', style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
-          content: Text('هل أنت متأكد من حذف التصنيف الفرعي "$subCategory"؟', style: const TextStyle(fontFamily: 'Cairo')),
+          title: Text(
+            isArabic ? 'تأكيد الحذف' : 'Confirm Deletion',
+            style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+          ),
+          content: Text(
+            isArabic
+                ? 'هل أنت متأكد من حذف التصنيف الفرعي "$subCategory"؟'
+                : 'Are you sure you want to delete the subcategory "$subCategory"?',
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo'))),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(isArabic ? 'إلغاء' : 'Cancel', style: const TextStyle(fontFamily: 'Cairo')),
+            ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
               onPressed: () async {
@@ -220,7 +253,7 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
                 });
                 if (ctx.mounted) Navigator.pop(ctx);
               },
-              child: const Text('حذف', style: TextStyle(color: Colors.white, fontFamily: 'Cairo')),
+              child: Text(isArabic ? 'حذف' : 'Delete', style: const TextStyle(color: Colors.white, fontFamily: 'Cairo')),
             )
           ],
         ),
@@ -230,23 +263,35 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
 
   // 🗑️ حذف تصنيف أساسي بالكامل
   void _deleteMainCategory(String mainCategoryDocId) {
+    final bool isArabic = context.isArabicRead;
     showDialog(
       context: context,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: const Text('تحذير شديد!', style: TextStyle(fontFamily: 'Cairo', color: Colors.red, fontWeight: FontWeight.bold)),
-          content: Text('سيتم حذف التصنيف الأساسي "$mainCategoryDocId" وكل تصنيفاته الفرعية. هل أنت متأكد؟', style: const TextStyle(fontFamily: 'Cairo')),
+          title: Text(
+            isArabic ? 'تحذير شديد!' : 'Warning!',
+            style: const TextStyle(fontFamily: 'Cairo', color: Colors.red, fontWeight: FontWeight.bold),
+          ),
+          content: Text(
+            isArabic
+                ? 'سيتم حذف التصنيف الأساسي "$mainCategoryDocId" وكل تصنيفاته الفرعية. هل أنت متأكد؟'
+                : 'Main category "$mainCategoryDocId" and all its subcategories will be deleted. Are you sure?',
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo'))),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(isArabic ? 'إلغاء' : 'Cancel', style: const TextStyle(fontFamily: 'Cairo')),
+            ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
               onPressed: () async {
                 await _firestore.collection('categories').doc(mainCategoryDocId).delete();
                 if (ctx.mounted) Navigator.pop(ctx);
               },
-              child: const Text('نعم، احذف', style: TextStyle(color: Colors.white, fontFamily: 'Cairo')),
+              child: Text(isArabic ? 'نعم، احذف' : 'Yes, Delete', style: const TextStyle(color: Colors.white, fontFamily: 'Cairo')),
             )
           ],
         ),
@@ -256,20 +301,33 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
+
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Scaffold(
         backgroundColor: appBackgroundColor,
         appBar: AppBar(
           automaticallyImplyLeading: false,
-          actions: [
+          leading: !isArabic
+              ? IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: Colors.white),
+            onPressed: () => Navigator.pop(context),
+          )
+              : null,
+          actions: isArabic
+              ? [
             IconButton(
               icon: const Icon(Icons.arrow_forward_ios, size: 20, color: Colors.white),
               onPressed: () => Navigator.pop(context),
             ),
             const SizedBox(width: 8),
-          ],
-          title: const Text('إدارة الأقسام', style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 18, color: Colors.white)),
+          ]
+              : null,
+          title: Text(
+            context.tr('إدارة الأقسام', 'Manage Categories'),
+            style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 18, color: Colors.white),
+          ),
           centerTitle: true,
           backgroundColor: appPrimaryColor,
           elevation: 0,
@@ -279,7 +337,10 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
           onPressed: () => _showAddMainCategoryModal(context),
           backgroundColor: appSecondaryColor,
           icon: const Icon(Icons.add, color: Colors.white),
-          label: const Text('تصنيف أساسي', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+          label: Text(
+            context.tr('تصنيف أساسي', 'Main Category'),
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+          ),
         ),
         body: Column(
           children: [
@@ -292,8 +353,11 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
                   }
 
                   if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-                    return const Center(
-                      child: Text('لا توجد أقسام مسجلة. قم إضافة تصنيف أساسي.', style: TextStyle(fontSize: 16, color: Colors.grey, fontFamily: 'Cairo')),
+                    return Center(
+                      child: Text(
+                        context.tr('لا توجد أقسام مسجلة. قم بإضافة تصنيف أساسي.', 'No categories yet. Add a main category.'),
+                        style: const TextStyle(fontSize: 16, color: Colors.grey, fontFamily: 'Cairo'),
+                      ),
                     );
                   }
 
@@ -346,7 +410,7 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
                                   IconButton(
                                     icon: const Icon(Icons.delete_forever_rounded, color: Colors.red),
                                     onPressed: () => _deleteMainCategory(doc.id),
-                                    tooltip: 'حذف التصنيف الأساسي',
+                                    tooltip: context.tr('حذف التصنيف الأساسي', 'Delete Main Category'),
                                   )
                                 ],
                               ),
@@ -356,9 +420,11 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Text('التصنيفات الفرعية:', style: TextStyle(fontSize: 12, color: Colors.grey, fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+                                  Text(
+                                    context.tr('التصنيفات الفرعية:', 'Subcategories:'),
+                                    style: const TextStyle(fontSize: 12, color: Colors.grey, fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+                                  ),
                                   const SizedBox(height: 10),
-                                  // 👈 تصميم أنيق وواضح ومميز للكبسولات الفرعية
                                   Wrap(
                                     spacing: 8,
                                     runSpacing: 8,
@@ -386,11 +452,14 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
                                   ),
                                   const SizedBox(height: 16),
                                   Align(
-                                    alignment: Alignment.centerLeft,
+                                    alignment: AlignmentDirectional.centerEnd,
                                     child: TextButton.icon(
                                       onPressed: () => _showAddSubCategoryModal(context, doc.id),
                                       icon: Icon(Icons.add_circle_outline, color: appSecondaryColor, size: 18),
-                                      label: Text('إضافة فرعي', style: TextStyle(color: appSecondaryColor, fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+                                      label: Text(
+                                        context.tr('إضافة فرعي', 'Add Subcategory'),
+                                        style: TextStyle(color: appSecondaryColor, fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+                                      ),
                                       style: TextButton.styleFrom(
                                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                                         backgroundColor: appSecondaryColor.withOpacity(0.1),

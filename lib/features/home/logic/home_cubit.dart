@@ -35,7 +35,15 @@ class HomeCubit extends Cubit<HomeState> {
       if (!_categories.any((c) => c.name == 'الكل')) {
         _categories.insert(
           0,
-          CategoryModel(id: 'all', name: 'الكل', imageUrl: '', isActive: true, orderIndex: -1),
+          CategoryModel(
+            id: 'all',
+            name: 'الكل',
+            nameAr: 'الكل',
+            nameEn: 'All',
+            imageUrl: '',
+            isActive: true,
+            orderIndex: -1,
+          ),
         );
       }
 
@@ -86,11 +94,15 @@ class HomeCubit extends Cubit<HomeState> {
   void _applyFilters() {
     List<ProductModel> filteredList = List.from(_allProducts);
 
-    // 1. فلتر البحث السريع
+    // 1. فلتر البحث السريع (يدعم العربي والإنجليزي معاً)
     if (currentSearchQuery.isNotEmpty) {
       filteredList = filteredList.where((product) {
-        final nameMatch = product.name.toLowerCase().contains(currentSearchQuery);
-        final descMatch = product.description.toLowerCase().contains(currentSearchQuery);
+        final nameMatch = product.name.toLowerCase().contains(currentSearchQuery) ||
+            product.nameAr.toLowerCase().contains(currentSearchQuery) ||
+            product.nameEn.toLowerCase().contains(currentSearchQuery);
+        final descMatch = product.description.toLowerCase().contains(currentSearchQuery) ||
+            product.descriptionAr.toLowerCase().contains(currentSearchQuery) ||
+            product.descriptionEn.toLowerCase().contains(currentSearchQuery);
         return nameMatch || descMatch;
       }).toList();
     }

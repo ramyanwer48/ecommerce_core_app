@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../../core/localization/locale_cubit.dart';
 
 class OrdersArchiveScreen extends StatefulWidget {
   const OrdersArchiveScreen({super.key});
@@ -13,7 +14,14 @@ class _OrdersArchiveScreenState extends State<OrdersArchiveScreen> {
   final Color brandOrange = Colors.orange.shade600;
   String _searchQuery = '';
 
+  double _parseSafeDouble(dynamic value) {
+    if (value == null) return 0.0;
+    if (value is num) return value.toDouble();
+    return double.tryParse(value.toString()) ?? 0.0;
+  }
+
   Future<void> _restoreOrderToActive(BuildContext context, String orderId) async {
+    final bool isArabic = context.isArabicRead;
     try {
       await FirebaseFirestore.instance.collection('orders').doc(orderId).update({
         'status': 'Processing',
@@ -24,19 +32,26 @@ class _OrdersArchiveScreenState extends State<OrdersArchiveScreen> {
       showDialog(
         context: context,
         builder: (dialogContext) => Directionality(
-          textDirection: TextDirection.rtl,
+          textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
           child: AlertDialog(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
             title: Row(
               children: [
                 const Icon(Icons.check_circle_rounded, color: Colors.green, size: 28),
                 const SizedBox(width: 10),
-                Text('تم الاسترجاع بنجاح', style: TextStyle(color: primaryNavy, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 18)),
+                Expanded(
+                  child: Text(
+                    isArabic ? 'تم الاسترجاع بنجاح' : 'Restored Successfully',
+                    style: TextStyle(color: primaryNavy, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 18),
+                  ),
+                ),
               ],
             ),
-            content: const Text(
-              'تم إرجاع الطلب إلى قائمة الطلبات الجارية بنجاح.',
-              style: TextStyle(fontFamily: 'Cairo', fontSize: 14, color: Colors.black87),
+            content: Text(
+              isArabic
+                  ? 'تم إرجاع الطلب إلى قائمة الطلبات الجارية بنجاح.'
+                  : 'The order has been restored to active orders successfully.',
+              style: const TextStyle(fontFamily: 'Cairo', fontSize: 14, color: Colors.black87),
             ),
             actions: [
               ElevatedButton(
@@ -45,10 +60,13 @@ class _OrdersArchiveScreenState extends State<OrdersArchiveScreen> {
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
                 onPressed: () {
-                  Navigator.pop(dialogContext); // إغلاق الديالوج
-                  Navigator.pop(context); // الرجوع لشاشة الطلبات الجارية لتحديثها فوراً
+                  Navigator.pop(dialogContext);
+                  Navigator.pop(context);
                 },
-                child: const Text('حسناً', style: TextStyle(color: Colors.white, fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+                child: Text(
+                  isArabic ? 'حسناً' : 'OK',
+                  style: const TextStyle(color: Colors.white, fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+                ),
               ),
             ],
           ),
@@ -57,39 +75,55 @@ class _OrdersArchiveScreenState extends State<OrdersArchiveScreen> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('حدث خطأ أثناء الاسترجاع: $e', style: const TextStyle(fontFamily: 'Cairo')), backgroundColor: Colors.red),
+        SnackBar(
+          content: Text(
+            isArabic ? 'حدث خطأ أثناء الاسترجاع: $e' : 'Error while restoring: $e',
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
+          backgroundColor: Colors.red,
+        ),
       );
     }
   }
 
-  Map<String, dynamic> _getStatusConfig(String status) {
+  Map<String, dynamic> _getStatusConfig(String status, bool isArabic) {
     String lower = status.toLowerCase();
     if (lower.contains('deliver')) {
-      return {'text': 'تم التوصيل (مؤرشف)', 'color': Colors.green};
+      return {'text': isArabic ? 'تم التوصيل (مؤرشف)' : 'Delivered (Archived)', 'color': Colors.green};
     } else if (lower.contains('cancel')) {
-      return {'text': 'ملغي (مؤرشف)', 'color': Colors.red};
+      return {'text': isArabic ? 'ملغي (مؤرشف)' : 'Cancelled (Archived)', 'color': Colors.red};
     }
     return {'text': status, 'color': Colors.grey};
   }
 
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
+
     return Directionality(
-      textDirection: TextDirection.rtl,
+      textDirection: context.appDirection,
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FA),
         appBar: AppBar(
           automaticallyImplyLeading: false,
-          actions: [
+          leading: !isArabic
+              ? IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
+            onPressed: () => Navigator.pop(context),
+          )
+              : null,
+          actions: isArabic
+              ? [
             IconButton(
               icon: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 20),
               onPressed: () => Navigator.pop(context),
             ),
             const SizedBox(width: 8),
-          ],
-          title: const Text(
-            'أرشيف الطلبات المكتملة والملغية',
-            style: TextStyle(
+          ]
+              : null,
+          title: Text(
+            context.tr('أرشيف الطلبات المكتملة والملغية', 'Orders Archive'),
+            style: const TextStyle(
               fontWeight: FontWeight.bold,
               color: Colors.white,
               fontFamily: 'Cairo',
@@ -108,7 +142,10 @@ class _OrdersArchiveScreenState extends State<OrdersArchiveScreen> {
                 onChanged: (val) => setState(() => _searchQuery = val.toLowerCase()),
                 style: const TextStyle(fontFamily: 'Cairo', fontSize: 14),
                 decoration: InputDecoration(
-                  hintText: 'ابحث في الأرشيف (رقم الأوردر أو الهاتف)...',
+                  hintText: context.tr(
+                    'ابحث في الأرشيف (رقم الأوردر أو الهاتف)...',
+                    'Search archive (Order ID or phone)...',
+                  ),
                   prefixIcon: const Icon(Icons.search, color: Colors.grey),
                   filled: true,
                   fillColor: Colors.white,
@@ -128,10 +165,10 @@ class _OrdersArchiveScreenState extends State<OrdersArchiveScreen> {
                     return Center(child: CircularProgressIndicator(color: brandOrange));
                   }
                   if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-                    return const Center(
+                    return Center(
                       child: Text(
-                        'الأرشيف فارغ تماماً',
-                        style: TextStyle(fontSize: 16, color: Colors.grey, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                        context.tr('الأرشيف فارغ تماماً', 'Archive is completely empty'),
+                        style: const TextStyle(fontSize: 16, color: Colors.grey, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
                       ),
                     );
                   }
@@ -152,10 +189,10 @@ class _OrdersArchiveScreenState extends State<OrdersArchiveScreen> {
                   }
 
                   if (docs.isEmpty) {
-                    return const Center(
+                    return Center(
                       child: Text(
-                        'لا توجد طلبات في الأرشيف حتى الآن',
-                        style: TextStyle(fontFamily: 'Cairo', color: Colors.grey, fontSize: 16, fontWeight: FontWeight.bold),
+                        context.tr('لا توجد طلبات في الأرشيف حتى الآن', 'No archived orders yet'),
+                        style: const TextStyle(fontFamily: 'Cairo', color: Colors.grey, fontSize: 16, fontWeight: FontWeight.bold),
                       ),
                     );
                   }
@@ -168,10 +205,15 @@ class _OrdersArchiveScreenState extends State<OrdersArchiveScreen> {
                       final data = doc.data() as Map<String, dynamic>;
 
                       String status = data['status'] ?? 'Pending';
-                      var statusConfig = _getStatusConfig(status);
-                      double totalPrice = (data['totalPrice'] ?? data['totalSellingAmount'] ?? 0.0).toDouble();
-                      String phone = data['phone'] ?? '';
-                      String address = data['address'] ?? '';
+                      var statusConfig = _getStatusConfig(status, isArabic);
+                      double totalPrice = _parseSafeDouble(
+                        data['totalPrice'] ?? data['totalSellingAmount'],
+                      );
+                      String phone = (data['phone'] ?? '').toString();
+                      String address = (data['address'] ?? '').toString();
+                      final String shortId = doc.id
+                          .substring(0, doc.id.length > 6 ? 6 : doc.id.length)
+                          .toUpperCase();
 
                       return Card(
                         elevation: 0,
@@ -188,10 +230,14 @@ class _OrdersArchiveScreenState extends State<OrdersArchiveScreen> {
                               Row(
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Text(
-                                    'أوردر رقم: #${doc.id.substring(0, 6).toUpperCase()}',
-                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: primaryNavy),
+                                  Flexible(
+                                    child: Text(
+                                      isArabic ? 'أوردر رقم: #$shortId' : 'Order #$shortId',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: primaryNavy),
+                                    ),
                                   ),
+                                  const SizedBox(width: 8),
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                     decoration: BoxDecoration(
@@ -233,10 +279,16 @@ class _OrdersArchiveScreenState extends State<OrdersArchiveScreen> {
                               Row(
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Text(
-                                    'الإجمالي: ${totalPrice.toStringAsFixed(2)} ج.م',
-                                    style: TextStyle(color: brandOrange, fontWeight: FontWeight.bold, fontSize: 14, fontFamily: 'Cairo'),
+                                  Flexible(
+                                    child: Text(
+                                      isArabic
+                                          ? 'الإجمالي: ${context.fmtNum(totalPrice.toStringAsFixed(2))} ج.م'
+                                          : 'Total: ${totalPrice.toStringAsFixed(2)} EGP',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: brandOrange, fontWeight: FontWeight.bold, fontSize: 14, fontFamily: 'Cairo'),
+                                    ),
                                   ),
+                                  const SizedBox(width: 8),
                                   ElevatedButton.icon(
                                     style: ElevatedButton.styleFrom(
                                       backgroundColor: primaryNavy,
@@ -244,9 +296,9 @@ class _OrdersArchiveScreenState extends State<OrdersArchiveScreen> {
                                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                     ),
                                     icon: const Icon(Icons.restore, size: 16, color: Colors.white),
-                                    label: const Text(
-                                      'إعادة للطلبات الجارية',
-                                      style: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold),
+                                    label: Text(
+                                      context.tr('إعادة للطلبات الجارية', 'Restore to Active'),
+                                      style: const TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold),
                                     ),
                                     onPressed: () => _restoreOrderToActive(context, doc.id),
                                   ),

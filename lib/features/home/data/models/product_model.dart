@@ -35,7 +35,11 @@ class ProductBatch {
 class ProductModel {
   final String id;
   final String name;
+  final String nameAr;
+  final String nameEn;
   final String description;
+  final String descriptionAr;
+  final String descriptionEn;
   final double price;
   final double oldPrice;
   final int salesCount;
@@ -61,8 +65,29 @@ class ProductModel {
     return _dbStockQuantity;
   }
 
+  String localizedName(bool isArabic) {
+    if (isArabic) {
+      return nameAr.trim().isNotEmpty ? nameAr : name;
+    }
+    return nameEn.trim().isNotEmpty ? nameEn : name;
+  }
+
+  String localizedDescription(bool isArabic) {
+    if (isArabic) {
+      return descriptionAr.trim().isNotEmpty ? descriptionAr : description;
+    }
+    return descriptionEn.trim().isNotEmpty ? descriptionEn : description;
+  }
+
   ProductModel({
-    required this.id, required this.name, required this.description, required this.price,
+    required this.id,
+    required this.name,
+    this.nameAr = '',
+    this.nameEn = '',
+    required this.description,
+    this.descriptionAr = '',
+    this.descriptionEn = '',
+    required this.price,
     this.oldPrice = 0.0, this.salesCount = 0,
     this.rating = 0.0, this.reviewsCount = 0,
     required this.imageUrl, required this.images, required this.variations, required this.category,
@@ -111,7 +136,11 @@ class ProductModel {
     return ProductModel(
       id: resolvedId,
       name: json['name'] ?? json['title'] ?? '',
+      nameAr: (json['nameAr'] ?? '').toString(),
+      nameEn: (json['nameEn'] ?? '').toString(),
       description: json['description'] ?? '',
+      descriptionAr: (json['descriptionAr'] ?? '').toString(),
+      descriptionEn: (json['descriptionEn'] ?? '').toString(),
       price: resolvedPrice,
       oldPrice: resolvedOldPrice,
       salesCount: resolvedSalesCount,
@@ -135,7 +164,13 @@ class ProductModel {
   Map<String, dynamic> toJson() {
     return {
       'id': id,
-      'name': name, 'description': description, 'price': price,
+      'name': name,
+      if (nameAr.isNotEmpty) 'nameAr': nameAr,
+      if (nameEn.isNotEmpty) 'nameEn': nameEn,
+      'description': description,
+      if (descriptionAr.isNotEmpty) 'descriptionAr': descriptionAr,
+      if (descriptionEn.isNotEmpty) 'descriptionEn': descriptionEn,
+      'price': price,
       'oldPrice': oldPrice, 'salesCount': salesCount,
       'rating': rating, 'reviewsCount': reviewsCount,
       'imageUrl': imageUrl, 'imageUrls': images, 'images': images, 'variations': variations, 'category': category, 'subCategory': subCategory, 'barcodes': barcodes, 'unitOfMeasure': unitOfMeasure, 'storageLocation': storageLocation,

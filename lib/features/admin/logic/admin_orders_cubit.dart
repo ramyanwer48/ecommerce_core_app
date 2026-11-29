@@ -1,3 +1,4 @@
+import 'dart:async'; // 👈 التعديل: ضروري عشان الـ StreamSubscription
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../admin/data/repos/admin_repo.dart';
 import '../data/repos/admin_orders_repo.dart';
@@ -8,11 +9,15 @@ import '../../profile/data/models/order_model.dart';
 // استيراد موديل وريبو الفواتير
 import '../../invoices/data/models/invoice_model.dart';
 import '../../invoices/data/repos/invoice_repo.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 class AdminOrdersCubit extends Cubit<AdminOrdersState> {
   final AdminOrdersRepo _ordersRepo;
   final AdminRepo _adminRepo;
   final InvoiceRepo _invoiceRepo;
+
+  // 👈 التعديل: إنشاء متغير لحفظ قناة الاتصال المفتوحة (Stream)
+  StreamSubscription<List<OrderModel>>? _ordersSubscription;
 
   AdminOrdersCubit(
       this._ordersRepo,
@@ -20,18 +25,24 @@ class AdminOrdersCubit extends Cubit<AdminOrdersState> {
       this._invoiceRepo,
       ) : super(AdminOrdersInitial());
 
-  Future<void> fetchAllOrders() async {
+  // 👈 التعديل: تحويل الدالة لتقرأ من الـ Stream لحظياً
+  void fetchAllOrders() {
     emit(AdminOrdersLoading());
-    try {
-      final orders = await _ordersRepo.getAllOrders();
 
-      // 🚀 التعديل هنا: ترتيب الطلبات بحيث يظهر الأحدث في أعلى القائمة دائماً
-      orders.sort((a, b) => b.date.compareTo(a.date));
+    // إغلاق أي اتصال قديم قبل فتح اتصال جديد
+    _ordersSubscription?.cancel();
 
-      emit(AdminOrdersLoaded(orders));
-    } catch (e) {
-      emit(AdminOrdersError(e.toString()));
-    }
+    // الاستماع اللحظي للبيانات
+    _ordersSubscription = _ordersRepo.getAllOrdersStream().listen(
+          (orders) {
+        // ترتيب الطلبات بحيث يظهر الأحدث في أعلى القائمة دائماً
+        orders.sort((a, b) => b.date.compareTo(a.date));
+        emit(AdminOrdersLoaded(orders));
+      },
+      onError: (error) {
+        emit(AdminOrdersError(error.toString()));
+      },
+    );
   }
 
   Future<void> updateStatus(OrderModel order, String newStatus) async {
@@ -46,11 +57,14 @@ class AdminOrdersCubit extends Cubit<AdminOrdersState> {
 
         if (newStatus == 'Delivered') {
           await _generateAndSaveInvoiceForDeliveredOrder(order);
+          await _creditCashbackOnDelivery(order.id);
         }
       }
 
+      // 👈 التعديل: تم حذف fetchAllOrders() اليدوية من هنا
+      // لأن الـ Stream هيحس بالتغيير لوحده ويحدث الشاشة فوراً
       emit(AdminOrderStatusUpdated());
-      fetchAllOrders();
+
     } catch (e) {
       emit(AdminOrdersError(e.toString()));
     }
@@ -95,4 +109,41 @@ class AdminOrdersCubit extends Cubit<AdminOrdersState> {
       print('Error generating auto-invoice: $e');
     }
   }
+
+  // 👈 التعديل: دالة ضرورية جداً لقفل الـ Stream عند الخروج من الشاشة
+  @override
+  Future<void> close() {
+    _ordersSubscription?.cancel();
+    return super.close();
+  }
+}
+Future<void> _creditCashbackOnDelivery(String orderId) async {
+  try {
+    final firestore = FirebaseFirestore.instance;
+    final orderRef = firestore.collection('orders').doc(orderId);
+    final orderSnap = await orderRef.get();
+    if (!orderSnap.exists || orderSnap.data() == null) return;
+
+    final data = orderSnap.data()!;
+    final bool alreadyCredited = data['cashbackCredited'] == true;
+    final double earnedCashback = double.tryParse((data['earnedCashback'] ?? 0).toString()) ?? 0.0;
+    final String userId = (data['userId'] ?? '').toString().trim();
+
+    if (!alreadyCredited && earnedCashback > 0 && userId.isNotEmpty && userId != 'guest') {
+      await firestore.runTransaction((tx) async {
+        final freshOrder = await tx.get(orderRef);
+        if (freshOrder.data()?['cashbackCredited'] == true) return;
+
+        final userRef = firestore.collection('users').doc(userId);
+        tx.set(userRef, {
+          'cashbackBalance': FieldValue.increment(earnedCashback),
+        }, SetOptions(merge: true));
+
+        tx.update(orderRef, {
+          'cashbackCredited': true,
+          'cashbackCreditedAt': FieldValue.serverTimestamp(),
+        });
+      });
+    }
+  } catch (_) {}
 }

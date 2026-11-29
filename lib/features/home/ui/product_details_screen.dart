@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../../core/widgets/custom_bottom_sheet.dart';
+import '../../../core/localization/locale_cubit.dart';
 import '../data/models/product_model.dart';
 import '../../../core/di/dependency_injection.dart';
 import '../../cart/logic/cart_cubit.dart';
@@ -24,6 +25,9 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
   int _currentImageIndex = 0;
   String? _selectedVariation;
 
+  final Color primaryNavy = const Color(0xFF0D1B2A);
+  final Color brandOrange = const Color(0xFFFF9F0A);
+
   @override
   void initState() {
     super.initState();
@@ -32,104 +36,328 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
     }
   }
 
+  String _getProductDescription(bool isArabic) {
+    final String desc = widget.product.localizedDescription(isArabic);
+    if (desc.trim().isEmpty) {
+      return isArabic
+          ? 'لا يوجد وصف متاح لهذا المنتج حالياً. المنتج عالي الجودة ومطابق للمواصفات القياسية.'
+          : 'No description available for this product yet. High quality and meets standard specifications.';
+    }
+    return desc;
+  }
+
   Widget _buildStars(double rating, {double size = 16}) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: List.generate(5, (index) {
         if (index < rating.floor()) {
-          return Icon(Icons.star, color: Colors.amber, size: size);
+          return Icon(Icons.star_rounded, color: Colors.amber.shade600, size: size);
         } else if (index < rating && rating % 1 != 0) {
-          return Icon(Icons.star_half, color: Colors.amber, size: size);
+          return Icon(Icons.star_half_rounded, color: Colors.amber.shade600, size: size);
         } else {
-          return Icon(Icons.star_border, color: Colors.amber, size: size);
+          return Icon(Icons.star_outline_rounded, color: Colors.amber.shade400, size: size);
         }
       }),
     );
   }
 
-  void _showAddReviewDialog(BuildContext context, ReviewsCubit cubit) {
-    if (FirebaseAuth.instance.currentUser == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('يجب تسجيل الدخول أولاً لإضافة تقييم 🔒', style: TextStyle(fontFamily: 'Cairo')),
-            backgroundColor: Colors.red
+  void _showCenterDialog(String title, String message, {bool isSuccess = false, VoidCallback? onDismiss}) {
+    final bool isArabic = context.isArabicRead;
+    showDialog(
+      context: context,
+      barrierDismissible: !isSuccess,
+      builder: (dialogContext) => Directionality(
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+        child: Dialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          child: Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: isSuccess ? brandOrange.withValues(alpha: 0.1) : primaryNavy.withValues(alpha: 0.1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    isSuccess ? Icons.check_circle_rounded : Icons.info_outline_rounded,
+                    color: isSuccess ? brandOrange : primaryNavy,
+                    size: 48,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(title, style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 20, color: primaryNavy)),
+                const SizedBox(height: 8),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontFamily: 'Cairo', fontSize: 14, color: Colors.black87, height: 1.5),
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () {
+                      Navigator.pop(dialogContext);
+                      if (onDismiss != null) onDismiss();
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: primaryNavy,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    child: Text(
+                      isArabic ? 'حسناً' : 'OK',
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 16),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
+      ),
+    );
+  }
+
+  void _showAddReviewDialog(BuildContext context, ReviewsCubit cubit) {
+    final bool isArabic = context.isArabicRead;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      _showCenterDialog(
+        isArabic ? 'تنبيه' : 'Notice',
+        isArabic
+            ? 'يجب تسجيل الدخول أولاً لإضافة تقييم ومراجعة 🔒'
+            : 'Please sign in first to add a rating and review 🔒',
       );
       return;
     }
 
     double selectedRating = 5.0;
-    final nameController = TextEditingController();
-    final commentController = TextEditingController();
+
+    final List<String> quickOptions = isArabic
+        ? [
+      'منتج ممتاز وخامات',
+      'توصيل سريع',
+      'أنصح به وبقوة',
+      'يطابق الوصف',
+      'جودة وسعر رائع',
+      'أصلي ومضمون',
+    ]
+        : [
+      'Excellent quality',
+      'Fast delivery',
+      'Highly recommended',
+      'Matches description',
+      'Great value',
+      'Original & genuine',
+    ];
+
+    final List<IconData> optionIcons = [
+      Icons.verified_rounded,
+      Icons.local_shipping_rounded,
+      Icons.thumb_up_rounded,
+      Icons.check_circle_outline_rounded,
+      Icons.star_rate_rounded,
+      Icons.security_rounded,
+    ];
+
+    final Set<String> selectedComments = {quickOptions[0]};
 
     CustomBottomSheet.show(
       context: context,
-      title: 'أضف تقييمك ⭐️',
+      title: isArabic ? 'تقييم المنتج' : 'Rate Product',
       child: StatefulBuilder(
           builder: (context, setStateSheet) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: List.generate(5, (index) {
-                    return GestureDetector(
-                      onTap: () {
-                        HapticFeedback.lightImpact();
-                        setStateSheet(() => selectedRating = index + 1.0);
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4.0),
-                        child: Icon(
-                          index < selectedRating ? Icons.star : Icons.star_border,
-                          color: Colors.amber,
-                          size: 36,
-                        ),
-                      ),
-                    );
-                  }),
-                ),
-                const SizedBox(height: 24),
-                TextField(
-                  controller: nameController,
-                  decoration: const InputDecoration(labelText: 'اسمك', border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: commentController,
-                  maxLines: 3,
-                  decoration: const InputDecoration(labelText: 'رأيك في المنتج...', border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 24),
-                SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF00D4FF),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            return Directionality(
+              textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: List.generate(5, (index) {
+                        double starValue = index + 1.0;
+                        bool isFull = selectedRating >= starValue;
+                        bool isHalf = selectedRating == starValue - 0.5;
+
+                        return GestureDetector(
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            setStateSheet(() {
+                              if (selectedRating == starValue) {
+                                selectedRating = starValue - 0.5;
+                              } else {
+                                selectedRating = starValue;
+                              }
+                            });
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                            child: Icon(
+                              isFull
+                                  ? Icons.star_rounded
+                                  : (isHalf ? Icons.star_half_rounded : Icons.star_outline_rounded),
+                              color: Colors.amber.shade600,
+                              size: 38,
+                            ),
+                          ),
+                        );
+                      }),
                     ),
-                    onPressed: () {
-                      cubit.addReview(
-                        productId: widget.product.id,
-                        userName: nameController.text.isNotEmpty ? nameController.text : 'عميل المتجر',
-                        rating: selectedRating,
-                        comment: commentController.text,
-                      );
-                      Navigator.pop(context);
-                    },
-                    child: const Text('نشر التقييم', style: TextStyle(fontSize: 16, color: Colors.white, fontFamily: 'Cairo')),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  Center(
+                    child: Text(
+                      isArabic
+                          ? 'التقييم الحالي: ${AppLanguageHelper.formatNumbers(selectedRating.toStringAsFixed(1), true)} من ${AppLanguageHelper.formatNumbers('5', true)}'
+                          : 'Current rating: ${selectedRating.toStringAsFixed(1)} of 5',
+                      style: TextStyle(fontFamily: 'Cairo', fontSize: 13, fontWeight: FontWeight.bold, color: primaryNavy),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    isArabic
+                        ? 'اختر تعليقات سريعة (يمكن اختيار أكثر من خيار):'
+                        : 'Select quick comments (you can choose multiple):',
+                    style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0D1B2A)),
+                  ),
+                  const SizedBox(height: 10),
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: quickOptions.length,
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      crossAxisSpacing: 8,
+                      mainAxisSpacing: 8,
+                      childAspectRatio: 3.2,
+                    ),
+                    itemBuilder: (context, index) {
+                      final String text = quickOptions[index];
+                      final IconData iconData = optionIcons[index];
+                      bool isSelected = selectedComments.contains(text);
+
+                      return GestureDetector(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setStateSheet(() {
+                            if (isSelected) {
+                              selectedComments.remove(text);
+                            } else {
+                              selectedComments.add(text);
+                            }
+                          });
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          decoration: BoxDecoration(
+                            color: isSelected ? brandOrange.withValues(alpha: 0.12) : Colors.grey.shade50,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: isSelected ? brandOrange : Colors.grey.shade300, width: isSelected ? 1.5 : 1),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(iconData, size: 16, color: isSelected ? brandOrange : Colors.grey.shade600),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  text,
+                                  textAlign: TextAlign.center,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 12,
+                                    color: isSelected ? primaryNavy : Colors.black87,
+                                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: brandOrange,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      onPressed: () {
+                        HapticFeedback.heavyImpact();
+                        String userName = user.displayName ?? user.email?.split('@').first ?? (isArabic ? 'عميل مميز' : 'Valued Customer');
+                        String finalComment = selectedComments.isNotEmpty
+                            ? selectedComments.join(' - ')
+                            : (isArabic ? 'تقييم ممتاز' : 'Great product');
+
+                        cubit.addReview(
+                          productId: widget.product.id,
+                          userName: userName,
+                          rating: selectedRating,
+                          comment: finalComment,
+                        );
+                        Navigator.pop(context);
+                      },
+                      child: Text(
+                        isArabic ? 'إرسال التقييم' : 'Submit Review',
+                        style: const TextStyle(fontSize: 15, color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             );
           }
       ),
     );
   }
 
+  Widget _buildFavoriteButton() {
+    return BlocConsumer<FavoritesCubit, FavoritesState>(
+      listener: (context, state) {
+        if (state is FavoritesError) {
+          _showCenterError(state.error);
+        }
+      },
+      builder: (context, state) {
+        bool isFavorite = false;
+        if (state is FavoritesLoaded) {
+          isFavorite = state.favoriteIds.contains(widget.product.id);
+        }
+        return IconButton(
+          icon: Icon(
+            isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+            color: isFavorite ? Colors.red : Colors.white,
+            size: 26,
+          ),
+          onPressed: () {
+            HapticFeedback.lightImpact();
+            context.read<FavoritesCubit>().toggleFavorite(widget.product);
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final bool isArabic = context.isArabic;
+
     List<String> displayImages = [];
     if (widget.product.imageUrl.isNotEmpty) {
       displayImages.add(widget.product.imageUrl);
@@ -149,319 +377,307 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
           final reviewsCubit = context.read<ReviewsCubit>();
 
           return Directionality(
-            textDirection: TextDirection.rtl,
+            textDirection: context.appDirection,
             child: Scaffold(
               backgroundColor: Colors.white,
               appBar: AppBar(
-                title: const Text('تفاصيل المنتج', style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
+                title: Text(
+                  context.tr('تفاصيل المنتج', 'Product Details'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.white),
+                ),
                 centerTitle: true,
-                backgroundColor: const Color(0xFF000826),
-                foregroundColor: Colors.white,
+                backgroundColor: primaryNavy,
                 elevation: 0,
-                actions: [
-                  BlocConsumer<FavoritesCubit, FavoritesState>(
-                    listener: (context, state) {
-                      if (state is FavoritesError) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(state.error, style: const TextStyle(fontFamily: 'Cairo')),
-                            backgroundColor: Colors.red,
-                            duration: const Duration(seconds: 3),
-                          ),
-                        );
-                      }
-                    },
-                    builder: (context, state) {
-                      bool isFavorite = false;
-                      if (state is FavoritesLoaded) {
-                        isFavorite = state.favoriteIds.contains(widget.product.id);
-                      }
-                      return IconButton(
-                        icon: Icon(
-                          isFavorite ? Icons.favorite : Icons.favorite_border,
-                          color: isFavorite ? Colors.red : Colors.white,
-                          size: 28,
-                        ),
-                        onPressed: () {
-                          HapticFeedback.lightImpact();
-                          context.read<FavoritesCubit>().toggleFavorite(widget.product);
-                        },
-                      );
-                    },
+                leading: isArabic
+                    ? _buildFavoriteButton()
+                    : IconButton(
+                  icon: const Icon(Icons.arrow_back_ios_rounded, color: Colors.white, size: 20),
+                  onPressed: () => Navigator.pop(context),
+                ),
+                actions: isArabic
+                    ? [
+                  IconButton(
+                    icon: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 20),
+                    onPressed: () => Navigator.pop(context),
                   ),
                   const SizedBox(width: 8),
+                ]
+                    : [
+                  _buildFavoriteButton(),
+                  const SizedBox(width: 4),
                 ],
               ),
-              body: Column(
-                children: [
-                  // 🚀 منطقة عرض الصور (حجمك الأصلي) مع إضافة بادج (جديد)
-                  Container(
-                    width: double.infinity,
-                    height: 300,
-                    color: const Color(0xFFF5F7FA),
-                    child: displayImages.isEmpty
-                        ? const Center(child: Icon(Icons.image_not_supported, size: 100, color: Colors.grey))
-                        : Stack(
-                      alignment: Alignment.bottomCenter,
-                      children: [
-                        PageView.builder(
-                          itemCount: displayImages.length,
-                          onPageChanged: (index) {
-                            setState(() {
-                              _currentImageIndex = index;
-                            });
-                          },
-                          itemBuilder: (context, index) {
-                            return Image.network(displayImages[index], fit: BoxFit.contain);
-                          },
-                        ),
-                        // 🚀 بادج جديد احترافي في الزاوية
-                        Positioned(
-                          top: 16,
-                          right: 16,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: Colors.red.shade600,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: const Text('جديد', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 12)),
-                          ),
-                        ),
-                        if (displayImages.length > 1)
-                          Positioned(
-                            bottom: 16,
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: List.generate(
-                                displayImages.length,
-                                    (index) => AnimatedContainer(
-                                  duration: const Duration(milliseconds: 300),
-                                  margin: const EdgeInsets.symmetric(horizontal: 4),
-                                  width: _currentImageIndex == index ? 20 : 8,
-                                  height: 8,
-                                  decoration: BoxDecoration(
-                                    color: _currentImageIndex == index ? const Color(0xFF00D4FF) : Colors.grey.shade400,
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.all(24.0),
-                      decoration: const BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.only(topLeft: Radius.circular(30), topRight: Radius.circular(30)),
-                        boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 10, offset: Offset(0, -5))],
-                      ),
-                      child: SingleChildScrollView(
+              body: LayoutBuilder(
+                builder: (context, constraints) {
+                  return SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                      child: IntrinsicHeight(
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    widget.product.name,
-                                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
-                                  ),
-                                ),
-                                const SizedBox(width: 16),
-                                Text(
-                                  '${widget.product.price} ج.م',
-                                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF007BFF), fontFamily: 'Cairo'),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            // 🚀 النجوم بقت تحت الاسم مباشرة
-                            BlocBuilder<ReviewsCubit, ReviewsState>(
-                              builder: (context, state) {
-                                double avg = 0.0;
-                                int count = 0;
-                                if (state is ReviewsLoaded) {
-                                  avg = state.averageRating;
-                                  count = state.reviews.length;
-                                }
-                                return Row(
-                                  children: [
-                                    _buildStars(avg, size: 18),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      count > 0 ? '${avg.toStringAsFixed(1)} ($count تقييم)' : 'بدون تقييمات',
-                                      style: TextStyle(color: Colors.grey.shade600, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 13),
-                                    ),
-                                  ],
-                                );
-                              },
-                            ),
-                            const SizedBox(height: 16),
-
-                            // 🚀 الحل العبقري للغز "نفدت الكمية"
-                            Builder(
-                                builder: (context) {
-                                  // 💡 بنشيك لو الـ inStock اللي جاية من الفايربيز متفعلة (True)
-                                  // أو لو الكمية اللي جاية من الدفعات أكبر من الصفر
-                                  bool isAvailable = widget.product.inStock || widget.product.stockQuantity > 0;
-
-                                  return Row(
-                                    children: [
-                                      Icon(
-                                        isAvailable ? Icons.check_circle : Icons.cancel,
-                                        color: isAvailable ? Colors.green : Colors.red,
-                                        size: 20,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        isAvailable ? 'متوفر في المخزن' : 'نفذت الكمية',
-                                        style: TextStyle(
-                                            color: isAvailable ? Colors.green : Colors.red,
-                                            fontWeight: FontWeight.bold,
-                                            fontFamily: 'Cairo'
-                                        ),
-                                      ),
-                                    ],
-                                  );
-                                }
-                            ),
-
-                            const Divider(height: 24),
-                            if (widget.product.variations.isNotEmpty) ...[
-                              const Text('الخيارات المتاحة:', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
-                              const SizedBox(height: 12),
-                              Wrap(
-                                spacing: 10,
-                                runSpacing: 10,
-                                children: widget.product.variations.map((variation) {
-                                  final isSelected = _selectedVariation == variation;
-                                  return GestureDetector(
-                                    onTap: () {
+                            Container(
+                              width: double.infinity,
+                              height: 220,
+                              color: const Color(0xFFF5F7FA),
+                              child: displayImages.isEmpty
+                                  ? const Center(child: Icon(Icons.image_not_supported_outlined, size: 60, color: Colors.grey))
+                                  : Stack(
+                                alignment: Alignment.bottomCenter,
+                                children: [
+                                  PageView.builder(
+                                    itemCount: displayImages.length,
+                                    onPageChanged: (index) {
                                       setState(() {
-                                        _selectedVariation = variation;
+                                        _currentImageIndex = index;
                                       });
                                     },
-                                    child: AnimatedContainer(
-                                      duration: const Duration(milliseconds: 200),
-                                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                    itemBuilder: (context, index) {
+                                      return Image.network(displayImages[index], fit: BoxFit.contain);
+                                    },
+                                  ),
+                                  PositionedDirectional(
+                                    top: 12,
+                                    end: 12,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                       decoration: BoxDecoration(
-                                        color: isSelected ? const Color(0xFF00D4FF) : Colors.white,
-                                        borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(color: isSelected ? const Color(0xFF00D4FF) : Colors.grey.shade300),
+                                        color: Colors.red.shade600,
+                                        borderRadius: BorderRadius.circular(6),
                                       ),
                                       child: Text(
-                                        variation,
-                                        style: TextStyle(
-                                            color: isSelected ? Colors.white : Colors.black87,
-                                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                                            fontFamily: 'Cairo'
+                                        context.tr('جديد', 'New'),
+                                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 10),
+                                      ),
+                                    ),
+                                  ),
+                                  if (displayImages.length > 1)
+                                    Positioned(
+                                      bottom: 10,
+                                      child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        children: List.generate(
+                                          displayImages.length,
+                                              (index) => AnimatedContainer(
+                                            duration: const Duration(milliseconds: 300),
+                                            margin: const EdgeInsets.symmetric(horizontal: 3),
+                                            width: _currentImageIndex == index ? 16 : 6,
+                                            height: 6,
+                                            decoration: BoxDecoration(
+                                              color: _currentImageIndex == index ? brandOrange : Colors.grey.shade400,
+                                              borderRadius: BorderRadius.circular(3),
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  );
-                                }).toList(),
+                                ],
                               ),
-                              const Divider(height: 24),
-                            ],
-                            const Text('الوصف:', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
-                            const SizedBox(height: 8),
-                            Text(
-                              widget.product.description,
-                              style: const TextStyle(fontSize: 16, color: Colors.grey, height: 1.5, fontFamily: 'Cairo'),
                             ),
-                            const Divider(height: 32),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                const Text('المراجعات', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
-                                TextButton.icon(
-                                  onPressed: () => _showAddReviewDialog(context, reviewsCubit),
-                                  icon: const Icon(Icons.edit, size: 18, color: Color(0xFF007BFF)),
-                                  label: const Text('أضف تقييمك', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF007BFF), fontFamily: 'Cairo')),
+                            Expanded(
+                              child: Container(
+                                padding: const EdgeInsets.all(16.0),
+                                decoration: const BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.only(topLeft: Radius.circular(20), topRight: Radius.circular(20)),
                                 ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            BlocBuilder<ReviewsCubit, ReviewsState>(
-                              builder: (context, state) {
-                                if (state is ReviewsLoading) {
-                                  return const Center(child: CircularProgressIndicator());
-                                } else if (state is ReviewsLoaded) {
-                                  if (state.reviews.isEmpty) {
-                                    return const Padding(
-                                      padding: EdgeInsets.all(16.0),
-                                      child: Center(child: Text('لا توجد تقييمات بعد. كن أول من يقيم هذا المنتج!', style: TextStyle(color: Colors.grey, fontFamily: 'Cairo'))),
-                                    );
-                                  }
-                                  return ListView.separated(
-                                    shrinkWrap: true,
-                                    physics: const NeverScrollableScrollPhysics(),
-                                    itemCount: state.reviews.length,
-                                    separatorBuilder: (context, index) => const Divider(),
-                                    itemBuilder: (context, index) {
-                                      final review = state.reviews[index];
-                                      return Padding(
-                                        padding: const EdgeInsets.symmetric(vertical: 8.0),
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Row(
-                                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                              children: [
-                                                Text(review.userName, style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo')),
-                                                Text(review.date, style: const TextStyle(color: Colors.grey, fontSize: 12, fontFamily: 'Cairo')),
-                                              ],
-                                            ),
-                                            const SizedBox(height: 4),
-                                            _buildStars(review.rating, size: 14),
-                                            const SizedBox(height: 8),
-                                            Text(review.comment, style: const TextStyle(fontSize: 14, fontFamily: 'Cairo')),
-                                          ],
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            widget.product.localizedName(isArabic),
+                                            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: primaryNavy),
+                                          ),
                                         ),
-                                      );
-                                    },
-                                  );
-                                } else if (state is ReviewsError) {
-                                  return Center(child: Text(state.error, style: const TextStyle(color: Colors.red, fontFamily: 'Cairo')));
-                                }
-                                return const SizedBox.shrink();
-                              },
+                                        const SizedBox(width: 12),
+                                        Text(
+                                          '${context.fmtNum(widget.product.price)} ${context.currency}',
+                                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: brandOrange, fontFamily: 'Cairo'),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    BlocBuilder<ReviewsCubit, ReviewsState>(
+                                      builder: (context, state) {
+                                        double avg = 0.0;
+                                        int count = 0;
+                                        if (state is ReviewsLoaded) {
+                                          avg = state.averageRating;
+                                          count = state.reviews.length;
+                                        }
+                                        return Row(
+                                          children: [
+                                            _buildStars(avg, size: 14),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              count > 0
+                                                  ? (isArabic
+                                                  ? '${context.fmtNum(avg.toStringAsFixed(1))} (${context.fmtNum(count)} مراجعة)'
+                                                  : '${avg.toStringAsFixed(1)} ($count reviews)')
+                                                  : context.tr('بدون مراجعات بعد', 'No reviews yet'),
+                                              style: TextStyle(color: Colors.grey.shade600, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 11),
+                                            ),
+                                          ],
+                                        );
+                                      },
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Builder(
+                                        builder: (context) {
+                                          bool isAvailable = widget.product.stockQuantity > 0;
+
+                                          return Row(
+                                            children: [
+                                              Icon(
+                                                isAvailable ? Icons.check_circle_rounded : Icons.cancel_rounded,
+                                                color: isAvailable ? Colors.green : Colors.red,
+                                                size: 16,
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Text(
+                                                isAvailable
+                                                    ? context.tr('متوفر في المخزن', 'In Stock')
+                                                    : context.tr('نفذت الكمية', 'Out of Stock'),
+                                                style: TextStyle(
+                                                    color: isAvailable ? Colors.green : Colors.red,
+                                                    fontWeight: FontWeight.bold,
+                                                    fontFamily: 'Cairo',
+                                                    fontSize: 12
+                                                ),
+                                              ),
+                                            ],
+                                          );
+                                        }
+                                    ),
+                                    const Divider(height: 16),
+                                    if (widget.product.variations.isNotEmpty) ...[
+                                      Text(
+                                        context.tr('الخيارات المتاحة:', 'Available Options:'),
+                                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: primaryNavy),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 6,
+                                        children: widget.product.variations.map((variation) {
+                                          final isSelected = _selectedVariation == variation;
+                                          return GestureDetector(
+                                            onTap: () {
+                                              setState(() {
+                                                _selectedVariation = variation;
+                                              });
+                                            },
+                                            child: AnimatedContainer(
+                                              duration: const Duration(milliseconds: 200),
+                                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                              decoration: BoxDecoration(
+                                                color: isSelected ? brandOrange : Colors.white,
+                                                borderRadius: BorderRadius.circular(8),
+                                                border: Border.all(color: isSelected ? brandOrange : Colors.grey.shade300),
+                                              ),
+                                              child: Text(
+                                                variation,
+                                                style: TextStyle(
+                                                    color: isSelected ? Colors.white : Colors.black87,
+                                                    fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                                    fontFamily: 'Cairo',
+                                                    fontSize: 12
+                                                ),
+                                              ),
+                                            ),
+                                          );
+                                        }).toList(),
+                                      ),
+                                      const Divider(height: 16),
+                                    ],
+                                    Text(
+                                      context.tr('الوصف:', 'Description:'),
+                                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: primaryNavy),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      _getProductDescription(isArabic),
+                                      style: const TextStyle(fontSize: 13, color: Colors.black87, height: 1.4, fontFamily: 'Cairo'),
+                                    ),
+                                    const Divider(height: 20),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          context.tr('آراء العملاء (المراجعات)', 'Customer Reviews'),
+                                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: primaryNavy),
+                                        ),
+                                        TextButton.icon(
+                                          onPressed: () => _showAddReviewDialog(context, reviewsCubit),
+                                          icon: Icon(Icons.star_rate_rounded, size: 16, color: brandOrange),
+                                          label: Text(
+                                            context.tr('أضف تقييمك', 'Add Review'),
+                                            style: TextStyle(fontWeight: FontWeight.bold, color: brandOrange, fontFamily: 'Cairo', fontSize: 12),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ],
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  );
+                },
               ),
               bottomNavigationBar: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-                decoration: const BoxDecoration(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
                   color: Colors.white,
-                  boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 10, offset: Offset(0, -5))],
+                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10, offset: const Offset(0, -5))],
                 ),
                 child: SizedBox(
-                  height: 55,
+                  height: 50,
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF00D4FF),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                      backgroundColor: widget.product.stockQuantity > 0 ? brandOrange : Colors.grey.shade400,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
                     onPressed: () {
+                      final bool ar = context.isArabicRead;
+                      if (widget.product.stockQuantity <= 0) {
+                        HapticFeedback.heavyImpact();
+                        _showCenterDialog(
+                          ar ? 'نفذت الكمية' : 'Out of Stock',
+                          ar
+                              ? 'عذراً، هذا المنتج غير متوفر في المخزون حالياً ولا يمكن إضافته إلى السلة.'
+                              : 'Sorry, this product is currently out of stock and cannot be added to the cart.',
+                          isSuccess: false,
+                        );
+                        return;
+                      }
+
                       final String finalName = _selectedVariation != null
                           ? '${widget.product.name} ($_selectedVariation)'
                           : widget.product.name;
+                      final String finalNameAr = widget.product.nameAr.trim().isNotEmpty
+                          ? (_selectedVariation != null ? '${widget.product.nameAr} ($_selectedVariation)' : widget.product.nameAr)
+                          : '';
+                      final String finalNameEn = widget.product.nameEn.trim().isNotEmpty
+                          ? (_selectedVariation != null ? '${widget.product.nameEn} ($_selectedVariation)' : widget.product.nameEn)
+                          : '';
 
                       final productToAdd = ProductModel(
                         id: widget.product.id,
                         name: finalName,
+                        nameAr: finalNameAr,
+                        nameEn: finalNameEn,
                         description: widget.product.description,
+                        descriptionAr: widget.product.descriptionAr,
+                        descriptionEn: widget.product.descriptionEn,
                         price: widget.product.price,
                         imageUrl: widget.product.imageUrl,
                         images: widget.product.images,
@@ -472,19 +688,49 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                         batches: widget.product.batches,
                       );
 
-                      getIt<CartCubit>().addToCart(productToAdd);
+                      final cartCubit = getIt<CartCubit>();
 
-                      final optionText = _selectedVariation != null ? '($_selectedVariation) ' : '';
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('تم إضافة ${widget.product.name} $optionTextللسلة بنجاح!', style: const TextStyle(fontFamily: 'Cairo')),
-                          backgroundColor: Colors.green,
-                          duration: const Duration(seconds: 2),
-                          behavior: SnackBarBehavior.floating,
-                        ),
+                      // 🔍 فحص الكمية الحالية في السلة قبل الإضافة
+                      final currentQtyInCart = cartCubit.getQuantity(productToAdd);
+
+                      if (currentQtyInCart >= widget.product.stockQuantity) {
+                        HapticFeedback.heavyImpact();
+                        _showCenterDialog(
+                          ar ? 'تنبيه للمخزون' : 'Stock Alert',
+                          ar
+                              ? 'عذراً، أقصى كمية متوفرة في المخزن هي ${AppLanguageHelper.formatNumbers(widget.product.stockQuantity.toString(), true)} فقط وقد وصلت إليها بالفعل.'
+                              : 'Sorry, the maximum available stock is ${widget.product.stockQuantity} and you have already reached it.',
+                          isSuccess: false,
+                        );
+                        return;
+                      }
+
+                      // لو متاح، أضف للسلة وأظهر رسالة النجاح الحقيقية
+                      cartCubit.addToCart(productToAdd);
+
+                      _showCenterDialog(
+                        ar ? 'تمت الإضافة بنجاح' : 'Added Successfully',
+                        ar ? 'تم إضافة المنتج إلى السلة بنجاح 🛒' : 'Product added to cart successfully 🛒',
+                        isSuccess: true,
                       );
                     },
-                    child: const Text('أضف للسلة', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white, fontFamily: 'Cairo')),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          widget.product.stockQuantity > 0 ? Icons.shopping_cart_checkout_rounded : Icons.block_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          widget.product.stockQuantity > 0
+                              ? context.tr('أضف للسلة', 'Add to Cart')
+                              : context.tr('نفذت الكمية', 'Out of Stock'),
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white, fontFamily: 'Cairo'),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -493,5 +739,9 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
         },
       ),
     );
+  }
+
+  void _showCenterError(String error) {
+    _showCenterDialog(context.trRead('تنبيه', 'Notice'), error);
   }
 }
