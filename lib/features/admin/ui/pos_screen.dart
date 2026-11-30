@@ -147,7 +147,7 @@ class _PosScreenState extends State<PosScreen> {
               children: [
                 Container(
                   padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(color: primaryNavy.withOpacity(0.05), shape: BoxShape.circle),
+                  decoration: BoxDecoration(color: primaryNavy.withValues(alpha: 0.05), shape: BoxShape.circle),
                   child: Icon(Icons.warning_amber_rounded, color: brandOrange, size: 45),
                 ),
                 const SizedBox(height: 16),
@@ -554,7 +554,7 @@ class _PosScreenState extends State<PosScreen> {
                                   margin: const EdgeInsets.only(bottom: 8),
                                   child: ListTile(
                                     leading: CircleAvatar(
-                                      backgroundColor: primaryNavy.withOpacity(0.05),
+                                      backgroundColor: primaryNavy.withValues(alpha: 0.05),
                                       child: Icon(Icons.person_outline, color: primaryNavy, size: 20),
                                     ),
                                     title: Text(cName, style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14)),
@@ -580,7 +580,7 @@ class _PosScreenState extends State<PosScreen> {
                       const SizedBox(height: 8),
                       ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: primaryNavy.withOpacity(0.05),
+                          backgroundColor: primaryNavy.withValues(alpha: 0.05),
                           foregroundColor: primaryNavy,
                           elevation: 0,
                           minimumSize: const Size(double.infinity, 50),
@@ -814,7 +814,7 @@ class _PosScreenState extends State<PosScreen> {
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
                         color: Colors.white,
-                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 10, offset: const Offset(0, -5))],
+                        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10, offset: const Offset(0, -5))],
                       ),
                       child: ValueListenableBuilder<String>(
                         valueListenable: paymentTypeNotifier,
@@ -1095,7 +1095,7 @@ class _PosScreenState extends State<PosScreen> {
                                           Container(
                                             width: double.infinity,
                                             decoration: BoxDecoration(
-                                              color: primaryNavy.withOpacity(0.05),
+                                              color: primaryNavy.withValues(alpha: 0.05),
                                               borderRadius: BorderRadius.circular(10),
                                             ),
                                             child: imageUrl.isNotEmpty
@@ -1111,7 +1111,7 @@ class _PosScreenState extends State<PosScreen> {
                                                 ),
                                               ),
                                             )
-                                                : Icon(Icons.inventory_2, size: 40, color: primaryNavy.withOpacity(0.3)),
+                                                : Icon(Icons.inventory_2, size: 40, color: primaryNavy.withValues(alpha: 0.3)),
                                           ),
                                           if (qtyInCart > 0)
                                             Padding(
@@ -1199,7 +1199,7 @@ class _PosScreenState extends State<PosScreen> {
                     decoration: BoxDecoration(
                       color: primaryNavy,
                       borderRadius: BorderRadius.circular(12),
-                      boxShadow: [BoxShadow(color: primaryNavy.withOpacity(0.3), blurRadius: 8, offset: const Offset(0, 4))],
+                      boxShadow: [BoxShadow(color: primaryNavy.withValues(alpha: 0.3), blurRadius: 8, offset: const Offset(0, 4))],
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,

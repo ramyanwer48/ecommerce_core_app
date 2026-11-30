@@ -307,9 +307,9 @@ class _InventoryAuditScreenState extends State<InventoryAuditScreen> with Single
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                           decoration: BoxDecoration(
-                            color: diffColor.withOpacity(0.1),
+                            color: diffColor.withValues(alpha: 0.1),
                             borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: diffColor.withOpacity(0.5)),
+                            border: Border.all(color: diffColor.withValues(alpha: 0.5)),
                           ),
                           child: Text(
                             diffText,
@@ -453,15 +453,15 @@ class _InventoryAuditScreenState extends State<InventoryAuditScreen> with Single
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.05),
+        color: color.withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withOpacity(0.3)),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
       ),
       child: Column(
         children: [
           Text(title, style: TextStyle(fontFamily: 'Cairo', fontSize: 10, color: color, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
           const SizedBox(height: 4),
-          Text(value, style: TextStyle(fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.bold, color: color.withOpacity(0.8))),
+          Text(value, style: TextStyle(fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.bold, color: color.withValues(alpha: 0.8))),
         ],
       ),
     );
@@ -862,7 +862,7 @@ class _InventoryAuditScreenState extends State<InventoryAuditScreen> with Single
               decoration: BoxDecoration(
                 color: primaryNavy,
                 borderRadius: BorderRadius.circular(16),
-                boxShadow: [BoxShadow(color: primaryNavy.withOpacity(0.3), blurRadius: 10, offset: const Offset(0, 5))],
+                boxShadow: [BoxShadow(color: primaryNavy.withValues(alpha: 0.3), blurRadius: 10, offset: const Offset(0, 5))],
               ),
               child: Column(
                 children: [

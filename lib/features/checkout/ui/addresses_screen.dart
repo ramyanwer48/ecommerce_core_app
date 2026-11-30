@@ -127,7 +127,7 @@ class AddressesScreen extends StatelessWidget {
                                 elevation: isDefault ? 2 : 0,
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(16),
-                                  side: BorderSide(color: isDefault ? brandOrange.withOpacity(0.8) : Colors.grey.shade300, width: isDefault ? 2 : 1),
+                                  side: BorderSide(color: isDefault ? brandOrange.withValues(alpha: 0.8) : Colors.grey.shade300, width: isDefault ? 2 : 1),
                                 ),
                                 child: InkWell(
                                   onTap: isPickerMode
@@ -140,7 +140,7 @@ class AddressesScreen extends StatelessWidget {
                                   child: Container(
                                     padding: const EdgeInsets.all(16),
                                     decoration: BoxDecoration(
-                                      color: isDefault ? brandOrange.withOpacity(0.03) : Colors.white,
+                                      color: isDefault ? brandOrange.withValues(alpha: 0.03) : Colors.white,
                                       borderRadius: BorderRadius.circular(16),
                                     ),
                                     child: Column(
@@ -153,7 +153,7 @@ class AddressesScreen extends StatelessWidget {
                                               children: [
                                                 Container(
                                                   padding: const EdgeInsets.all(6),
-                                                  decoration: BoxDecoration(color: primaryNavy.withOpacity(0.05), shape: BoxShape.circle),
+                                                  decoration: BoxDecoration(color: primaryNavy.withValues(alpha: 0.05), shape: BoxShape.circle),
                                                   child: Icon(Icons.bookmark, color: primaryNavy, size: 16),
                                                 ),
                                                 const SizedBox(width: 8),
@@ -163,7 +163,7 @@ class AddressesScreen extends StatelessWidget {
                                             if (isDefault)
                                               Container(
                                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                                decoration: BoxDecoration(color: brandOrange.withOpacity(0.1), borderRadius: BorderRadius.circular(8)),
+                                                decoration: BoxDecoration(color: brandOrange.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)),
                                                 child: Row(
                                                   children: [
                                                     Icon(Icons.check_circle, color: brandOrange, size: 14),
@@ -240,7 +240,7 @@ class AddressesScreen extends StatelessWidget {
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 10, offset: const Offset(0, -5))],
+                      boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10, offset: const Offset(0, -5))],
                     ),
                     child: SafeArea(
                       child: ElevatedButton.icon(

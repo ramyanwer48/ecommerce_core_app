@@ -717,7 +717,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                                   }
                                 } else {
                                   if (mounted) {
-                                    ScaffoldMessenger.of(this.context)
+                                    ScaffoldMessenger.of(context)
                                         .showSnackBar(
                                       SnackBar(
                                         content: Text(
@@ -983,7 +983,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                           } catch (e) {
                             setSheetState(() => isSaving = false);
                             if (mounted) {
-                              ScaffoldMessenger.of(this.context)
+                              ScaffoldMessenger.of(context)
                                   .showSnackBar(
                                 SnackBar(
                                   content: Text(
@@ -1061,7 +1061,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                             Navigator.pop(sheetContext);
                           }
                           if (mounted) {
-                            ScaffoldMessenger.of(this.context)
+                            ScaffoldMessenger.of(context)
                                 .showSnackBar(
                               SnackBar(
                                 content: Text(
@@ -1079,7 +1079,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                         } catch (e) {
                           setSheetState(() => isSaving = false);
                           if (mounted) {
-                            ScaffoldMessenger.of(this.context)
+                            ScaffoldMessenger.of(context)
                                 .showSnackBar(
                               SnackBar(
                                 content: Text(
@@ -1446,12 +1446,12 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(
-                          color: brandOrange.withOpacity(0.5),
+                          color: brandOrange.withValues(alpha: 0.5),
                           width: 2,
                         ),
                         boxShadow: [
                           BoxShadow(
-                            color: brandOrange.withOpacity(0.1),
+                            color: brandOrange.withValues(alpha: 0.1),
                             blurRadius: 15,
                             offset: const Offset(0, 5),
                           ),
@@ -1715,7 +1715,7 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
                       Color badgeBg = isOnline
                           ? Colors.blue.shade50
                           : (isTransfer
-                          ? brandOrange.withOpacity(0.1)
+                          ? brandOrange.withValues(alpha: 0.1)
                           : Colors.teal.shade50);
                       IconData sourceIcon = isOnline
                           ? Icons.language

@@ -516,7 +516,7 @@ class _ShippingCompaniesScreenState extends State<ShippingCompaniesScreen> {
                           ),
                           trailing: Switch(
                             value: isActive,
-                            activeColor: brandOrange,
+                            activeThumbColor: brandOrange,
                             onChanged: (val) {
                               _firestore.collection('couriers').doc(docId).update({'isActive': val});
                             },

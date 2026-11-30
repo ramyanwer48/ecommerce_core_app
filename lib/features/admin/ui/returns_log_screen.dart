@@ -149,7 +149,7 @@ class _ReturnsLogScreenState extends State<ReturnsLogScreen> {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: isApproved ? Colors.green.shade300 : Colors.red.shade300, width: 1.2),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 8, offset: const Offset(0, 3)),
+          BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 8, offset: const Offset(0, 3)),
         ],
       ),
       child: Padding(

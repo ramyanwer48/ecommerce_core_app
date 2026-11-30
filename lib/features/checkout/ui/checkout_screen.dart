@@ -68,21 +68,41 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   Future<void> _fetchCashbackData() async {
     try {
       final firestore = FirebaseFirestore.instance;
-      final settingsDoc = await firestore.collection('settings').doc('loyalty_settings').get();
+      bool isCashbackEnabled = _isCashbackEnabled;
+      double cashbackPercentage = _cashbackPercentage;
+      double maxCashbackPerOrder = _maxCashbackPerOrder;
+      double minOrderForCashback = _minOrderForCashback;
+      int minCompletedOrdersRequired = _minCompletedOrdersRequired;
+      double userCashbackBalance = _userCashbackBalance;
+      int userCompletedOrdersCount = _userCompletedOrdersCount;
+
+      final settingsDoc = await firestore
+          .collection('settings')
+          .doc('loyalty_settings')
+          .get();
       if (settingsDoc.exists && settingsDoc.data() != null) {
         final s = settingsDoc.data()!;
-        _isCashbackEnabled = s['isCashbackEnabled'] ?? true;
-        _cashbackPercentage = double.tryParse((s['cashbackPercentage'] ?? 3.0).toString()) ?? 3.0;
-        _maxCashbackPerOrder = double.tryParse((s['maxCashbackPerOrder'] ?? 150.0).toString()) ?? 150.0;
-        _minOrderForCashback = double.tryParse((s['minOrderForCashback'] ?? 500.0).toString()) ?? 500.0;
-        _minCompletedOrdersRequired = int.tryParse((s['minCompletedOrdersRequired'] ?? 0).toString()) ?? 0;
+        isCashbackEnabled = s['isCashbackEnabled'] ?? true;
+        cashbackPercentage =
+            double.tryParse((s['cashbackPercentage'] ?? 3.0).toString()) ?? 3.0;
+        maxCashbackPerOrder =
+            double.tryParse((s['maxCashbackPerOrder'] ?? 150.0).toString()) ??
+                150.0;
+        minOrderForCashback =
+            double.tryParse((s['minOrderForCashback'] ?? 500.0).toString()) ??
+                500.0;
+        minCompletedOrdersRequired =
+            int.tryParse((s['minCompletedOrdersRequired'] ?? 0).toString()) ??
+                0;
       }
 
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid != null && uid.isNotEmpty) {
         final userDoc = await firestore.collection('users').doc(uid).get();
         if (userDoc.exists && userDoc.data() != null) {
-          _userCashbackBalance = double.tryParse((userDoc.data()!['cashbackBalance'] ?? 0).toString()) ?? 0.0;
+          userCashbackBalance =
+              double.tryParse((userDoc.data()!['cashbackBalance'] ?? 0).toString()) ??
+                  0.0;
         }
 
         final ordersSnap = await firestore
@@ -91,24 +111,39 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             .get();
 
         int completedCount = 0;
-        for (var doc in ordersSnap.docs) {
+        for (final doc in ordersSnap.docs) {
           final st = (doc.data()['status'] ?? '').toString().toLowerCase();
           if (st == 'delivered' || st == 'completed' || st == 'تم التسليم') {
             completedCount++;
           }
         }
-        _userCompletedOrdersCount = completedCount;
+        userCompletedOrdersCount = completedCount;
       }
 
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      setState(() {
+        _isCashbackEnabled = isCashbackEnabled;
+        _cashbackPercentage = cashbackPercentage;
+        _maxCashbackPerOrder = maxCashbackPerOrder;
+        _minOrderForCashback = minOrderForCashback;
+        _minCompletedOrdersRequired = minCompletedOrdersRequired;
+        _userCashbackBalance = userCashbackBalance;
+        _userCompletedOrdersCount = userCompletedOrdersCount;
+      });
     } catch (_) {}
   }
 
   Future<void> _fetchPaymentSettingsFromFirebase() async {
     try {
-      var doc = await FirebaseFirestore.instance.collection('settings').doc('payment_methods').get();
+      final doc = await FirebaseFirestore.instance
+          .collection('settings')
+          .doc('payment_methods')
+          .get();
+
+      if (!mounted) return;
+
       if (doc.exists && doc.data() != null) {
-        var data = doc.data()!;
+        final data = doc.data()!;
         setState(() {
           activeWalletType = data['selectedWallet'] ?? 'orange';
           if (activeWalletType == 'orange') {
@@ -135,7 +170,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     } catch (e) {
       debugPrint("Error fetching dynamic payment settings: $e");
     } finally {
-      if (mounted) setState(() => isLoadingPaymentSettings = false);
+      if (mounted) {
+        setState(() => isLoadingPaymentSettings = false);
+      }
     }
   }
 
@@ -152,9 +189,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
   Future<void> _launchWalletPayment(double amount) async {
     final bool isArabic = context.isArabicRead;
-    final String ussdCode = Uri.encodeComponent('*115*$activeWalletPhone*${amount.toInt()}#');
+    final String ussdCode =
+    Uri.encodeComponent('*115*$activeWalletPhone*${amount.toInt()}#');
     final Uri uri = Uri.parse('tel:$ussdCode');
-    if (await canLaunchUrl(uri)) {
+    final bool canLaunch = await canLaunchUrl(uri);
+    if (!mounted) return;
+
+    if (canLaunch) {
       await launchUrl(uri);
     } else {
       _showCenterDialog(
@@ -169,7 +210,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   Future<void> _launchInstaPay() async {
     final bool isArabic = context.isArabicRead;
     final Uri uri = Uri.parse('https://instapay.eg');
-    if (await canLaunchUrl(uri)) {
+    final bool canLaunch = await canLaunchUrl(uri);
+    if (!mounted) return;
+
+    if (canLaunch) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } else {
       _showCenterDialog(
@@ -189,24 +233,32 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       ),
     );
 
+    if (!mounted) return;
+
     if (selectedAddress != null) {
       setState(() {
         _fullNameController.text = selectedAddress.fullName;
         _phoneController.text = selectedAddress.phone;
-        _addressController.text = '${selectedAddress.city} - ${selectedAddress.streetAddress}';
+        _addressController.text =
+        '${selectedAddress.city} - ${selectedAddress.streetAddress}';
       });
-      if (mounted) {
-        final bool isArabic = context.isArabicRead;
-        _showCenterDialog(
-          isArabic ? 'تنبيه' : 'Notice',
-          isArabic ? 'تم اختيار العنوان بنجاح ✅' : 'Address selected successfully ✅',
-          isSuccess: false,
-        );
-      }
+
+      final bool isArabic = context.isArabicRead;
+      _showCenterDialog(
+        isArabic ? 'تنبيه' : 'Notice',
+        isArabic ? 'تم اختيار العنوان بنجاح ✅' : 'Address selected successfully ✅',
+        isSuccess: false,
+      );
     }
   }
 
-  void _showCenterDialog(String title, String message, {bool isSuccess = false, VoidCallback? onDismiss}) {
+  void _showCenterDialog(
+      String title,
+      String message, {
+        bool isSuccess = false,
+        VoidCallback? onDismiss,
+      }) {
+    if (!mounted) return;
     final bool isArabic = context.isArabicRead;
     showDialog(
       context: context,
@@ -223,22 +275,39 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: isSuccess ? brandOrange.withValues(alpha: 0.1) : primaryNavy.withValues(alpha: 0.1),
+                    color: isSuccess
+                        ? brandOrange.withValues(alpha: 0.1)
+                        : primaryNavy.withValues(alpha: 0.1),
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
-                    isSuccess ? Icons.check_circle_rounded : Icons.info_outline_rounded,
+                    isSuccess
+                        ? Icons.check_circle_rounded
+                        : Icons.info_outline_rounded,
                     color: isSuccess ? brandOrange : primaryNavy,
                     size: 48,
                   ),
                 ),
                 const SizedBox(height: 16),
-                Text(title, style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 20, color: primaryNavy)),
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontFamily: 'Cairo',
+                    fontSize: 20,
+                    color: primaryNavy,
+                  ),
+                ),
                 const SizedBox(height: 8),
                 Text(
                   message,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontFamily: 'Cairo', fontSize: 14, color: Colors.black87, height: 1.5),
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 14,
+                    color: Colors.black87,
+                    height: 1.5,
+                  ),
                 ),
                 const SizedBox(height: 24),
                 SizedBox(
@@ -251,12 +320,19 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: primaryNavy,
                       elevation: 0,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                       padding: const EdgeInsets.symmetric(vertical: 12),
                     ),
                     child: Text(
                       isArabic ? 'حسناً' : 'OK',
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 16),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontFamily: 'Cairo',
+                        fontSize: 16,
+                      ),
                     ),
                   ),
                 ),
@@ -279,7 +355,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         appBar: AppBar(
           title: Text(
             context.tr('إتمام الطلب', 'Checkout'),
-            style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.white),
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              fontFamily: 'Cairo',
+              color: Colors.white,
+            ),
           ),
           centerTitle: true,
           backgroundColor: primaryNavy,
@@ -288,25 +368,35 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           leading: isArabic
               ? null
               : IconButton(
-            icon: const Icon(Icons.chevron_left_rounded, color: Colors.white, size: 28),
+            icon: const Icon(
+              Icons.chevron_left_rounded,
+              color: Colors.white,
+              size: 28,
+            ),
             onPressed: () => Navigator.pop(context),
           ),
           actions: isArabic
               ? [
             IconButton(
-              icon: const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 28),
+              icon: const Icon(
+                Icons.chevron_right_rounded,
+                color: Colors.white,
+                size: 28,
+              ),
               onPressed: () => Navigator.pop(context),
             ),
           ]
               : null,
         ),
         body: BlocConsumer<CheckoutCubit, CheckoutState>(
-          listener: (context, state) async {
+          listener: (context, state) {
             final bool ar = context.isArabicRead;
             if (state is CheckoutCouponApplied) {
               _showCenterDialog(
                 ar ? 'نجاح' : 'Success',
-                ar ? 'تم تفعيل الكوبون بنجاح! 🎉' : 'Coupon applied successfully! 🎉',
+                ar
+                    ? 'تم تفعيل الكوبون بنجاح! 🎉'
+                    : 'Coupon applied successfully! 🎉',
               );
             } else if (state is CheckoutCouponError) {
               _showCenterDialog(ar ? 'تنبيه' : 'Notice', state.error);
@@ -320,14 +410,20 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     ? 'تم تسجيل طلبك وتجهيزه بنجاح 🚀\nسيتم التواصل معك قريباً.'
                     : 'Your order has been placed and is being prepared 🚀\nWe will contact you soon.',
                 isSuccess: true,
-                onDismiss: () => context.pushReplacement(Routes.orders),
+                onDismiss: () {
+                  if (mounted) {
+                    context.pushReplacement(Routes.orders);
+                  }
+                },
               );
             } else if (state is CheckoutOrderError) {
               _showCenterDialog(ar ? 'خطأ' : 'Error', state.error);
             }
 
             if (state is CheckoutWalletError || state is CheckoutPaymobError) {
-              final errorMsg = state is CheckoutPaymobError ? state.error : (state as CheckoutWalletError).error;
+              final errorMsg = state is CheckoutPaymobError
+                  ? state.error
+                  : (state as CheckoutWalletError).error;
               _showCenterDialog(ar ? 'خطأ في الدفع' : 'Payment Error', errorMsg);
             }
           },
@@ -350,17 +446,27 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   : _userCashbackBalance;
             }
 
-            double finalPayableTotal = (baseTotalAfterCoupon - usedCashbackAmount).clamp(0.0, double.infinity);
+            double finalPayableTotal =
+            (baseTotalAfterCoupon - usedCashbackAmount)
+                .clamp(0.0, double.infinity);
 
             // حساب الكاش باك المتوقع ربحه من هذا الطلب
             double earnedCashbackAmount = 0.0;
-            bool isEligibleByOrdersCount = _userCompletedOrdersCount >= _minCompletedOrdersRequired;
-            bool isEligibleByAmount = finalPayableTotal >= _minOrderForCashback;
+            bool isEligibleByOrdersCount =
+                _userCompletedOrdersCount >= _minCompletedOrdersRequired;
+            bool isEligibleByAmount =
+                finalPayableTotal >= _minOrderForCashback;
 
-            if (_isCashbackEnabled && isEligibleByOrdersCount && isEligibleByAmount) {
-              double rawCashback = (finalPayableTotal * _cashbackPercentage) / 100.0;
-              earnedCashbackAmount = rawCashback > _maxCashbackPerOrder ? _maxCashbackPerOrder : rawCashback;
-              earnedCashbackAmount = double.parse(earnedCashbackAmount.toStringAsFixed(1));
+            if (_isCashbackEnabled &&
+                isEligibleByOrdersCount &&
+                isEligibleByAmount) {
+              double rawCashback =
+                  (finalPayableTotal * _cashbackPercentage) / 100.0;
+              earnedCashbackAmount = rawCashback > _maxCashbackPerOrder
+                  ? _maxCashbackPerOrder
+                  : rawCashback;
+              earnedCashbackAmount =
+                  double.parse(earnedCashbackAmount.toStringAsFixed(1));
             }
 
             return Form(
@@ -368,7 +474,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  _buildSectionTitle(context.tr('ملخص الطلب 🧾', 'Order Summary 🧾')),
+                  _buildSectionTitle(
+                    context.tr('ملخص الطلب 🧾', 'Order Summary 🧾'),
+                  ),
                   Card(
                     color: Colors.white,
                     elevation: 0,
@@ -385,11 +493,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             children: [
                               Text(
                                 context.tr('المجموع الفرعي:', 'Subtotal:'),
-                                style: const TextStyle(fontFamily: 'Cairo', color: Colors.black54),
+                                style: const TextStyle(
+                                  fontFamily: 'Cairo',
+                                  color: Colors.black54,
+                                ),
                               ),
                               Text(
                                 '${context.fmtNum(cubit.subTotal.toStringAsFixed(0))} ${context.currency}',
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 15),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontFamily: 'Cairo',
+                                  fontSize: 15,
+                                ),
                               ),
                             ],
                           ),
@@ -400,11 +515,19 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                               children: [
                                 Text(
                                   context.tr('خصم الكوبون:', 'Coupon Discount:'),
-                                  style: const TextStyle(color: Colors.green, fontFamily: 'Cairo'),
+                                  style: const TextStyle(
+                                    color: Colors.green,
+                                    fontFamily: 'Cairo',
+                                  ),
                                 ),
                                 Text(
                                   '- ${context.fmtNum(couponDiscount.toStringAsFixed(0))} ${context.currency}',
-                                  style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green, fontFamily: 'Cairo', fontSize: 15),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.green,
+                                    fontFamily: 'Cairo',
+                                    fontSize: 15,
+                                  ),
                                 ),
                               ],
                             ),
@@ -415,12 +538,23 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text(
-                                  context.tr('خصم رصيد كاش باك الأمانة:', 'Honest CashBack Discount:'),
-                                  style: const TextStyle(color: Colors.teal, fontFamily: 'Cairo'),
+                                  context.tr(
+                                    'خصم رصيد كاش باك الأمانة:',
+                                    'Honest CashBack Discount:',
+                                  ),
+                                  style: const TextStyle(
+                                    color: Colors.teal,
+                                    fontFamily: 'Cairo',
+                                  ),
                                 ),
                                 Text(
                                   '- ${context.fmtNum(usedCashbackAmount.toStringAsFixed(1))} ${context.currency}',
-                                  style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.teal, fontFamily: 'Cairo', fontSize: 15),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.teal,
+                                    fontFamily: 'Cairo',
+                                    fontSize: 15,
+                                  ),
                                 ),
                               ],
                             ),
@@ -434,11 +568,21 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             children: [
                               Text(
                                 context.tr('الإجمالي النهائي:', 'Final Total:'),
-                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Color(0xFF0D1B2A)),
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                  fontFamily: 'Cairo',
+                                  color: Color(0xFF0D1B2A),
+                                ),
                               ),
                               Text(
                                 '${context.fmtNum(finalPayableTotal.toStringAsFixed(0))} ${context.currency}',
-                                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: brandOrange, fontFamily: 'Cairo'),
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: brandOrange,
+                                  fontFamily: 'Cairo',
+                                ),
                               ),
                             ],
                           ),
@@ -448,18 +592,26 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   ),
 
                   // 🌟 بطاقة كاش باك الأمانة (Honest CashBack)
-                  if (_isCashbackEnabled && (earnedCashbackAmount > 0 || _userCashbackBalance > 0 || (isEligibleByOrdersCount && !isEligibleByAmount))) ...[
+                  if (_isCashbackEnabled &&
+                      (earnedCashbackAmount > 0 ||
+                          _userCashbackBalance > 0 ||
+                          (isEligibleByOrdersCount && !isEligibleByAmount))) ...[
                     const SizedBox(height: 14),
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
                           colors: [Colors.green.shade50, Colors.teal.shade50],
-                          begin: isArabic ? Alignment.centerRight : Alignment.centerLeft,
-                          end: isArabic ? Alignment.centerLeft : Alignment.centerRight,
+                          begin: isArabic
+                              ? Alignment.centerRight
+                              : Alignment.centerLeft,
+                          end: isArabic
+                              ? Alignment.centerLeft
+                              : Alignment.centerRight,
                         ),
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: Colors.green.shade400, width: 1.5),
+                        border:
+                        Border.all(color: Colors.green.shade400, width: 1.5),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -468,8 +620,15 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             children: [
                               Container(
                                 padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(color: Colors.green.shade600, shape: BoxShape.circle),
-                                child: const Icon(Icons.verified_rounded, color: Colors.white, size: 18),
+                                decoration: BoxDecoration(
+                                  color: Colors.green.shade600,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.verified_rounded,
+                                  color: Colors.white,
+                                  size: 18,
+                                ),
                               ),
                               const SizedBox(width: 10),
                               Expanded(
@@ -477,22 +636,41 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      context.tr('كاش باك الأمانة 💎', 'Honest CashBack 💎'),
-                                      style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0D1B2A)),
+                                      context.tr(
+                                        'كاش باك الأمانة 💎',
+                                        'Honest CashBack 💎',
+                                      ),
+                                      style: const TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 14,
+                                        color: Color(0xFF0D1B2A),
+                                      ),
                                     ),
                                     if (earnedCashbackAmount > 0)
                                       Text(
                                         isArabic
                                             ? 'ستربح ${context.fmtNum(earnedCashbackAmount)} ج.م كاش باك يُضاف لمحفظتك فور استلام الطلب!'
                                             : 'You will earn $earnedCashbackAmount EGP cashback added to your wallet once delivered!',
-                                        style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 12, color: Colors.green.shade800),
+                                        style: TextStyle(
+                                          fontFamily: 'Cairo',
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12,
+                                          color: Colors.green.shade800,
+                                        ),
                                       )
-                                    else if (isEligibleByOrdersCount && !isEligibleByAmount)
+                                    else if (isEligibleByOrdersCount &&
+                                        !isEligibleByAmount)
                                       Text(
                                         isArabic
                                             ? 'أضف منتجات بقيمة ${context.fmtNum((_minOrderForCashback - finalPayableTotal).toStringAsFixed(0))} ج.م لتربح كاش باك ${context.fmtNum(_cashbackPercentage)}% على طلبك!'
                                             : 'Add ${(_minOrderForCashback - finalPayableTotal).toStringAsFixed(0)} EGP more to earn $_cashbackPercentage% cashback on your order!',
-                                        style: TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.teal.shade800, fontWeight: FontWeight.bold),
+                                        style: TextStyle(
+                                          fontFamily: 'Cairo',
+                                          fontSize: 12,
+                                          color: Colors.teal.shade800,
+                                          fontWeight: FontWeight.bold,
+                                        ),
                                       ),
                                   ],
                                 ),
@@ -509,13 +687,20 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                     isArabic
                                         ? 'استخدام رصيد محفظتك المتاح (${context.fmtNum(_userCashbackBalance.toStringAsFixed(1))} ج.م)'
                                         : 'Use available wallet balance (${_userCashbackBalance.toStringAsFixed(1)} EGP)',
-                                    style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF0D1B2A)),
+                                    style: const TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12.5,
+                                      color: Color(0xFF0D1B2A),
+                                    ),
                                   ),
                                 ),
                                 Switch(
                                   value: _useAvailableCashback,
                                   activeThumbColor: Colors.green.shade700,
-                                  onChanged: (val) => setState(() => _useAvailableCashback = val),
+                                  onChanged: (val) => setState(
+                                        () => _useAvailableCashback = val,
+                                  ),
                                 ),
                               ],
                             ),
@@ -526,7 +711,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   ],
                   const SizedBox(height: 20),
 
-                  _buildSectionTitle(context.tr('كوبون الخصم 🎁', 'Promo Code 🎁')),
+                  _buildSectionTitle(
+                    context.tr('كوبون الخصم 🎁', 'Promo Code 🎁'),
+                  ),
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
@@ -540,13 +727,34 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           child: TextFormField(
                             controller: _couponController,
                             decoration: InputDecoration(
-                              hintText: context.tr('أدخل كود الخصم...', 'Enter promo code...'),
-                              hintStyle: const TextStyle(color: Colors.grey, fontSize: 13, fontFamily: 'Cairo'),
+                              hintText: context.tr(
+                                'أدخل كود الخصم...',
+                                'Enter promo code...',
+                              ),
+                              hintStyle: const TextStyle(
+                                color: Colors.grey,
+                                fontSize: 13,
+                                fontFamily: 'Cairo',
+                              ),
                               filled: true,
                               fillColor: Colors.grey.shade50,
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: brandOrange.withValues(alpha: 0.5))),
-                              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: brandOrange, width: 1.5)),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 14,
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(
+                                  color: brandOrange.withValues(alpha: 0.5),
+                                ),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(
+                                  color: brandOrange,
+                                  width: 1.5,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -554,8 +762,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         ElevatedButton(
                           style: ElevatedButton.styleFrom(
                             backgroundColor: brandOrange,
-                            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 14,
+                              horizontal: 20,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
                             elevation: 0,
                           ),
                           onPressed: state is CheckoutCouponLoading
@@ -568,7 +781,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           },
                           child: Text(
                             context.tr('تفعيل', 'Apply'),
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontFamily: 'Cairo',
+                            ),
                           ),
                         ),
                       ],
@@ -579,16 +796,27 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      _buildSectionTitle(context.tr('بيانات التوصيل 🚚', 'Delivery Details 🚚')),
+                      _buildSectionTitle(
+                        context.tr('بيانات التوصيل 🚚', 'Delivery Details 🚚'),
+                      ),
                       TextButton.icon(
                         onPressed: () {
                           HapticFeedback.lightImpact();
                           _openAddressPicker();
                         },
-                        icon: Icon(Icons.bookmark_border, size: 18, color: brandOrange),
+                        icon: Icon(
+                          Icons.bookmark_border,
+                          size: 18,
+                          color: brandOrange,
+                        ),
                         label: Text(
                           context.tr('اختيار من عناويني', 'Saved Addresses'),
-                          style: TextStyle(color: brandOrange, fontSize: 13, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                          style: TextStyle(
+                            color: brandOrange,
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            fontFamily: 'Cairo',
+                          ),
                         ),
                       ),
                     ],
@@ -607,14 +835,35 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           TextFormField(
                             controller: _fullNameController,
                             decoration: InputDecoration(
-                              labelText: context.tr('اسم المستلم الكامل', 'Recipient Full Name'),
-                              labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
-                              prefixIcon: Icon(Icons.person_outline, color: brandOrange),
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: brandOrange, width: 1.5)),
+                              labelText: context.tr(
+                                'اسم المستلم الكامل',
+                                'Recipient Full Name',
+                              ),
+                              labelStyle: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 13,
+                              ),
+                              prefixIcon: Icon(
+                                Icons.person_outline,
+                                color: brandOrange,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(
+                                  color: brandOrange,
+                                  width: 1.5,
+                                ),
+                              ),
                             ),
-                            validator: (value) => value!.isEmpty
-                                ? context.trRead('برجاء إدخال اسم المستلم', 'Please enter recipient name')
+                            validator: (value) =>
+                            (value == null || value.isEmpty)
+                                ? context.trRead(
+                              'برجاء إدخال اسم المستلم',
+                              'Please enter recipient name',
+                            )
                                 : null,
                           ),
                           const SizedBox(height: 14),
@@ -622,14 +871,35 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             controller: _phoneController,
                             keyboardType: TextInputType.phone,
                             decoration: InputDecoration(
-                              labelText: context.tr('رقم الهاتف للتواصل', 'Contact Phone Number'),
-                              labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
-                              prefixIcon: Icon(Icons.phone_outlined, color: brandOrange),
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: brandOrange, width: 1.5)),
+                              labelText: context.tr(
+                                'رقم الهاتف للتواصل',
+                                'Contact Phone Number',
+                              ),
+                              labelStyle: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 13,
+                              ),
+                              prefixIcon: Icon(
+                                Icons.phone_outlined,
+                                color: brandOrange,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(
+                                  color: brandOrange,
+                                  width: 1.5,
+                                ),
+                              ),
                             ),
-                            validator: (value) => value!.isEmpty
-                                ? context.trRead('برجاء إدخال رقم الهاتف', 'Please enter phone number')
+                            validator: (value) =>
+                            (value == null || value.isEmpty)
+                                ? context.trRead(
+                              'برجاء إدخال رقم الهاتف',
+                              'Please enter phone number',
+                            )
                                 : null,
                           ),
                           const SizedBox(height: 14),
@@ -641,13 +911,31 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                 'عنوان التوصيل بالتفصيل (المدينة، الشارع، رقم العمارة)',
                                 'Detailed Delivery Address (City, Street, Building)',
                               ),
-                              labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 12),
-                              prefixIcon: Icon(Icons.location_on_outlined, color: brandOrange),
-                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: brandOrange, width: 1.5)),
+                              labelStyle: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 12,
+                              ),
+                              prefixIcon: Icon(
+                                Icons.location_on_outlined,
+                                color: brandOrange,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(
+                                  color: brandOrange,
+                                  width: 1.5,
+                                ),
+                              ),
                             ),
-                            validator: (value) => value!.isEmpty
-                                ? context.trRead('برجاء إدخال العنوان', 'Please enter delivery address')
+                            validator: (value) =>
+                            (value == null || value.isEmpty)
+                                ? context.trRead(
+                              'برجاء إدخال العنوان',
+                              'Please enter delivery address',
+                            )
                                 : null,
                           ),
                         ],
@@ -656,7 +944,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   ),
                   const SizedBox(height: 20),
 
-                  _buildSectionTitle(context.tr('طريقة الدفع 💳', 'Payment Method 💳')),
+                  _buildSectionTitle(
+                    context.tr('طريقة الدفع 💳', 'Payment Method 💳'),
+                  ),
                   Card(
                     color: Colors.white,
                     elevation: 0,
@@ -668,19 +958,31 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       children: [
                         RadioListTile<String>(
                           title: Text(
-                            context.tr('الدفع عند الاستلام (كاش)', 'Cash on Delivery'),
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14),
+                            context.tr(
+                              'الدفع عند الاستلام (كاش)',
+                              'Cash on Delivery',
+                            ),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontFamily: 'Cairo',
+                              fontSize: 14,
+                            ),
                           ),
                           value: 'cash',
                           groupValue: _selectedPaymentMethod,
                           activeColor: brandOrange,
-                          onChanged: (value) => setState(() => _selectedPaymentMethod = value!),
+                          onChanged: (value) =>
+                              setState(() => _selectedPaymentMethod = value!),
                         ),
                         const Divider(height: 1, color: Color(0xFFEEEEEE)),
                         RadioListTile<String>(
                           title: Text(
                             context.tr('المحفظة الإلكترونية', 'E-Wallet'),
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontFamily: 'Cairo',
+                              fontSize: 14,
+                            ),
                           ),
                           value: 'wallet_cash',
                           groupValue: _selectedPaymentMethod,
@@ -692,7 +994,14 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         ),
                         const Divider(height: 1, color: Color(0xFFEEEEEE)),
                         RadioListTile<String>(
-                          title: const Text('InstaPay', style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14)),
+                          title: const Text(
+                            'InstaPay',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontFamily: 'Cairo',
+                              fontSize: 14,
+                            ),
+                          ),
                           value: 'instapay',
                           groupValue: _selectedPaymentMethod,
                           activeColor: brandOrange,
@@ -701,7 +1010,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             _launchInstaPay();
                           },
                         ),
-
                         if (_selectedPaymentMethod == 'wallet_cash') ...[
                           Container(
                             padding: const EdgeInsets.all(16),
@@ -709,63 +1017,102 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             decoration: BoxDecoration(
                               color: brandOrange.withValues(alpha: 0.08),
                               borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: brandOrange.withValues(alpha: 0.3)),
+                              border: Border.all(
+                                color: brandOrange.withValues(alpha: 0.3),
+                              ),
                             ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.center,
                               children: [
                                 Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  mainAxisAlignment:
+                                  MainAxisAlignment.spaceBetween,
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        context.tr('امسح الـ QR أو حول على الرقم:', 'Scan QR or transfer to:'),
-                                        style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0D1B2A)),
+                                        context.tr(
+                                          'امسح الـ QR أو حول على الرقم:',
+                                          'Scan QR or transfer to:',
+                                        ),
+                                        style: const TextStyle(
+                                          fontFamily: 'Cairo',
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12,
+                                          color: Color(0xFF0D1B2A),
+                                        ),
                                       ),
                                     ),
                                     TextButton.icon(
-                                      onPressed: () => _launchWalletPayment(finalPayableTotal),
-                                      icon: const Icon(Icons.phone_android, size: 14),
+                                      onPressed: () =>
+                                          _launchWalletPayment(finalPayableTotal),
+                                      icon: const Icon(
+                                        Icons.phone_android,
+                                        size: 14,
+                                      ),
                                       label: Text(
                                         context.tr('دفع سريع', 'Quick Pay'),
-                                        style: const TextStyle(fontFamily: 'Cairo', fontSize: 11),
+                                        style: const TextStyle(
+                                          fontFamily: 'Cairo',
+                                          fontSize: 11,
+                                        ),
                                       ),
                                     ),
                                   ],
                                 ),
                                 const SizedBox(height: 10),
-                                if (activeWalletQrUrl != null && activeWalletQrUrl!.isNotEmpty)
+                                if (activeWalletQrUrl != null &&
+                                    activeWalletQrUrl!.isNotEmpty)
                                   Container(
                                     width: 140,
                                     height: 140,
                                     decoration: BoxDecoration(
                                       color: Colors.white,
                                       borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(color: Colors.grey.shade300),
+                                      border: Border.all(
+                                        color: Colors.grey.shade300,
+                                      ),
                                     ),
                                     child: ClipRRect(
                                       borderRadius: BorderRadius.circular(12),
-                                      child: Image.network(activeWalletQrUrl!, fit: BoxFit.cover),
+                                      child: Image.network(
+                                        activeWalletQrUrl!,
+                                        fit: BoxFit.cover,
+                                      ),
                                     ),
                                   ),
                                 const SizedBox(height: 8),
                                 SelectableText(
                                   activeWalletPhone,
-                                  style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16, color: brandOrange),
+                                  style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 16,
+                                    color: brandOrange,
+                                  ),
                                 ),
                                 const SizedBox(height: 12),
                                 TextFormField(
                                   controller: _walletPhoneController,
                                   keyboardType: TextInputType.phone,
                                   decoration: InputDecoration(
-                                    labelText: context.tr('رقم محفظتك المحول منها', 'Your sender wallet number'),
-                                    labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 12),
+                                    labelText: context.tr(
+                                      'رقم محفظتك المحول منها',
+                                      'Your sender wallet number',
+                                    ),
+                                    labelStyle: const TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 12,
+                                    ),
                                     filled: true,
                                     fillColor: Colors.white,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
                                   ),
                                   validator: (value) {
-                                    if (_selectedPaymentMethod == 'wallet_cash' && (value == null || value.isEmpty)) {
+                                    if (_selectedPaymentMethod ==
+                                        'wallet_cash' &&
+                                        (value == null || value.isEmpty)) {
                                       return context.trRead(
                                         'برجاء إدخال رقم محفظتك للتحقق',
                                         'Please enter your wallet number for verification',
@@ -778,7 +1125,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             ),
                           ),
                         ],
-
                         if (_selectedPaymentMethod == 'instapay') ...[
                           Container(
                             padding: const EdgeInsets.all(16),
@@ -786,49 +1132,77 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             decoration: BoxDecoration(
                               color: primaryNavy.withValues(alpha: 0.05),
                               borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: primaryNavy.withValues(alpha: 0.2)),
+                              border: Border.all(
+                                color: primaryNavy.withValues(alpha: 0.2),
+                              ),
                             ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.center,
                               children: [
                                 Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  mainAxisAlignment:
+                                  MainAxisAlignment.spaceBetween,
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        context.tr('امسح الـ QR للتحويل الفوري:', 'Scan QR for instant transfer:'),
-                                        style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0D1B2A)),
+                                        context.tr(
+                                          'امسح الـ QR للتحويل الفوري:',
+                                          'Scan QR for instant transfer:',
+                                        ),
+                                        style: const TextStyle(
+                                          fontFamily: 'Cairo',
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12,
+                                          color: Color(0xFF0D1B2A),
+                                        ),
                                       ),
                                     ),
                                     TextButton.icon(
                                       onPressed: _launchInstaPay,
                                       icon: const Icon(Icons.bolt, size: 14),
                                       label: Text(
-                                        context.tr('فتح InstaPay', 'Open InstaPay'),
-                                        style: const TextStyle(fontFamily: 'Cairo', fontSize: 11),
+                                        context.tr(
+                                          'فتح InstaPay',
+                                          'Open InstaPay',
+                                        ),
+                                        style: const TextStyle(
+                                          fontFamily: 'Cairo',
+                                          fontSize: 11,
+                                        ),
                                       ),
                                     ),
                                   ],
                                 ),
                                 const SizedBox(height: 10),
-                                if (activeInstaQrUrl != null && activeInstaQrUrl!.isNotEmpty)
+                                if (activeInstaQrUrl != null &&
+                                    activeInstaQrUrl!.isNotEmpty)
                                   Container(
                                     width: 140,
                                     height: 140,
                                     decoration: BoxDecoration(
                                       color: Colors.white,
                                       borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(color: Colors.grey.shade300),
+                                      border: Border.all(
+                                        color: Colors.grey.shade300,
+                                      ),
                                     ),
                                     child: ClipRRect(
                                       borderRadius: BorderRadius.circular(12),
-                                      child: Image.network(activeInstaQrUrl!, fit: BoxFit.cover),
+                                      child: Image.network(
+                                        activeInstaQrUrl!,
+                                        fit: BoxFit.cover,
+                                      ),
                                     ),
                                   ),
                                 const SizedBox(height: 8),
                                 SelectableText(
                                   activeInstaVpa,
-                                  style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 15, color: primaryNavy),
+                                  style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 15,
+                                    color: primaryNavy,
+                                  ),
                                 ),
                                 const SizedBox(height: 12),
                                 TextFormField(
@@ -838,13 +1212,19 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                       'رقم مرجع التحويل (Transaction ID / Ref)',
                                       'Transfer Reference (Transaction ID / Ref)',
                                     ),
-                                    labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 12),
+                                    labelStyle: const TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 12,
+                                    ),
                                     filled: true,
                                     fillColor: Colors.white,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
                                   ),
                                   validator: (value) {
-                                    if (_selectedPaymentMethod == 'instapay' && (value == null || value.isEmpty)) {
+                                    if (_selectedPaymentMethod == 'instapay' &&
+                                        (value == null || value.isEmpty)) {
                                       return context.trRead(
                                         'برجاء إدخال رقم مرجع التحويل',
                                         'Please enter the transfer reference number',
@@ -864,31 +1244,44 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
                   Builder(
                     builder: (context) {
-                      bool isLoading = state is CheckoutOrderLoading || state is CheckoutPaymobLoading || state is CheckoutWalletLoading;
+                      bool isLoading = state is CheckoutOrderLoading ||
+                          state is CheckoutPaymobLoading ||
+                          state is CheckoutWalletLoading;
 
                       return ElevatedButton(
                         style: ElevatedButton.styleFrom(
                           backgroundColor: brandOrange,
                           minimumSize: const Size(double.infinity, 54),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                           elevation: 0,
                         ),
-                        onPressed: isLoading ? null : () {
+                        onPressed: isLoading
+                            ? null
+                            : () {
                           HapticFeedback.heavyImpact();
                           if (_formKey.currentState!.validate()) {
                             String paymentDesc = 'Cash';
                             if (_selectedPaymentMethod == 'wallet_cash') {
-                              paymentDesc = 'المحفظة الإلكترونية (${_walletPhoneController.text.trim()})';
-                            } else if (_selectedPaymentMethod == 'instapay') {
-                              paymentDesc = 'InstaPay (Ref: ${_instapayRefController.text.trim()})';
+                              paymentDesc =
+                              'المحفظة الإلكترونية (${_walletPhoneController.text.trim()})';
+                            } else if (_selectedPaymentMethod ==
+                                'instapay') {
+                              paymentDesc =
+                              'InstaPay (Ref: ${_instapayRefController.text.trim()})';
                             }
 
                             cubit.placeOrder(
-                              userId: FirebaseAuth.instance.currentUser?.uid ?? 'guest',
-                              cartItems: getIt<CartCubit>().cartItemsAsMap,
+                              userId:
+                              FirebaseAuth.instance.currentUser?.uid ??
+                                  'guest',
+                              cartItems:
+                              getIt<CartCubit>().cartItemsAsMap,
                               totalSellingAmount: finalPayableTotal,
                               shippingAddress: {
-                                'fullName': _fullNameController.text.trim(),
+                                'fullName':
+                                _fullNameController.text.trim(),
                                 'address': _addressController.text.trim(),
                                 'phone': _phoneController.text.trim(),
                               },
@@ -899,10 +1292,25 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           }
                         },
                         child: isLoading
-                            ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
+                            ? const SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2.5,
+                          ),
+                        )
                             : Text(
-                          context.tr('تأكيد الطلب الآن', 'Confirm Order Now'),
-                          style: const TextStyle(fontSize: 16, color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                          context.tr(
+                            'تأكيد الطلب الآن',
+                            'Confirm Order Now',
+                          ),
+                          style: const TextStyle(
+                            fontSize: 16,
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontFamily: 'Cairo',
+                          ),
                         ),
                       );
                     },
@@ -920,7 +1328,15 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   Widget _buildSectionTitle(String title) {
     return Padding(
       padding: const EdgeInsetsDirectional.only(bottom: 8.0, start: 4.0),
-      child: Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: primaryNavy, fontFamily: 'Cairo')),
+      child: Text(
+        title,
+        style: TextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.bold,
+          color: primaryNavy,
+          fontFamily: 'Cairo',
+        ),
+      ),
     );
   }
 }

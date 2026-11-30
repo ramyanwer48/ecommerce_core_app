@@ -7,14 +7,11 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shimmer/shimmer.dart';
 
 import '../../../core/routing/routes.dart';
-import '../../../core/widgets/custom_bottom_sheet.dart';
 import '../../../core/localization/locale_cubit.dart';
 import '../logic/home_cubit.dart';
 import '../logic/home_state.dart';
-import 'product_shimmer.dart';
 import '../logic/favorites/favorites_cubit.dart';
 import '../logic/favorites/favorites_state.dart';
-import '../data/models/category_model.dart';
 import '../../cart/logic/cart_cubit.dart';
 import '../../cart/logic/cart_state.dart';
 import '../../ai_assistant/ui/naaseh_sheet.dart';
@@ -297,7 +294,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   borderRadius: BorderRadius.circular(12),
                   boxShadow: [
                     BoxShadow(
-                      color: primaryNavy.withOpacity(0.3),
+                      color: primaryNavy.withValues(alpha: 0.3),
                       blurRadius: 4,
                       offset: const Offset(0, 2),
                     ),
@@ -1232,7 +1229,7 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                         style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: Colors.grey.shade800),
                       ),
                       contentPadding: EdgeInsets.zero,
-                      activeColor: brandOrange,
+                      activeThumbColor: brandOrange,
                       value: _discountOnly,
                       onChanged: (value) => setState(() => _discountOnly = value),
                     ),

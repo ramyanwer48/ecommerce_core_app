@@ -14,6 +14,9 @@ import '../logic/add_product_cubit.dart';
 import '../logic/add_product_state.dart';
 import 'widgets/google_image_picker_dialog.dart';
 
+typedef StringList = List<String>;
+typedef StringFuture = Future<String>;
+
 class AddProductScreen extends StatefulWidget {
   final Map<String, dynamic>? productData;
 
@@ -50,7 +53,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
   bool _isUpdating = false;
 
   File? _selectedImage;
-  List<File> _extraImages = [];
+  final List<File> _extraImages = [];
 
   String? _existingMainImageUrl;
   List<String> _existingExtraImageUrls = [];
@@ -62,23 +65,26 @@ class _AddProductScreenState extends State<AddProductScreen> {
     super.initState();
     if (widget.productData != null) {
       final data = widget.productData!;
-      _nameController.text = data['name'] ?? '';
+      _nameController.text = (data['name'] ?? '').toString();
 
       // تطبيق تنسيق السعر الذكي
-      double price = (data['price'] ?? 0).toDouble();
+      final double price =
+          double.tryParse((data['price'] ?? 0).toString()) ?? 0.0;
       _priceController.text = _formatPrice(price);
 
-      _barcodeController.text = data['barcode'] ?? '';
-      _descController.text = data['description'] ?? '';
-      _variationsController.text = (data['variations'] as List<dynamic>?)?.join(', ') ?? '';
+      _barcodeController.text = (data['barcode'] ?? '').toString();
+      _descController.text = (data['description'] ?? '').toString();
+      _variationsController.text =
+          (data['variations'] as List<dynamic>?)?.join(', ') ?? '';
 
       _inStock = data['isActive'] ?? data['inStock'] ?? true;
-      _selectedMainCategory = data['category'];
-      _selectedSubCategory = data['subCategory'];
+      _selectedMainCategory = data['category']?.toString();
+      _selectedSubCategory = data['subCategory']?.toString();
 
-      _existingMainImageUrl = data['imageUrl'];
+      _existingMainImageUrl = data['imageUrl']?.toString();
 
-      List<dynamic>? dbImages = data['imageUrls'] ?? data['images'];
+      final dynamic rawImages = data['imageUrls'] ?? data['images'];
+      final List<dynamic>? dbImages = rawImages is List ? rawImages : null;
 
       if (dbImages != null && dbImages.isNotEmpty) {
         if (_existingMainImageUrl == null || _existingMainImageUrl!.isEmpty) {
@@ -117,6 +123,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
   // 🌟 رسالة النجاح في منتصف الشاشة بهوية التطبيق
   void _showSuccessCenterDialog(String message) {
+    if (!mounted) return;
     final bool isArabic = context.isArabicRead;
     showDialog(
       context: context,
@@ -124,7 +131,8 @@ class _AddProductScreenState extends State<AddProductScreen> {
       builder: (ctx) => Directionality(
         textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Dialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape:
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           backgroundColor: Colors.white,
           child: Padding(
             padding: const EdgeInsets.all(24.0),
@@ -134,21 +142,35 @@ class _AddProductScreenState extends State<AddProductScreen> {
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: appSecondaryColor.withOpacity(0.15),
+                    color: appSecondaryColor.withValues(alpha: 0.15),
                     shape: BoxShape.circle,
                   ),
-                  child: Icon(Icons.check_circle_rounded, color: appSecondaryColor, size: 60),
+                  child: Icon(
+                    Icons.check_circle_rounded,
+                    color: appSecondaryColor,
+                    size: 60,
+                  ),
                 ),
                 const SizedBox(height: 16),
                 Text(
                   isArabic ? 'تم بنجاح' : 'Success',
-                  style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 22, color: appPrimaryColor),
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 22,
+                    color: appPrimaryColor,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Text(
                   message,
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.bold, color: appPrimaryColor.withOpacity(0.8)),
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: appPrimaryColor.withValues(alpha: 0.8),
+                  ),
                 ),
                 const SizedBox(height: 24),
                 SizedBox(
@@ -156,7 +178,9 @@ class _AddProductScreenState extends State<AddProductScreen> {
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: appPrimaryColor,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       elevation: 0,
                     ),
@@ -166,10 +190,15 @@ class _AddProductScreenState extends State<AddProductScreen> {
                     },
                     child: Text(
                       isArabic ? 'حسناً' : 'OK',
-                      style: const TextStyle(fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
                     ),
                   ),
-                )
+                ),
               ],
             ),
           ),
@@ -180,6 +209,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
   // 🌟 رسالة الخطأ في منتصف الشاشة
   void _showErrorCenterDialog(String message) {
+    if (!mounted) return;
     final bool isArabic = context.isArabicRead;
     showDialog(
       context: context,
@@ -187,7 +217,8 @@ class _AddProductScreenState extends State<AddProductScreen> {
       builder: (ctx) => Directionality(
         textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Dialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape:
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           backgroundColor: Colors.white,
           child: Padding(
             padding: const EdgeInsets.all(24.0),
@@ -197,21 +228,35 @@ class _AddProductScreenState extends State<AddProductScreen> {
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: Colors.red.withOpacity(0.1),
+                    color: Colors.red.withValues(alpha: 0.1),
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(Icons.error_outline_rounded, color: Colors.red, size: 60),
+                  child: const Icon(
+                    Icons.error_outline_rounded,
+                    color: Colors.red,
+                    size: 60,
+                  ),
                 ),
                 const SizedBox(height: 16),
                 Text(
                   isArabic ? 'تنبيه' : 'Notice',
-                  style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 22, color: appPrimaryColor),
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 22,
+                    color: appPrimaryColor,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Text(
                   message,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontFamily: 'Cairo', fontSize: 15, fontWeight: FontWeight.bold, color: Colors.black87),
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.black87,
+                  ),
                 ),
                 const SizedBox(height: 24),
                 SizedBox(
@@ -220,17 +265,23 @@ class _AddProductScreenState extends State<AddProductScreen> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.grey.shade200,
                       foregroundColor: appPrimaryColor,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       elevation: 0,
                     ),
                     onPressed: () => Navigator.pop(ctx),
                     child: Text(
                       isArabic ? 'إغلاق' : 'Close',
-                      style: const TextStyle(fontFamily: 'Cairo', fontSize: 16, fontWeight: FontWeight.bold),
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
-                )
+                ),
               ],
             ),
           ),
@@ -241,11 +292,12 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
   Future<void> _scanProductBarcode() async {
     FocusManager.instance.primaryFocus?.unfocus();
-    String? res = await Navigator.push<String>(
+    final String? res = await Navigator.push<String>(
       context,
       MaterialPageRoute(builder: (context) => const BarcodeScannerScreen()),
     );
 
+    if (!mounted) return;
     if (res != null && res.isNotEmpty) {
       setState(() {
         _barcodeController.text = res;
@@ -255,6 +307,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
   Future<void> _pickMainImage() async {
     final XFile? image = await _picker.pickImage(source: ImageSource.gallery);
+    if (!mounted) return;
     if (image != null) {
       setState(() {
         _selectedImage = File(image.path);
@@ -263,20 +316,9 @@ class _AddProductScreenState extends State<AddProductScreen> {
     }
   }
 
-  Future<void> _pickExtraImages() async {
-    final List<XFile> images = await _picker.pickMultiImage();
-    if (images.isNotEmpty) {
-      setState(() {
-        for (var img in images) {
-          _extraImages.add(File(img.path));
-        }
-      });
-    }
-  }
-
-  void _onSearchImagePressed() async {
+  Future<void> _onSearchImagePressed() async {
     final bool isArabic = context.isArabicRead;
-    String productName = _nameController.text.trim();
+    final String productName = _nameController.text.trim();
 
     if (productName.isEmpty) {
       _showErrorCenterDialog(
@@ -287,11 +329,13 @@ class _AddProductScreenState extends State<AddProductScreen> {
       return;
     }
 
-    final selectedImageUrls = await showDialog<List<String>>(
+    final selectedImageUrls = await showDialog<StringList>(
       context: context,
       barrierDismissible: false,
       builder: (context) => GoogleImagePickerDialog(productName: productName),
     );
+
+    if (!mounted) return;
 
     if (selectedImageUrls != null && selectedImageUrls.isNotEmpty) {
       setState(() => _isDownloadingGoogleImage = true);
@@ -301,23 +345,32 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
         for (int i = 0; i < selectedImageUrls.length; i++) {
           final response = await http.get(Uri.parse(selectedImageUrls[i]));
-          final file = File('${documentDirectory.path}/google_img_${DateTime.now().millisecondsSinceEpoch}_$i.jpg');
+          final file = File(
+            '${documentDirectory.path}/google_img_${DateTime.now().millisecondsSinceEpoch}_$i.jpg',
+          );
           await file.writeAsBytes(response.bodyBytes);
 
+          if (!mounted) return;
           setState(() {
-            if (i == 0 && _selectedImage == null && _existingMainImageUrl == null) {
+            if (i == 0 &&
+                _selectedImage == null &&
+                _existingMainImageUrl == null) {
               _selectedImage = file;
             } else {
               _extraImages.add(file);
             }
           });
         }
-        setState(() => _isDownloadingGoogleImage = false);
-      } catch (e) {
-        setState(() => _isDownloadingGoogleImage = false);
         if (mounted) {
+          setState(() => _isDownloadingGoogleImage = false);
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(() => _isDownloadingGoogleImage = false);
           _showErrorCenterDialog(
-            isArabic ? 'حدث خطأ أثناء معالجة الصور' : 'An error occurred while processing images',
+            isArabic
+                ? 'حدث خطأ أثناء معالجة الصور'
+                : 'An error occurred while processing images',
           );
         }
       }
@@ -335,7 +388,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
       );
       return;
     }
-    bool hasAnyImage = _selectedImage != null ||
+    final bool hasAnyImage = _selectedImage != null ||
         (_existingMainImageUrl != null && _existingMainImageUrl!.isNotEmpty) ||
         _extraImages.isNotEmpty ||
         _existingExtraImageUrls.isNotEmpty;
@@ -350,18 +403,18 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
     try {
       String? finalMainImageUrl = _existingMainImageUrl;
-      List<String> finalExtraUrls = List.from(_existingExtraImageUrls);
-      List<Future<String>> uploadTasks = [];
+      final List<String> finalExtraUrls = List.from(_existingExtraImageUrls);
+      final List<StringFuture> uploadTasks = [];
 
       if (_selectedImage != null) {
         uploadTasks.add(_uploadImage(_selectedImage!, 'main'));
       }
-      for (var file in _extraImages) {
+      for (final file in _extraImages) {
         uploadTasks.add(_uploadImage(file, 'extra'));
       }
 
       if (uploadTasks.isNotEmpty) {
-        List<String> uploadedUrls = await Future.wait(uploadTasks);
+        final List<String> uploadedUrls = await Future.wait(uploadTasks);
         if (_selectedImage != null) {
           finalMainImageUrl = uploadedUrls.first;
           uploadedUrls.removeAt(0);
@@ -369,10 +422,10 @@ class _AddProductScreenState extends State<AddProductScreen> {
         finalExtraUrls.addAll(uploadedUrls);
       }
 
-      List<String> variationsList = _variationsController.text.isNotEmpty
+      final List<String> variationsList = _variationsController.text.isNotEmpty
           ? _variationsController.text.split(',').map((e) => e.trim()).toList()
           : [];
-      List<String> allImages = [];
+      final List<String> allImages = [];
       if (finalMainImageUrl != null && finalMainImageUrl.isNotEmpty) {
         allImages.add(finalMainImageUrl);
       } else if (finalExtraUrls.isNotEmpty) {
@@ -382,9 +435,12 @@ class _AddProductScreenState extends State<AddProductScreen> {
       }
       allImages.addAll(finalExtraUrls);
 
-      await FirebaseFirestore.instance.collection('products').doc(widget.productData!['id']).update({
+      await FirebaseFirestore.instance
+          .collection('products')
+          .doc(widget.productData!['id'])
+          .update({
         'name': _nameController.text.trim(),
-        'price': double.tryParse(_priceController.text) ?? 0,
+        'price': double.tryParse(_priceController.text.trim()) ?? 0,
         'barcode': _barcodeController.text.trim(),
         'category': _selectedMainCategory,
         'subCategory': _selectedSubCategory,
@@ -398,7 +454,9 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
       if (mounted) {
         _showSuccessCenterDialog(
-          isArabic ? 'تم تحديث بيانات المنتج بنجاح' : 'Product updated successfully',
+          isArabic
+              ? 'تم تحديث بيانات المنتج بنجاح'
+              : 'Product updated successfully',
         );
       }
     } catch (e) {
@@ -420,7 +478,12 @@ class _AddProductScreenState extends State<AddProductScreen> {
     return await ref.getDownloadURL();
   }
 
-  void _showCategorySheet(String title, List<String> items, String? selectedItem, Function(String) onSelect) {
+  void _showCategorySheet(
+      String title,
+      List<String> items,
+      String? selectedItem,
+      Function(String) onSelect,
+      ) {
     final bool isArabic = context.isArabicRead;
     FocusManager.instance.primaryFocus?.unfocus();
     showModalBottomSheet(
@@ -430,7 +493,8 @@ class _AddProductScreenState extends State<AddProductScreen> {
       builder: (ctx) => Directionality(
         textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Container(
-          padding: const EdgeInsets.only(top: 16, left: 16, right: 16, bottom: 40),
+          padding:
+          const EdgeInsets.only(top: 16, left: 16, right: 16, bottom: 40),
           decoration: const BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
@@ -438,7 +502,14 @@ class _AddProductScreenState extends State<AddProductScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(10))),
+              Container(
+                width: 40,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
               const SizedBox(height: 12),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -448,18 +519,29 @@ class _AddProductScreenState extends State<AddProductScreen> {
                     child: Text(
                       title,
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 18, color: appPrimaryColor),
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontWeight: FontWeight.bold,
+                        fontSize: 18,
+                        color: appPrimaryColor,
+                      ),
                     ),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.close_rounded, color: Colors.grey, size: 28),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      color: Colors.grey,
+                      size: 28,
+                    ),
                     onPressed: () => Navigator.pop(ctx),
                   ),
                 ],
               ),
               const SizedBox(height: 8),
               ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.5),
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(context).size.height * 0.5,
+                ),
                 child: ListView.builder(
                   shrinkWrap: true,
                   itemCount: items.length,
@@ -472,18 +554,33 @@ class _AddProductScreenState extends State<AddProductScreen> {
                         onSelect(item);
                         Navigator.pop(ctx);
                       },
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      tileColor: isSelected ? appSecondaryColor.withOpacity(0.1) : Colors.transparent,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 4,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      tileColor: isSelected
+                          ? appSecondaryColor.withValues(alpha: 0.1)
+                          : Colors.transparent,
                       title: Text(
                         item,
                         style: TextStyle(
                           fontFamily: 'Cairo',
-                          fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                          color: isSelected ? appSecondaryColor : Colors.black87,
+                          fontWeight:
+                          isSelected ? FontWeight.bold : FontWeight.w600,
+                          color: isSelected
+                              ? appSecondaryColor
+                              : Colors.black87,
                         ),
                       ),
-                      trailing: isSelected ? Icon(Icons.check_circle_rounded, color: appSecondaryColor) : null,
+                      trailing: isSelected
+                          ? Icon(
+                        Icons.check_circle_rounded,
+                        color: appSecondaryColor,
+                      )
+                          : null,
                     );
                   },
                 ),
@@ -495,15 +592,29 @@ class _AddProductScreenState extends State<AddProductScreen> {
     );
   }
 
-  Widget _buildModernSelectionField({required String label, required String hint, required String? value, required VoidCallback onTap}) {
+  Widget _buildModernSelectionField({
+    required String label,
+    required String hint,
+    required String? value,
+    required VoidCallback onTap,
+  }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: appPrimaryColor, fontSize: 14)),
+        Text(
+          label,
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            fontFamily: 'Cairo',
+            color: appPrimaryColor,
+            fontSize: 14,
+          ),
+        ),
         const SizedBox(height: 8),
         FormField<String>(
           initialValue: value,
-          validator: (val) => value == null ? context.trRead('مطلوب', 'Required') : null,
+          validator: (val) =>
+          value == null ? context.trRead('مطلوب', 'Required') : null,
           builder: (FormFieldState<String> state) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -515,12 +626,19 @@ class _AddProductScreenState extends State<AddProductScreen> {
                   },
                   borderRadius: BorderRadius.circular(12),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 16,
+                    ),
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                        color: state.hasError ? Colors.red : (value != null ? appSecondaryColor : Colors.grey.shade300),
+                        color: state.hasError
+                            ? Colors.red
+                            : (value != null
+                            ? appSecondaryColor
+                            : Colors.grey.shade300),
                         width: state.hasError || value != null ? 1.5 : 1.0,
                       ),
                     ),
@@ -532,14 +650,23 @@ class _AddProductScreenState extends State<AddProductScreen> {
                             value ?? hint,
                             style: TextStyle(
                               fontFamily: 'Cairo',
-                              fontWeight: value != null ? FontWeight.bold : FontWeight.w600,
-                              color: value != null ? appPrimaryColor : Colors.grey.shade500,
+                              fontWeight: value != null
+                                  ? FontWeight.bold
+                                  : FontWeight.w600,
+                              color: value != null
+                                  ? appPrimaryColor
+                                  : Colors.grey.shade500,
                               fontSize: 14,
                             ),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        Icon(Icons.keyboard_arrow_down_rounded, color: value != null ? appSecondaryColor : Colors.grey.shade400),
+                        Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          color: value != null
+                              ? appSecondaryColor
+                              : Colors.grey.shade400,
+                        ),
                       ],
                     ),
                   ),
@@ -549,9 +676,14 @@ class _AddProductScreenState extends State<AddProductScreen> {
                     padding: const EdgeInsetsDirectional.only(top: 6, start: 12),
                     child: Text(
                       state.errorText!,
-                      style: TextStyle(color: Colors.red.shade700, fontSize: 11, fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        color: Colors.red.shade700,
+                        fontSize: 11,
+                        fontFamily: 'Cairo',
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
-                  )
+                  ),
               ],
             );
           },
@@ -582,21 +714,47 @@ class _AddProductScreenState extends State<AddProductScreen> {
         keyboardType: keyboardType,
         textInputAction: textInputAction,
         maxLines: maxLines,
-        style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14, color: Colors.black),
+        style: const TextStyle(
+          fontFamily: 'Cairo',
+          fontWeight: FontWeight.bold,
+          fontSize: 14,
+          color: Colors.black,
+        ),
         decoration: InputDecoration(
           labelText: label,
           hintText: hintText,
           helperText: helperText,
-          helperStyle: TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.red.shade700, fontWeight: FontWeight.bold),
-          labelStyle: TextStyle(fontFamily: 'Cairo', fontSize: 13, color: Colors.grey.shade600),
-          prefixIcon: icon != null ? Icon(icon, color: iconColor ?? appSecondaryColor, size: 22) : null,
+          helperStyle: TextStyle(
+            fontFamily: 'Cairo',
+            fontSize: 11,
+            color: Colors.red.shade700,
+            fontWeight: FontWeight.bold,
+          ),
+          labelStyle: TextStyle(
+            fontFamily: 'Cairo',
+            fontSize: 13,
+            color: Colors.grey.shade600,
+          ),
+          prefixIcon: icon != null
+              ? Icon(icon, color: iconColor ?? appSecondaryColor, size: 22)
+              : null,
           suffixIcon: suffixIcon,
           filled: true,
           fillColor: Colors.white,
-          contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Colors.grey.shade200)),
-          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: Colors.grey.shade200)),
-          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: appSecondaryColor, width: 1.5)),
+          contentPadding:
+          const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: Colors.grey.shade200),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: Colors.grey.shade200),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: appSecondaryColor, width: 1.5),
+          ),
         ),
         validator: validator,
       ),
@@ -616,7 +774,11 @@ class _AddProductScreenState extends State<AddProductScreen> {
           automaticallyImplyLeading: false,
           leading: !isArabic
               ? IconButton(
-            icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
+            icon: const Icon(
+              Icons.arrow_back_ios_new_rounded,
+              color: Colors.white,
+              size: 20,
+            ),
             onPressed: () => Navigator.pop(context),
           )
               : null,
@@ -624,7 +786,11 @@ class _AddProductScreenState extends State<AddProductScreen> {
             isEditMode
                 ? context.tr('تعديل بيانات المنتج', 'Edit Product')
                 : context.tr('إضافة منتج للكتالوج', 'Add Product to Catalog'),
-            style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 18),
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              fontFamily: 'Cairo',
+              fontSize: 18,
+            ),
           ),
           backgroundColor: appPrimaryColor,
           foregroundColor: Colors.white,
@@ -633,7 +799,11 @@ class _AddProductScreenState extends State<AddProductScreen> {
           actions: isArabic
               ? [
             IconButton(
-              icon: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 20),
+              icon: const Icon(
+                Icons.arrow_forward_ios_rounded,
+                color: Colors.white,
+                size: 20,
+              ),
               onPressed: () => Navigator.pop(context),
             ),
             const SizedBox(width: 8),
@@ -648,11 +818,16 @@ class _AddProductScreenState extends State<AddProductScreen> {
               listener: (context, state) {
                 if (state is AddProductSuccess) {
                   _showSuccessCenterDialog(
-                    context.trRead('تم نشر المنتج بنجاح', 'Product published successfully'),
+                    context.trRead(
+                      'تم نشر المنتج بنجاح',
+                      'Product published successfully',
+                    ),
                   );
                 } else if (state is AddProductError) {
                   _showErrorCenterDialog(
-                    context.isArabicRead ? 'حدث خطأ: ${state.error}' : 'Error: ${state.error}',
+                    context.isArabicRead
+                        ? 'حدث خطأ: ${state.error}'
+                        : 'Error: ${state.error}',
                   );
                 }
               },
@@ -665,13 +840,28 @@ class _AddProductScreenState extends State<AddProductScreen> {
                       delegate: SliverChildListDelegate([
                         Row(
                           children: [
-                            Icon(Icons.image_outlined, color: appPrimaryColor, size: 20),
+                            Icon(
+                              Icons.image_outlined,
+                              color: appPrimaryColor,
+                              size: 20,
+                            ),
                             const SizedBox(width: 8),
                             Text(
-                              context.tr('الصورة الرئيسية للمنتج', 'Main Product Image'),
-                              style: TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', color: appPrimaryColor, fontSize: 15),
+                              context.tr(
+                                'الصورة الرئيسية للمنتج',
+                                'Main Product Image',
+                              ),
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'Cairo',
+                                color: appPrimaryColor,
+                                fontSize: 15,
+                              ),
                             ),
-                            const Text(' *', style: TextStyle(color: Colors.red, fontSize: 16)),
+                            const Text(
+                              ' *',
+                              style: TextStyle(color: Colors.red, fontSize: 16),
+                            ),
                           ],
                         ),
                         const SizedBox(height: 12),
@@ -681,17 +871,29 @@ class _AddProductScreenState extends State<AddProductScreen> {
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: appSecondaryColor, width: 2),
+                            border: Border.all(
+                              color: appSecondaryColor,
+                              width: 2,
+                            ),
                           ),
                           child: _isDownloadingGoogleImage
                               ? Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              CircularProgressIndicator(color: appSecondaryColor),
+                              CircularProgressIndicator(
+                                color: appSecondaryColor,
+                              ),
                               const SizedBox(height: 16),
                               Text(
-                                context.tr('جاري سحب الصور...', 'Downloading images...'),
-                                style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.grey),
+                                context.tr(
+                                  'جاري سحب الصور...',
+                                  'Downloading images...',
+                                ),
+                                style: const TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.grey,
+                                ),
                               ),
                             ],
                           )
@@ -699,105 +901,215 @@ class _AddProductScreenState extends State<AddProductScreen> {
                               ? Stack(
                             fit: StackFit.expand,
                             children: [
-                              ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.file(_selectedImage!, fit: BoxFit.cover)),
+                              ClipRRect(
+                                borderRadius:
+                                BorderRadius.circular(14),
+                                child: Image.file(
+                                  _selectedImage!,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
                               PositionedDirectional(
                                 top: 12,
                                 end: 12,
                                 child: InkWell(
-                                  onTap: () => setState(() => _selectedImage = null),
+                                  onTap: () => setState(
+                                        () => _selectedImage = null,
+                                  ),
                                   child: Container(
                                     padding: const EdgeInsets.all(8),
                                     decoration: BoxDecoration(
                                       color: Colors.white,
                                       shape: BoxShape.circle,
-                                      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 5)],
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.1),
+                                          blurRadius: 5,
+                                        ),
+                                      ],
                                     ),
-                                    child: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                                    child: const Icon(
+                                      Icons.delete_outline,
+                                      color: Colors.red,
+                                      size: 20,
+                                    ),
                                   ),
                                 ),
                               ),
                             ],
                           )
-                              : (_existingMainImageUrl != null && _existingMainImageUrl!.isNotEmpty)
+                              : (_existingMainImageUrl != null &&
+                              _existingMainImageUrl!.isNotEmpty)
                               ? Stack(
                             fit: StackFit.expand,
                             children: [
-                              ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.network(_existingMainImageUrl!, fit: BoxFit.cover)),
+                              ClipRRect(
+                                borderRadius:
+                                BorderRadius.circular(14),
+                                child: Image.network(
+                                  _existingMainImageUrl!,
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
                               PositionedDirectional(
                                 top: 12,
                                 end: 12,
                                 child: InkWell(
-                                  onTap: () => setState(() => _existingMainImageUrl = null),
+                                  onTap: () => setState(
+                                        () =>
+                                    _existingMainImageUrl =
+                                    null,
+                                  ),
                                   child: Container(
-                                    padding: const EdgeInsets.all(8),
+                                    padding:
+                                    const EdgeInsets.all(8),
                                     decoration: BoxDecoration(
                                       color: Colors.white,
                                       shape: BoxShape.circle,
-                                      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 5)],
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black
+                                              .withValues(
+                                            alpha: 0.1,
+                                          ),
+                                          blurRadius: 5,
+                                        ),
+                                      ],
                                     ),
-                                    child: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
+                                    child: const Icon(
+                                      Icons.delete_outline,
+                                      color: Colors.red,
+                                      size: 20,
+                                    ),
                                   ),
                                 ),
                               ),
                             ],
                           )
                               : Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            mainAxisAlignment:
+                            MainAxisAlignment.spaceEvenly,
                             children: [
                               Expanded(
                                 child: InkWell(
                                   onTap: _pickMainImage,
                                   borderRadius: isArabic
                                       ? const BorderRadius.only(
-                                    topRight: Radius.circular(14),
-                                    bottomRight: Radius.circular(14),
+                                    topRight:
+                                    Radius.circular(14),
+                                    bottomRight:
+                                    Radius.circular(14),
                                   )
                                       : const BorderRadius.only(
-                                    topLeft: Radius.circular(14),
-                                    bottomLeft: Radius.circular(14),
+                                    topLeft:
+                                    Radius.circular(14),
+                                    bottomLeft:
+                                    Radius.circular(14),
                                   ),
                                   child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    mainAxisAlignment:
+                                    MainAxisAlignment.center,
                                     children: [
                                       Container(
-                                        padding: const EdgeInsets.all(12),
-                                        decoration: BoxDecoration(color: appSecondaryColor.withOpacity(0.1), shape: BoxShape.circle),
-                                        child: Icon(Icons.photo_library_rounded, size: 32, color: appSecondaryColor),
+                                        padding:
+                                        const EdgeInsets.all(
+                                          12,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: appSecondaryColor
+                                              .withValues(
+                                            alpha: 0.1,
+                                          ),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: Icon(
+                                          Icons
+                                              .photo_library_rounded,
+                                          size: 32,
+                                          color:
+                                          appSecondaryColor,
+                                        ),
                                       ),
                                       const SizedBox(height: 12),
                                       Text(
-                                        context.tr('المعرض', 'Gallery'),
-                                        style: TextStyle(color: appSecondaryColor, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14),
+                                        context.tr(
+                                          'المعرض',
+                                          'Gallery',
+                                        ),
+                                        style: TextStyle(
+                                          color:
+                                          appSecondaryColor,
+                                          fontWeight:
+                                          FontWeight.bold,
+                                          fontFamily: 'Cairo',
+                                          fontSize: 14,
+                                        ),
                                       ),
                                     ],
                                   ),
                                 ),
                               ),
-                              Container(width: 1, height: 120, color: appSecondaryColor.withOpacity(0.3)),
+                              Container(
+                                width: 1,
+                                height: 120,
+                                color: appSecondaryColor
+                                    .withValues(alpha: 0.3),
+                              ),
                               Expanded(
                                 child: InkWell(
                                   onTap: _onSearchImagePressed,
                                   borderRadius: isArabic
                                       ? const BorderRadius.only(
-                                    topLeft: Radius.circular(14),
-                                    bottomLeft: Radius.circular(14),
+                                    topLeft:
+                                    Radius.circular(14),
+                                    bottomLeft:
+                                    Radius.circular(14),
                                   )
                                       : const BorderRadius.only(
-                                    topRight: Radius.circular(14),
-                                    bottomRight: Radius.circular(14),
+                                    topRight:
+                                    Radius.circular(14),
+                                    bottomRight:
+                                    Radius.circular(14),
                                   ),
                                   child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    mainAxisAlignment:
+                                    MainAxisAlignment.center,
                                     children: [
                                       Container(
-                                        padding: const EdgeInsets.all(12),
-                                        decoration: BoxDecoration(color: appSecondaryColor.withOpacity(0.1), shape: BoxShape.circle),
-                                        child: Icon(Icons.travel_explore_rounded, size: 32, color: appSecondaryColor),
+                                        padding:
+                                        const EdgeInsets.all(
+                                          12,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: appSecondaryColor
+                                              .withValues(
+                                            alpha: 0.1,
+                                          ),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: Icon(
+                                          Icons
+                                              .travel_explore_rounded,
+                                          size: 32,
+                                          color:
+                                          appSecondaryColor,
+                                        ),
                                       ),
                                       const SizedBox(height: 12),
                                       Text(
-                                        context.tr('بحث جوجل', 'Google Search'),
-                                        style: TextStyle(color: appSecondaryColor, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 14),
+                                        context.tr(
+                                          'بحث جوجل',
+                                          'Google Search',
+                                        ),
+                                        style: TextStyle(
+                                          color:
+                                          appSecondaryColor,
+                                          fontWeight:
+                                          FontWeight.bold,
+                                          fontFamily: 'Cairo',
+                                          fontSize: 14,
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -814,19 +1126,28 @@ class _AddProductScreenState extends State<AddProductScreen> {
                           label: context.tr('اسم المنتج *', 'Product Name *'),
                           icon: Icons.inventory_2_outlined,
                           iconColor: appPrimaryColor,
-                          validator: (value) => value == null || value.trim().isEmpty
-                              ? context.trRead('برجاء إدخال اسم المنتج', 'Please enter product name')
+                          validator: (value) => value == null ||
+                              value.trim().isEmpty
+                              ? context.trRead(
+                            'برجاء إدخال اسم المنتج',
+                            'Please enter product name',
+                          )
                               : null,
                         ),
 
                         _buildModernTextField(
                           controller: _priceController,
                           focusNode: _priceFocus,
-                          label: context.tr('سعر البيع للعميل *', 'Customer Selling Price *'),
+                          label: context.tr(
+                            'سعر البيع للعميل *',
+                            'Customer Selling Price *',
+                          ),
                           icon: Icons.sell_outlined,
                           iconColor: Colors.green.shade700,
                           keyboardType: TextInputType.number,
-                          validator: (value) => value == null || value.trim().isEmpty || (double.tryParse(value) ?? 0) <= 0
+                          validator: (value) => value == null ||
+                              value.trim().isEmpty ||
+                              (double.tryParse(value.trim()) ?? 0) <= 0
                               ? context.trRead('سعر غير صالح', 'Invalid price')
                               : null,
                         ),
@@ -834,7 +1155,10 @@ class _AddProductScreenState extends State<AddProductScreen> {
                         _buildModernTextField(
                           controller: _barcodeController,
                           focusNode: _barcodeFocus,
-                          label: context.tr('باركود المنتج (اختياري)', 'Product Barcode (Optional)'),
+                          label: context.tr(
+                            'باركود المنتج (اختياري)',
+                            'Product Barcode (Optional)',
+                          ),
                           icon: Icons.qr_code_rounded,
                           iconColor: Colors.blueGrey,
                           keyboardType: TextInputType.text,
@@ -845,10 +1169,16 @@ class _AddProductScreenState extends State<AddProductScreen> {
                               borderRadius: BorderRadius.circular(10),
                               child: Container(
                                 decoration: BoxDecoration(
-                                  color: appSecondaryColor.withOpacity(0.15),
+                                  color: appSecondaryColor.withValues(
+                                    alpha: 0.15,
+                                  ),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
-                                child: Icon(Icons.qr_code_scanner_rounded, color: appSecondaryColor, size: 24),
+                                child: Icon(
+                                  Icons.qr_code_scanner_rounded,
+                                  color: appSecondaryColor,
+                                  size: 24,
+                                ),
                               ),
                             ),
                           ),
@@ -857,62 +1187,107 @@ class _AddProductScreenState extends State<AddProductScreen> {
                         Container(
                           margin: const EdgeInsets.only(bottom: 16),
                           padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.grey.shade200)),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: Colors.grey.shade200),
+                          ),
                           child: StreamBuilder<QuerySnapshot>(
-                            stream: FirebaseFirestore.instance.collection('categories').snapshots(),
+                            stream: FirebaseFirestore.instance
+                                .collection('categories')
+                                .snapshots(),
                             builder: (context, snapshot) {
-                              if (snapshot.connectionState == ConnectionState.waiting) return Center(child: CircularProgressIndicator(color: appSecondaryColor));
-                              if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                              if (snapshot.connectionState ==
+                                  ConnectionState.waiting) {
+                                return Center(
+                                  child: CircularProgressIndicator(
+                                    color: appSecondaryColor,
+                                  ),
+                                );
+                              }
+                              if (!snapshot.hasData ||
+                                  snapshot.data!.docs.isEmpty) {
                                 return Text(
-                                  context.tr('لا توجد أقسام مسجلة', 'No categories available'),
+                                  context.tr(
+                                    'لا توجد أقسام مسجلة',
+                                    'No categories available',
+                                  ),
                                   style: const TextStyle(fontFamily: 'Cairo'),
                                 );
                               }
 
                               final docs = snapshot.data!.docs;
-                              List<String> mainCategories = docs.map((doc) => doc.id).toList();
+                              final List<String> mainCategories =
+                              docs.map((doc) => doc.id).toList();
 
                               return Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   _buildModernSelectionField(
-                                    label: context.tr('التصنيف الأساسي *', 'Main Category *'),
-                                    hint: context.tr('اضغط لاختيار القسم الأساسي', 'Tap to select main category'),
+                                    label: context.tr(
+                                      'التصنيف الأساسي *',
+                                      'Main Category *',
+                                    ),
+                                    hint: context.tr(
+                                      'اضغط لاختيار القسم الأساسي',
+                                      'Tap to select main category',
+                                    ),
                                     value: _selectedMainCategory,
                                     onTap: () {
                                       _showCategorySheet(
-                                        context.trRead('اختر التصنيف الأساسي', 'Select Main Category'),
+                                        context.trRead(
+                                          'اختر التصنيف الأساسي',
+                                          'Select Main Category',
+                                        ),
                                         mainCategories,
                                         _selectedMainCategory,
                                             (val) {
                                           setState(() {
                                             _selectedMainCategory = val;
                                             _selectedSubCategory = null;
-                                            final docData = docs.firstWhere((d) => d.id == val).data() as Map<String, dynamic>;
-                                            _currentSubCategories = List<String>.from(docData['subCategories'] ?? ['General']);
+                                            final docData = docs
+                                                .firstWhere((d) => d.id == val)
+                                                .data() as Map<String, dynamic>;
+                                            _currentSubCategories =
+                                            List<String>.from(
+                                              docData['subCategories'] ??
+                                                  ['General'],
+                                            );
                                           });
                                         },
                                       );
                                     },
                                   ),
-                                  if (_selectedMainCategory != null && _currentSubCategories.isNotEmpty) ...[
+                                  if (_selectedMainCategory != null &&
+                                      _currentSubCategories.isNotEmpty) ...[
                                     const SizedBox(height: 16),
                                     _buildModernSelectionField(
-                                      label: context.tr('التصنيف الفرعي *', 'Subcategory *'),
-                                      hint: context.tr('اضغط لاختيار القسم الفرعي', 'Tap to select subcategory'),
+                                      label: context.tr(
+                                        'التصنيف الفرعي *',
+                                        'Subcategory *',
+                                      ),
+                                      hint: context.tr(
+                                        'اضغط لاختيار القسم الفرعي',
+                                        'Tap to select subcategory',
+                                      ),
                                       value: _selectedSubCategory,
                                       onTap: () {
                                         _showCategorySheet(
-                                          context.trRead('اختر التصنيف الفرعي', 'Select Subcategory'),
+                                          context.trRead(
+                                            'اختر التصنيف الفرعي',
+                                            'Select Subcategory',
+                                          ),
                                           _currentSubCategories,
                                           _selectedSubCategory,
                                               (val) {
-                                            setState(() => _selectedSubCategory = val);
+                                            setState(
+                                                  () => _selectedSubCategory = val,
+                                            );
                                           },
                                         );
                                       },
                                     ),
-                                  ]
+                                  ],
                                 ],
                               );
                             },
@@ -922,7 +1297,10 @@ class _AddProductScreenState extends State<AddProductScreen> {
                         _buildModernTextField(
                           controller: _variationsController,
                           focusNode: _variationsFocus,
-                          label: context.tr('خيارات إضافية (اختياري)', 'Additional Variations (Optional)'),
+                          label: context.tr(
+                            'خيارات إضافية (اختياري)',
+                            'Additional Variations (Optional)',
+                          ),
                           hintText: '16GB, 32GB',
                           icon: Icons.memory_outlined,
                           iconColor: Colors.purple.shade300,
@@ -931,7 +1309,10 @@ class _AddProductScreenState extends State<AddProductScreen> {
                         _buildModernTextField(
                           controller: _descController,
                           focusNode: _descFocus,
-                          label: context.tr('الوصف الخاص بالمنتج *', 'Product Description *'),
+                          label: context.tr(
+                            'الوصف الخاص بالمنتج *',
+                            'Product Description *',
+                          ),
                           icon: Icons.description_outlined,
                           maxLines: 4,
                           textInputAction: TextInputAction.done,
@@ -939,14 +1320,25 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
                         Container(
                           margin: const EdgeInsets.only(bottom: 32),
-                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade200)),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.grey.shade200),
+                          ),
                           child: SwitchListTile(
                             title: Text(
-                              context.tr('مرئي في المتجر للعملاء', 'Visible to customers in store'),
-                              style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14),
+                              context.tr(
+                                'مرئي في المتجر للعملاء',
+                                'Visible to customers in store',
+                              ),
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                              ),
                             ),
                             value: _inStock,
-                            activeColor: Colors.white,
+                            activeThumbColor: Colors.white,
                             activeTrackColor: Colors.green,
                             onChanged: (val) => setState(() => _inStock = val),
                           ),
@@ -954,18 +1346,26 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
                         BlocBuilder<AddProductCubit, AddProductState>(
                           builder: (context, state) {
-                            bool isLoading = _isUpdating || (state is AddProductLoading && !isEditMode);
+                            final bool isLoading = _isUpdating ||
+                                (state is AddProductLoading && !isEditMode);
 
                             if (isLoading) {
-                              return Center(child: CircularProgressIndicator(color: appSecondaryColor));
+                              return Center(
+                                child: CircularProgressIndicator(
+                                  color: appSecondaryColor,
+                                ),
+                              );
                             }
 
                             return ElevatedButton.icon(
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: appSecondaryColor,
-                                padding: const EdgeInsets.symmetric(vertical: 16),
+                                padding:
+                                const EdgeInsets.symmetric(vertical: 16),
                                 elevation: 0,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
                               ),
                               onPressed: () {
                                 if (isEditMode) {
@@ -973,11 +1373,24 @@ class _AddProductScreenState extends State<AddProductScreen> {
                                 } else {
                                   if (!_formKey.currentState!.validate()) {
                                     _showErrorCenterDialog(
-                                      context.trRead('برجاء إكمال الحقول المطلوبة', 'Please fill in all required fields'),
+                                      context.trRead(
+                                        'برجاء إكمال الحقول المطلوبة',
+                                        'Please fill in all required fields',
+                                      ),
                                     );
                                     return;
                                   }
-                                  if (_selectedMainCategory == null || _selectedSubCategory == null) {
+                                  if (_selectedImage == null) {
+                                    _showErrorCenterDialog(
+                                      context.trRead(
+                                        'الصورة الرئيسية إلزامية',
+                                        'Main image is required',
+                                      ),
+                                    );
+                                    return;
+                                  }
+                                  if (_selectedMainCategory == null ||
+                                      _selectedSubCategory == null) {
                                     _showErrorCenterDialog(
                                       context.trRead(
                                         'برجاء اختيار التصنيفات الأساسية والفرعية',
@@ -987,17 +1400,27 @@ class _AddProductScreenState extends State<AddProductScreen> {
                                     return;
                                   }
 
-                                  List<String> variationsList = _variationsController.text.isNotEmpty
-                                      ? _variationsController.text.split(',').map((e) => e.trim()).toList()
+                                  final List<String> variationsList =
+                                  _variationsController.text.isNotEmpty
+                                      ? _variationsController.text
+                                      .split(',')
+                                      .map((e) => e.trim())
+                                      .toList()
                                       : [];
-                                  context.read<AddProductCubit>().addProductToFirestore(
+                                  context
+                                      .read<AddProductCubit>()
+                                      .addProductToFirestore(
                                     name: _nameController.text.trim(),
-                                    price: double.parse(_priceController.text),
+                                    price: double.tryParse(
+                                      _priceController.text.trim(),
+                                    ) ??
+                                        0.0,
                                     barcode: _barcodeController.text.trim(),
                                     costPrice: 0.0,
                                     category: _selectedMainCategory!,
                                     subCategory: _selectedSubCategory!,
-                                    description: _descController.text.trim(),
+                                    description:
+                                    _descController.text.trim(),
                                     mainImageFile: _selectedImage!,
                                     extraImageFiles: _extraImages,
                                     variations: variationsList,
@@ -1006,12 +1429,28 @@ class _AddProductScreenState extends State<AddProductScreen> {
                                   );
                                 }
                               },
-                              icon: Icon(isEditMode ? Icons.save_rounded : Icons.cloud_upload_rounded, color: Colors.white),
+                              icon: Icon(
+                                isEditMode
+                                    ? Icons.save_rounded
+                                    : Icons.cloud_upload_rounded,
+                                color: Colors.white,
+                              ),
                               label: Text(
                                 isEditMode
-                                    ? context.tr('حفظ التعديلات', 'Save Changes')
-                                    : context.tr('نشر كارت المنتج', 'Publish Product'),
-                                style: const TextStyle(fontSize: 18, color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                                    ? context.tr(
+                                  'حفظ التعديلات',
+                                  'Save Changes',
+                                )
+                                    : context.tr(
+                                  'نشر كارت المنتج',
+                                  'Publish Product',
+                                ),
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                  fontFamily: 'Cairo',
+                                ),
                               ),
                             );
                           },
@@ -1051,13 +1490,21 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
           automaticallyImplyLeading: false,
           leading: !isArabic
               ? IconButton(
-            icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
+            icon: const Icon(
+              Icons.arrow_back_ios_new_rounded,
+              color: Colors.white,
+              size: 20,
+            ),
             onPressed: () => Navigator.pop(context),
           )
               : null,
           title: Text(
             context.tr('امسح باركود المنتج', 'Scan Product Barcode'),
-            style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.white),
+            style: const TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
           ),
           centerTitle: true,
           backgroundColor: const Color(0xFF0D1B2A),
@@ -1065,7 +1512,11 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
           actions: isArabic
               ? [
             IconButton(
-              icon: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 20),
+              icon: const Icon(
+                Icons.arrow_forward_ios_rounded,
+                color: Colors.white,
+                size: 20,
+              ),
               onPressed: () => Navigator.pop(context),
             ),
             const SizedBox(width: 8),

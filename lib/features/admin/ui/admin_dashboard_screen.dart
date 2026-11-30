@@ -13,7 +13,6 @@ import '../../../core/localization/locale_cubit.dart'; // 👈 أضف هذا ا�
 
 // 👇 استدعاءات الشاشات والـ Cubits المطلوبة
 import 'storekeeper_audit_screen.dart';
-import 'add_product_screen.dart';
 import 'manage_products_screen.dart';
 import 'manage_categories_screen.dart';
 import 'admin_orders_screen.dart';

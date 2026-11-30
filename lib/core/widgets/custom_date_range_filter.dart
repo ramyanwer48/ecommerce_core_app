@@ -4,8 +4,7 @@ import '../localization/locale_cubit.dart';
 class CustomDateRangeFilter extends StatefulWidget {
   final Function(DateTime? start, DateTime? end) onFilterChanged;
 
-  const CustomDateRangeFilter({Key? key, required this.onFilterChanged})
-      : super(key: key);
+  const CustomDateRangeFilter({super.key, required this.onFilterChanged});
 
   @override
   _CustomDateRangeFilterState createState() => _CustomDateRangeFilterState();
@@ -35,8 +34,7 @@ class _CustomDateRangeFilterState extends State<CustomDateRangeFilter> {
               onPrimary: Colors.white,
               surface: Colors.white,
               onSurface: Colors.black87,
-            ),
-            dialogBackgroundColor: Colors.white,
+            ), dialogTheme: DialogThemeData(backgroundColor: Colors.white),
           ),
           child: Directionality(
             textDirection: TextDirection.ltr, // لترتيب أزرار الحفظ والإلغاء بالعكس (حفظ شمال، إلغاء يمين)

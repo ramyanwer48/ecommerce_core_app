@@ -45,7 +45,7 @@ class AiImageService {
       return downloadUrl;
 
     } catch (e) {
-      throw Exception('${e.toString()}');
+      throw Exception(e.toString());
     }
   }
 }

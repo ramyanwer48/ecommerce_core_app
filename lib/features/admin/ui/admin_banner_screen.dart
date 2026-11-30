@@ -110,7 +110,7 @@ class AdminBannerScreen extends StatelessWidget {
                 width: 48,
                 height: 48,
                 decoration: BoxDecoration(
-                  color: isFilled ? brandOrange.withOpacity(0.15) : Colors.grey.shade200,
+                  color: isFilled ? brandOrange.withValues(alpha: 0.15) : Colors.grey.shade200,
                   borderRadius: BorderRadius.circular(12),
                   image: (isFilled && data['imageUrl'] != null && data['imageUrl'].toString().isNotEmpty)
                       ? DecorationImage(image: NetworkImage(data['imageUrl']), fit: BoxFit.cover)
@@ -172,7 +172,7 @@ class AdminBannerScreen extends StatelessWidget {
               if (isFilled)
                 Switch(
                   value: data['isActive'] ?? true,
-                  activeColor: brandOrange,
+                  activeThumbColor: brandOrange,
                   onChanged: (val) {
                     FirebaseFirestore.instance.collection('banners').doc(docId).update({'isActive': val});
                   },

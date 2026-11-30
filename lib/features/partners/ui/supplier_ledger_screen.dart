@@ -544,13 +544,12 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                             return Theme(
                               data: Theme.of(context).copyWith(
                                 scaffoldBackgroundColor: Colors.white,
-                                dialogBackgroundColor: Colors.white,
                                 colorScheme: ColorScheme.light(
                                   primary: brandOrange,
                                   onPrimary: Colors.white,
                                   surface: Colors.white,
                                   onSurface: primaryNavy,
-                                ),
+                                ), dialogTheme: DialogThemeData(backgroundColor: Colors.white),
                               ),
                               child: Directionality(
                                 textDirection: isArabic
@@ -649,7 +648,7 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                             style: OutlinedButton.styleFrom(
                               padding: const EdgeInsets.symmetric(vertical: 14),
                               side: BorderSide(
-                                color: primaryNavy.withOpacity(0.5),
+                                color: primaryNavy.withValues(alpha: 0.5),
                               ),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(12),
@@ -885,10 +884,10 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                     vertical: 20,
                   ),
                   decoration: BoxDecoration(
-                    color: brandOrange.withOpacity(0.08),
+                    color: brandOrange.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(
-                      color: brandOrange.withOpacity(0.3),
+                      color: brandOrange.withValues(alpha: 0.3),
                       width: 1.5,
                     ),
                   ),
@@ -1200,7 +1199,7 @@ class _PartnerLedgerScreenState extends State<PartnerLedgerScreen> {
                           isPurchase ? Colors.blue.shade700 : brandOrange;
                           Color bgColor = isPurchase
                               ? Colors.blue.shade50
-                              : brandOrange.withOpacity(0.1);
+                              : brandOrange.withValues(alpha: 0.1);
 
                           Color amountBgColor =
                           isPurchase ? primaryNavy : brandOrange;

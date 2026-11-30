@@ -53,27 +53,44 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
   }
 
   void _showArchiveConfirmationDialog(String actionType) {
+    if (!mounted) return;
     final bool isArabic = context.isArabicRead;
     showDialog(
       context: context,
       builder: (dialogContext) => Directionality(
         textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
           title: Row(
             children: [
               Container(
                 padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: brandOrange.withValues(alpha: 0.1), shape: BoxShape.circle),
-                child: Icon(Icons.archive_rounded, color: brandOrange, size: 24),
+                decoration: BoxDecoration(
+                  color: brandOrange.withValues(alpha: 0.1),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.archive_rounded,
+                  color: brandOrange,
+                  size: 24,
+                ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
                   actionType == 'Delivered'
-                      ? (isArabic ? 'تم توصيل الطلب بنجاح' : 'Order Delivered Successfully')
+                      ? (isArabic
+                      ? 'تم توصيل الطلب بنجاح'
+                      : 'Order Delivered Successfully')
                       : (isArabic ? 'تم إلغاء الطلب' : 'Order Cancelled'),
-                  style: TextStyle(color: primaryNavy, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 16),
+                  style: TextStyle(
+                    color: primaryNavy,
+                    fontWeight: FontWeight.bold,
+                    fontFamily: 'Cairo',
+                    fontSize: 16,
+                  ),
                 ),
               ),
             ],
@@ -86,21 +103,33 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                 : (isArabic
                 ? 'تم إلغاء الأوردر ونقله تلقائياً إلى أرشيف الطلبات الملغية.'
                 : 'The order has been cancelled and automatically moved to the cancelled orders archive.'),
-            style: const TextStyle(fontFamily: 'Cairo', fontSize: 14, color: Colors.black87),
+            style: const TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 14,
+              color: Colors.black87,
+            ),
           ),
           actions: [
             ElevatedButton(
               style: ElevatedButton.styleFrom(
                 backgroundColor: primaryNavy,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
               onPressed: () {
                 Navigator.pop(dialogContext);
-                context.read<AdminOrdersCubit>().fetchAllOrders();
+                if (mounted) {
+                  context.read<AdminOrdersCubit>().fetchAllOrders();
+                }
               },
               child: Text(
                 isArabic ? 'حسناً، فهمت' : 'OK, Got it',
-                style: const TextStyle(color: Colors.white, fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],
@@ -109,7 +138,7 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
     );
   }
 
-  void _handleBackNavigation(BuildContext context) {
+  void _handleBackNavigation() {
     if (Navigator.canPop(context)) {
       Navigator.pop(context);
     } else {
@@ -117,7 +146,7 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
     }
   }
 
-  Widget _buildArchiveButton(BuildContext context) {
+  Widget _buildArchiveButton() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
       child: InkWell(
@@ -125,11 +154,12 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
         onTap: () async {
           await Navigator.push(
             context,
-            MaterialPageRoute(builder: (context) => const OrdersArchiveScreen()),
+            MaterialPageRoute(
+              builder: (routeContext) => const OrdersArchiveScreen(),
+            ),
           );
-          if (mounted) {
-            context.read<AdminOrdersCubit>().fetchAllOrders();
-          }
+          if (!mounted) return;
+          context.read<AdminOrdersCubit>().fetchAllOrders();
         },
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -169,17 +199,25 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
           automaticallyImplyLeading: false,
           leading: !isArabic
               ? IconButton(
-            icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
-            onPressed: () => _handleBackNavigation(context),
+            icon: const Icon(
+              Icons.arrow_back_ios_new_rounded,
+              color: Colors.white,
+              size: 20,
+            ),
+            onPressed: _handleBackNavigation,
           )
               : null,
           actions: [
-            _buildArchiveButton(context),
+            _buildArchiveButton(),
             if (isArabic) ...[
               const SizedBox(width: 4),
               IconButton(
-                icon: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 20),
-                onPressed: () => _handleBackNavigation(context),
+                icon: const Icon(
+                  Icons.arrow_forward_ios_rounded,
+                  color: Colors.white,
+                  size: 20,
+                ),
+                onPressed: _handleBackNavigation,
               ),
             ],
             const SizedBox(width: 8),
@@ -201,7 +239,10 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
             if (state is AdminOrdersError) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: Text(state.error, style: const TextStyle(fontFamily: 'Cairo')),
+                  content: Text(
+                    state.error,
+                    style: const TextStyle(fontFamily: 'Cairo'),
+                  ),
                   backgroundColor: Colors.red,
                 ),
               );
@@ -209,18 +250,24 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
           },
           builder: (context, state) {
             if (state is AdminOrdersLoading || state is AdminOrdersInitial) {
-              return Center(child: CircularProgressIndicator(color: brandOrange));
+              return Center(
+                child: CircularProgressIndicator(color: brandOrange),
+              );
             }
 
             if (state is AdminOrdersLoaded) {
               final orders = state.orders.where((order) {
-                return order.status != 'Delivered' && order.status != 'Cancelled';
+                return order.status != 'Delivered' &&
+                    order.status != 'Cancelled';
               }).toList();
 
               if (orders.isEmpty) {
                 return Center(
                   child: Text(
-                    context.tr('لا توجد طلبات جارية جديدة اليوم', 'No active orders today'),
+                    context.tr(
+                      'لا توجد طلبات جارية جديدة اليوم',
+                      'No active orders today',
+                    ),
                     style: const TextStyle(
                       fontSize: 18,
                       color: Colors.grey,
@@ -243,7 +290,7 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                     'Waybill',
                     'Shipped',
                     'Delivered',
-                    'Cancelled'
+                    'Cancelled',
                   ];
                   final currentStatus = validStatuses.contains(order.status)
                       ? order.status
@@ -259,20 +306,23 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                   final String formattedDate = context.fmtNum(
                     '${order.date.day}/${order.date.month}/${order.date.year}',
                   );
-                  final currentStatusConfig = _getStatusConfig(currentStatus, isArabic);
+                  final currentStatusConfig = _getStatusConfig(
+                    currentStatus,
+                    isArabic,
+                  );
 
                   final String displayPaymentMethod = _localizePaymentMethod(
                     order.paymentMethod,
                     isArabic,
                   );
 
-                  String rawAddress = order.address;
+                  final String rawAddress = order.address;
                   String extractedName = '';
 
                   final RegExp regExp = RegExp(r'\(([^)]+)\)');
                   final match = regExp.firstMatch(rawAddress);
                   if (match != null && match.groupCount >= 1) {
-                    String insideBracket = match.group(1)!;
+                    final String insideBracket = match.group(1)!;
                     if (insideBracket.contains('-')) {
                       extractedName = insideBracket.split('-')[0].trim();
                     } else {
@@ -280,7 +330,10 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                     }
                   }
 
-                  String cleanAddress = rawAddress.replaceAll(regExp, '').replaceAll('-', '').trim();
+                  String cleanAddress = rawAddress
+                      .replaceAll(regExp, '')
+                      .replaceAll('-', '')
+                      .trim();
                   if (cleanAddress.isEmpty) {
                     cleanAddress = rawAddress;
                   }
@@ -342,22 +395,37 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                           const Divider(height: 20),
 
                           FutureBuilder<DocumentSnapshot>(
-                            future: FirebaseFirestore.instance.collection('orders').doc(order.id).get(),
+                            future: FirebaseFirestore.instance
+                                .collection('orders')
+                                .doc(order.id)
+                                .get(),
                             builder: (context, snapshot) {
                               String customerName = extractedName;
 
                               if (snapshot.hasData && snapshot.data!.exists) {
-                                var data = snapshot.data!.data() as Map<String, dynamic>;
-                                if (customerName.isEmpty && data.containsKey('shippingAddress') && data['shippingAddress'] is Map) {
-                                  var addr = data['shippingAddress'];
-                                  customerName = '${addr['fullName'] ?? addr['firstName'] ?? ''} ${addr['lastName'] ?? ''}'.trim();
+                                final data = Map<String, dynamic>.from(
+                                  (snapshot.data!.data() as Map?) ?? const {},
+                                );
+                                if (customerName.isEmpty &&
+                                    data['shippingAddress'] is Map) {
+                                  final addr = data['shippingAddress'] as Map;
+                                  customerName =
+                                      '${addr['fullName'] ?? addr['firstName'] ?? ''} ${addr['lastName'] ?? ''}'
+                                          .trim();
                                 }
                                 if (customerName.isEmpty) {
-                                  customerName = (data['userName'] ?? data['customerName'] ?? data['name'] ?? '').toString().trim();
+                                  customerName = (data['userName'] ??
+                                      data['customerName'] ??
+                                      data['name'] ??
+                                      '')
+                                      .toString()
+                                      .trim();
                                 }
                               }
                               if (customerName.isEmpty) {
-                                customerName = isArabic ? 'عميل أونلاين' : 'Online Customer';
+                                customerName = isArabic
+                                    ? 'عميل أونلاين'
+                                    : 'Online Customer';
                               }
 
                               return Column(
@@ -365,7 +433,11 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                                 children: [
                                   Row(
                                     children: [
-                                      Icon(Icons.person_outline_rounded, size: 18, color: primaryNavy),
+                                      Icon(
+                                        Icons.person_outline_rounded,
+                                        size: 18,
+                                        color: primaryNavy,
+                                      ),
                                       const SizedBox(width: 8),
                                       Expanded(
                                         child: Text(
@@ -383,7 +455,11 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                                   const SizedBox(height: 8),
                                   Row(
                                     children: [
-                                      Icon(Icons.phone_iphone_rounded, size: 18, color: primaryNavy),
+                                      Icon(
+                                        Icons.phone_iphone_rounded,
+                                        size: 18,
+                                        color: primaryNavy,
+                                      ),
                                       const SizedBox(width: 8),
                                       Expanded(
                                         child: Text(
@@ -400,9 +476,14 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                                   ),
                                   const SizedBox(height: 8),
                                   Row(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                    CrossAxisAlignment.start,
                                     children: [
-                                      Icon(Icons.location_on_outlined, size: 18, color: primaryNavy),
+                                      Icon(
+                                        Icons.location_on_outlined,
+                                        size: 18,
+                                        color: primaryNavy,
+                                      ),
                                       const SizedBox(width: 8),
                                       Expanded(
                                         child: Text(
@@ -435,7 +516,10 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  context.tr('المنتجات المطلوبة:', 'Ordered Items:'),
+                                  context.tr(
+                                    'المنتجات المطلوبة:',
+                                    'Ordered Items:',
+                                  ),
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     fontSize: 13,
@@ -448,7 +532,8 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                                       (item) => Padding(
                                     padding: const EdgeInsets.only(bottom: 6.0),
                                     child: Row(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                      CrossAxisAlignment.start,
                                       children: [
                                         Text(
                                           '${context.fmtNum(item.quantity)}x ',
@@ -542,20 +627,27 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                                     ),
                                     decoration: BoxDecoration(
                                       border: Border.all(
-                                        color: currentStatusConfig['color'].withValues(alpha: 0.5),
+                                        color: (currentStatusConfig['color']
+                                        as Color)
+                                            .withValues(alpha: 0.5),
                                       ),
                                       borderRadius: BorderRadius.circular(10),
-                                      color: currentStatusConfig['color'].withValues(alpha: 0.1),
+                                      color: (currentStatusConfig['color']
+                                      as Color)
+                                          .withValues(alpha: 0.1),
                                     ),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Flexible(
                                           child: Text(
-                                            currentStatusConfig['text'],
+                                            currentStatusConfig['text']
+                                            as String,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
-                                              color: currentStatusConfig['color'],
+                                              color:
+                                              currentStatusConfig['color']
+                                              as Color,
                                               fontWeight: FontWeight.bold,
                                               fontSize: 13,
                                               fontFamily: 'Cairo',
@@ -565,7 +657,8 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                                         const SizedBox(width: 4),
                                         Icon(
                                           Icons.keyboard_arrow_down,
-                                          color: currentStatusConfig['color'],
+                                          color: currentStatusConfig['color']
+                                          as Color,
                                           size: 18,
                                         ),
                                       ],
@@ -592,19 +685,40 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
   Map<String, dynamic> _getStatusConfig(String status, bool isArabic) {
     switch (status) {
       case 'Pending':
-        return {'text': isArabic ? 'قيد الانتظار' : 'Pending', 'color': Colors.orange};
+        return {
+          'text': isArabic ? 'قيد الانتظار' : 'Pending',
+          'color': Colors.orange,
+        };
       case 'Processing':
-        return {'text': isArabic ? 'جاري التجهيز' : 'Processing', 'color': Colors.blue};
+        return {
+          'text': isArabic ? 'جاري التجهيز' : 'Processing',
+          'color': Colors.blue,
+        };
       case 'Waybill':
-        return {'text': isArabic ? 'بوليصة' : 'Waybill', 'color': Colors.cyan};
+        return {
+          'text': isArabic ? 'بوليصة' : 'Waybill',
+          'color': Colors.cyan,
+        };
       case 'Shipped':
-        return {'text': isArabic ? 'تم الشحن' : 'Shipped', 'color': Colors.deepPurple};
+        return {
+          'text': isArabic ? 'تم الشحن' : 'Shipped',
+          'color': Colors.deepPurple,
+        };
       case 'Delivered':
-        return {'text': isArabic ? 'تم التوصيل' : 'Delivered', 'color': Colors.green};
+        return {
+          'text': isArabic ? 'تم التوصيل' : 'Delivered',
+          'color': Colors.green,
+        };
       case 'Cancelled':
-        return {'text': isArabic ? 'ملغي' : 'Cancelled', 'color': Colors.red};
+        return {
+          'text': isArabic ? 'ملغي' : 'Cancelled',
+          'color': Colors.red,
+        };
       default:
-        return {'text': isArabic ? 'قيد الانتظار' : 'Pending', 'color': Colors.orange};
+        return {
+          'text': isArabic ? 'قيد الانتظار' : 'Pending',
+          'color': Colors.orange,
+        };
     }
   }
 
@@ -620,7 +734,7 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
       'Waybill',
       'Shipped',
       'Delivered',
-      'Cancelled'
+      'Cancelled',
     ];
     final adminOrdersCubit = context.read<AdminOrdersCubit>();
 
@@ -664,6 +778,7 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                   const SizedBox(height: 16),
                   ...statuses.map((status) {
                     final config = _getStatusConfig(status, isArabic);
+                    final Color statusColor = config['color'] as Color;
                     final isSelected = currentStatus == status;
 
                     return ListTile(
@@ -671,24 +786,24 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                         borderRadius: BorderRadius.circular(10),
                       ),
                       tileColor: isSelected
-                          ? config['color'].withValues(alpha: 0.1)
+                          ? statusColor.withValues(alpha: 0.1)
                           : Colors.transparent,
                       leading: Icon(
                         isSelected
                             ? Icons.radio_button_checked
                             : Icons.radio_button_off,
-                        color: config['color'],
+                        color: statusColor,
                       ),
                       title: Text(
-                        config['text'],
+                        config['text'] as String,
                         style: TextStyle(
-                          color: config['color'],
+                          color: statusColor,
                           fontWeight:
                           isSelected ? FontWeight.bold : FontWeight.normal,
                           fontFamily: 'Cairo',
                         ),
                       ),
-                      onTap: () async {
+                      onTap: () {
                         Navigator.pop(bottomSheetContext);
                         if (!isSelected) {
                           adminOrdersCubit.updateStatus(order, status);

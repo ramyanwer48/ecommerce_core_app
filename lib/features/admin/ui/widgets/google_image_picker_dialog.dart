@@ -5,7 +5,7 @@ import '../../services/google_image_service.dart';
 class GoogleImagePickerDialog extends StatefulWidget {
   final String productName;
 
-  const GoogleImagePickerDialog({Key? key, required this.productName}) : super(key: key);
+  const GoogleImagePickerDialog({super.key, required this.productName});
 
   @override
   State<GoogleImagePickerDialog> createState() => _GoogleImagePickerDialogState();

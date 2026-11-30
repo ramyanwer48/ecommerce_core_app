@@ -132,7 +132,7 @@ class _StorekeeperAuditScreenState extends State<StorekeeperAuditScreen> {
                             width: 50,
                             height: 50,
                             decoration: BoxDecoration(
-                              color: brandOrange.withOpacity(0.1),
+                              color: brandOrange.withValues(alpha: 0.1),
                               borderRadius: BorderRadius.circular(10),
                               border: Border.all(color: Colors.grey.shade200),
                             ),
@@ -144,7 +144,7 @@ class _StorekeeperAuditScreenState extends State<StorekeeperAuditScreen> {
                                 fit: BoxFit.cover,
                                 errorBuilder: (ctx, err, stack) => Icon(
                                   Icons.image_not_supported,
-                                  color: brandOrange.withOpacity(0.5),
+                                  color: brandOrange.withValues(alpha: 0.5),
                                 ),
                               ),
                             )

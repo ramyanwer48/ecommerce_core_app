@@ -138,7 +138,7 @@ class _AdminCouponsView extends StatelessWidget {
                         children: [
                           Switch(
                             value: coupon.isActive,
-                            activeColor: Colors.green,
+                            activeThumbColor: Colors.green,
                             onChanged: (val) {
                               context.read<AdminCouponsCubit>().toggleStatus(coupon.id, coupon.isActive);
                             },

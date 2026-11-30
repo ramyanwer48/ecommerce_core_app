@@ -1336,7 +1336,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                       ),
                     ),
                     value: isManagementActive,
-                    activeColor: Colors.orange.shade700,
+                    activeThumbColor: Colors.orange.shade700,
                     onChanged: (val) =>
                         setSheetState(() => isManagementActive = val),
                   ),
@@ -1565,7 +1565,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                       borderRadius: BorderRadius.circular(16),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.08),
+                          color: Colors.black.withValues(alpha: 0.08),
                           blurRadius: 10,
                           offset: const Offset(0, 4),
                         ),
@@ -1834,7 +1834,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                               ),
                               boxShadow: [
                                 BoxShadow(
-                                  color: Colors.orange.withOpacity(0.06),
+                                  color: Colors.orange.withValues(alpha: 0.06),
                                   blurRadius: 8,
                                   offset: const Offset(0, 3),
                                 ),

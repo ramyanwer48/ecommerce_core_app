@@ -17,6 +17,8 @@ import 'core/di/dependency_injection.dart';
 import 'features/home/logic/favorites/favorites_cubit.dart';
 import 'features/cart/logic/cart_cubit.dart';
 
+Timer? _notificationNavTimer;
+
 @pragma('vm:entry-point')
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
@@ -61,7 +63,9 @@ void _showForegroundBanner(RemoteMessage message) {
   void removeEntry() {
     if (!isRemoved) {
       isRemoved = true;
-      entry.remove();
+      if (entry.mounted) {
+        entry.remove();
+      }
     }
   }
 
@@ -116,7 +120,8 @@ void _showForegroundBanner(RemoteMessage message) {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        notification.title ?? (isArabic ? 'إشعار جديد' : 'New Notification'),
+                        notification.title ??
+                            (isArabic ? 'إشعار جديد' : 'New Notification'),
                         style: const TextStyle(
                           color: Color(0xFFFF9F0A),
                           fontSize: 13.5,
@@ -163,18 +168,31 @@ void _handleNotificationClick(RemoteMessage message) {
   final data = message.data;
 
   if (data.containsKey('type') && data['type'] == 'order_update') {
-    Timer.periodic(const Duration(milliseconds: 300), (timer) {
-      final currentPath = AppRouter
-          .router.routerDelegate.currentConfiguration.uri
-          .toString();
+    _notificationNavTimer?.cancel();
+    int attempts = 0;
 
-      if (currentPath == Routes.home) {
-        timer.cancel();
-        AppRouter.router.push(Routes.orders);
-      } else if (currentPath == Routes.login || currentPath == Routes.orders) {
-        timer.cancel();
-      }
-    });
+    _notificationNavTimer = Timer.periodic(
+      const Duration(milliseconds: 300),
+          (timer) {
+        attempts++;
+        if (attempts > 30) {
+          timer.cancel();
+          return;
+        }
+
+        final currentPath = AppRouter
+            .router.routerDelegate.currentConfiguration.uri
+            .toString();
+
+        if (currentPath == Routes.home) {
+          timer.cancel();
+          AppRouter.router.push(Routes.orders);
+        } else if (currentPath == Routes.login ||
+            currentPath == Routes.orders) {
+          timer.cancel();
+        }
+      },
+    );
   }
 }
 
@@ -252,17 +270,35 @@ class EcommerceApp extends StatefulWidget {
 }
 
 class _EcommerceAppState extends State<EcommerceApp> {
+  Timer? _updateTimer;
+  Timer? _updateDelayTimer;
+
   @override
   void initState() {
     super.initState();
     _checkUpdateWhenReady();
   }
 
+  @override
+  void dispose() {
+    _updateTimer?.cancel();
+    _updateDelayTimer?.cancel();
+    super.dispose();
+  }
+
   void _checkUpdateWhenReady() {
+    _updateTimer?.cancel();
+    _updateDelayTimer?.cancel();
+
     int attempts = 0;
     int loginStableTicks = 0;
 
-    Timer.periodic(const Duration(milliseconds: 500), (timer) {
+    _updateTimer = Timer.periodic(const Duration(milliseconds: 500), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+
       attempts++;
       if (attempts > 24) {
         timer.cancel();
@@ -277,7 +313,9 @@ class _EcommerceAppState extends State<EcommerceApp> {
       // إذا كان المستخدم مسجلاً للدخول، ننتظر حتى يصل فعلياً إلى الشاشة الرئيسية
       if (currentUser != null && currentPath == Routes.home) {
         timer.cancel();
-        Future.delayed(const Duration(milliseconds: 600), () {
+        _updateDelayTimer?.cancel();
+        _updateDelayTimer = Timer(const Duration(milliseconds: 600), () {
+          if (!mounted) return;
           final navContext =
               AppRouter.router.routerDelegate.navigatorKey.currentContext;
           if (navContext != null && navContext.mounted) {

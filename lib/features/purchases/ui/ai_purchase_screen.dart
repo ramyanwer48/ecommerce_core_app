@@ -246,7 +246,7 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
         borderRadius: BorderRadius.circular(32),
         border: Border.all(color: brandOrange, width: 2),
         boxShadow: [
-          BoxShadow(color: brandOrange.withOpacity(0.15), blurRadius: 24, offset: const Offset(0, 10)),
+          BoxShadow(color: brandOrange.withValues(alpha: 0.15), blurRadius: 24, offset: const Offset(0, 10)),
         ],
       ),
       child: Column(
@@ -259,7 +259,7 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
                 height: 90,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: brandOrange.withOpacity(0.15),
+                  color: brandOrange.withValues(alpha: 0.15),
                 ),
               ),
               Container(
@@ -268,7 +268,7 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: brandOrange,
-                  boxShadow: [BoxShadow(color: brandOrange.withOpacity(0.5), blurRadius: 15, offset: const Offset(0, 5))],
+                  boxShadow: [BoxShadow(color: brandOrange.withValues(alpha: 0.5), blurRadius: 15, offset: const Offset(0, 5))],
                 ),
                 child: const Icon(Icons.document_scanner_rounded, size: 35, color: Colors.white),
               ),
@@ -351,7 +351,7 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
         borderRadius: BorderRadius.circular(32),
         border: Border.all(color: brandOrange, width: 2),
         boxShadow: [
-          BoxShadow(color: brandOrange.withOpacity(0.15), blurRadius: 24, offset: const Offset(0, 10)),
+          BoxShadow(color: brandOrange.withValues(alpha: 0.15), blurRadius: 24, offset: const Offset(0, 10)),
         ],
       ),
       child: Column(
@@ -370,7 +370,7 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
                       height: 100,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: brandOrange.withOpacity((1.0 - _pulseController.value) * 0.3),
+                        color: brandOrange.withValues(alpha: (1.0 - _pulseController.value) * 0.3),
                       ),
                     ),
                   ),
@@ -380,7 +380,7 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
                     decoration: BoxDecoration(
                       color: brandOrange,
                       shape: BoxShape.circle,
-                      boxShadow: [BoxShadow(color: brandOrange.withOpacity(0.5), blurRadius: 20)],
+                      boxShadow: [BoxShadow(color: brandOrange.withValues(alpha: 0.5), blurRadius: 20)],
                     ),
                     child: const Icon(Icons.auto_awesome, size: 40, color: Colors.white),
                   ),
@@ -411,7 +411,7 @@ class _AiPurchaseScreenState extends State<AiPurchaseScreen> with SingleTickerPr
             child: ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: LinearProgressIndicator(
-                backgroundColor: Colors.white.withOpacity(0.1),
+                backgroundColor: Colors.white.withValues(alpha: 0.1),
                 valueColor: AlwaysStoppedAnimation<Color>(brandOrange),
                 minHeight: 4,
               ),

@@ -40,7 +40,7 @@ class _SplashScreenState extends State<SplashScreen> {
             alignment: const Alignment(0, 0.38), // مرفوع للأعلى ليبعد عن النصوص
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 100),
-              child: Container(
+              child: SizedBox(
                 height: 4,
                 // 👈 تم إزالة الـ BoxDecoration والـ BoxShadow اللي كان عامل الوهج البرتقالي تماماً
                 child: ClipRRect(

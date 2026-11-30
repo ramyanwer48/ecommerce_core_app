@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/routing/routes.dart';
-import '../../../core/theming/colors.dart';
 import '../../../core/localization/locale_cubit.dart';
 import '../../home/logic/favorites/favorites_cubit.dart';
 import '../../home/logic/favorites/favorites_state.dart';

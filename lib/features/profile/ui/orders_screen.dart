@@ -126,7 +126,7 @@ class OrdersScreen extends StatelessWidget {
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(color: brandOrange, width: 1.2),
                       boxShadow: [
-                        BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 4)),
+                        BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 10, offset: const Offset(0, 4)),
                       ],
                     ),
                     child: Padding(
@@ -236,7 +236,7 @@ class OrdersScreen extends StatelessWidget {
                                 ),
                                 style: TextButton.styleFrom(
                                   padding: const EdgeInsets.symmetric(vertical: 10),
-                                  backgroundColor: Colors.red.withOpacity(0.05),
+                                  backgroundColor: Colors.red.withValues(alpha: 0.05),
                                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                 ),
                               ),
@@ -291,52 +291,52 @@ class OrdersScreen extends StatelessWidget {
 
     switch (status.toLowerCase()) {
       case 'pending':
-        bgColor = brandOrange.withOpacity(0.15);
+        bgColor = brandOrange.withValues(alpha: 0.15);
         textColor = brandOrange;
         text = isArabic ? 'قيد الانتظار' : 'Pending';
         break;
       case 'processing':
-        bgColor = Colors.blue.withOpacity(0.15);
+        bgColor = Colors.blue.withValues(alpha: 0.15);
         textColor = Colors.blue;
         text = isArabic ? 'جاري التجهيز' : 'Processing';
         break;
       case 'waybill':
-        bgColor = Colors.indigo.withOpacity(0.15);
+        bgColor = Colors.indigo.withValues(alpha: 0.15);
         textColor = Colors.indigo;
         text = isArabic ? 'بوليصة الشحن' : 'Waybill';
         break;
       case 'shipped':
-        bgColor = Colors.purple.withOpacity(0.15);
+        bgColor = Colors.purple.withValues(alpha: 0.15);
         textColor = Colors.purple;
         text = isArabic ? 'في الطريق' : 'Shipped';
         break;
       case 'delivered':
-        bgColor = Colors.green.withOpacity(0.15);
+        bgColor = Colors.green.withValues(alpha: 0.15);
         textColor = Colors.green;
         text = isArabic ? 'تم التسليم' : 'Delivered';
         break;
       case 'cancelled':
-        bgColor = Colors.red.withOpacity(0.15);
+        bgColor = Colors.red.withValues(alpha: 0.15);
         textColor = Colors.red;
         text = isArabic ? 'ملغي' : 'Cancelled';
         break;
       case 'return requested':
-        bgColor = Colors.orangeAccent.withOpacity(0.15);
+        bgColor = Colors.orangeAccent.withValues(alpha: 0.15);
         textColor = Colors.orange.shade800;
         text = isArabic ? 'جاري الإرجاع' : 'Return Requested';
         break;
       case 'partial return requested':
-        bgColor = Colors.orangeAccent.withOpacity(0.15);
+        bgColor = Colors.orangeAccent.withValues(alpha: 0.15);
         textColor = Colors.orange.shade800;
         text = isArabic ? 'مرتجع جزئي' : 'Partial Return';
         break;
       case 'returned':
-        bgColor = Colors.grey.withOpacity(0.15);
+        bgColor = Colors.grey.withValues(alpha: 0.15);
         textColor = Colors.grey.shade800;
         text = isArabic ? 'تم الإرجاع' : 'Returned';
         break;
       default:
-        bgColor = Colors.grey.withOpacity(0.15);
+        bgColor = Colors.grey.withValues(alpha: 0.15);
         textColor = Colors.grey.shade700;
         text = status;
     }
@@ -361,7 +361,7 @@ class OrdersScreen extends StatelessWidget {
             children: [
               Container(
                 padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: Colors.orange.withOpacity(0.1), shape: BoxShape.circle),
+                decoration: BoxDecoration(color: Colors.orange.withValues(alpha: 0.1), shape: BoxShape.circle),
                 child: const Icon(Icons.warning_amber_rounded, color: Colors.orange),
               ),
               const SizedBox(width: 12),
@@ -553,7 +553,7 @@ class OrdersScreen extends StatelessWidget {
                       padding: const EdgeInsets.all(20),
                       decoration: BoxDecoration(
                         color: Colors.white,
-                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), offset: const Offset(0, -4), blurRadius: 10)],
+                        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), offset: const Offset(0, -4), blurRadius: 10)],
                       ),
                       child: Column(
                         children: [
@@ -624,7 +624,7 @@ class OrdersScreen extends StatelessWidget {
               children: [
                 Container(
                   padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(color: brandOrange.withOpacity(0.1), shape: BoxShape.circle),
+                  decoration: BoxDecoration(color: brandOrange.withValues(alpha: 0.1), shape: BoxShape.circle),
                   child: Icon(Icons.check_circle_rounded, color: brandOrange, size: 48),
                 ),
                 const SizedBox(height: 16),
@@ -679,7 +679,7 @@ class OrdersScreen extends StatelessWidget {
       case 'cancelled':
         return Container(
           padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(color: Colors.red.withOpacity(0.05), borderRadius: BorderRadius.circular(12)),
+          decoration: BoxDecoration(color: Colors.red.withValues(alpha: 0.05), borderRadius: BorderRadius.circular(12)),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -721,7 +721,7 @@ class OrdersScreen extends StatelessWidget {
                       color: isActive ? brandOrange : Colors.grey.shade100,
                       shape: BoxShape.circle,
                       border: Border.all(color: isActive ? brandOrange : Colors.grey.shade300, width: 1.5),
-                      boxShadow: isActive ? [BoxShadow(color: brandOrange.withOpacity(0.3), blurRadius: 6, offset: const Offset(0, 3))] : [],
+                      boxShadow: isActive ? [BoxShadow(color: brandOrange.withValues(alpha: 0.3), blurRadius: 6, offset: const Offset(0, 3))] : [],
                     ),
                     child: Icon(steps[index]['icon'] as IconData, size: 14, color: isActive ? Colors.white : Colors.grey.shade400),
                   ),

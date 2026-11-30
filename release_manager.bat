@@ -104,9 +104,11 @@ if exist "build\app\outputs\apk\release\app-release.apk" del /Q "build\app\outpu
 echo.
 echo [1/2] Running flutter pub get...
 call flutter pub get
-echo [2/2] Building Shorebird Release APK...
-call shorebird release android --artifact apk
-if errorlevel 1 (
+echo [2/2] Building Shorebird Release APK (Flutter 3.47.2)...
+call shorebird release android --artifact apk --flutter-version=3.47.2
+set "SB_ERR=!errorlevel!"
+call flutter pub get >nul 2>&1
+if not "!SB_ERR!"=="0" (
     echo [ERROR] Shorebird release failed!
     pause
     goto MENU
@@ -123,10 +125,20 @@ if errorlevel 1 (
 echo.
 echo [INFO] Pushing silent Dart patch to customers...
 call shorebird patch android
-if errorlevel 1 (
+set "SB_ERR=!errorlevel!"
+call flutter pub get >nul 2>&1
+if not "!SB_ERR!"=="0" (
     echo [ERROR] Shorebird patch failed!
     pause
     goto MENU
+)
+echo.
+echo ========================================================
+echo  [SUCCESS] Silent patch published!
+echo  Customers will receive it automatically on next restart.
+echo ========================================================
+pause
+goto MENU
 )
 echo.
 echo ========================================================

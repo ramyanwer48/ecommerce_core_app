@@ -500,7 +500,7 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
 
         return ListTile(
           leading: CircleAvatar(
-            backgroundColor: brandOrange.withOpacity(0.1),
+            backgroundColor: brandOrange.withValues(alpha: 0.1),
             child: Icon(Icons.local_shipping, color: brandOrange),
           ),
           title: Text(
@@ -701,7 +701,7 @@ class _WaybillsScreenState extends State<WaybillsScreen> {
                     child: Row(
                       children: [
                         CircleAvatar(
-                          backgroundColor: brandOrange.withOpacity(0.1),
+                          backgroundColor: brandOrange.withValues(alpha: 0.1),
                           child: Icon(Icons.qr_code_scanner, color: brandOrange),
                         ),
                         const SizedBox(width: 12),

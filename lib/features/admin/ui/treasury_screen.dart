@@ -529,7 +529,7 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
                     : [Colors.red.shade800, Colors.red.shade600],
               ),
               borderRadius: BorderRadius.circular(16),
-              boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 10, offset: const Offset(0, 5))],
+              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.15), blurRadius: 10, offset: const Offset(0, 5))],
             ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -632,7 +632,7 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
                     end: Alignment.bottomRight,
                   ),
                   borderRadius: BorderRadius.circular(16),
-                  boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.15), blurRadius: 10, offset: const Offset(0, 5))],
+                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.15), blurRadius: 10, offset: const Offset(0, 5))],
                 ),
                 child: Column(
                   children: [
@@ -780,7 +780,7 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
             color: Colors.red.shade50,
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: Colors.red.shade200, width: 1.5),
-            boxShadow: [BoxShadow(color: Colors.red.withOpacity(0.05), blurRadius: 8, offset: const Offset(0, 4))],
+            boxShadow: [BoxShadow(color: Colors.red.withValues(alpha: 0.05), blurRadius: 8, offset: const Offset(0, 4))],
           ),
           child: Column(
             children: [
@@ -913,13 +913,13 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: Colors.grey.shade200),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 8, offset: const Offset(0, 4))],
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.02), blurRadius: 8, offset: const Offset(0, 4))],
       ),
       child: Row(
         children: [
           Container(
             padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: color.withOpacity(0.1), borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
             child: Icon(icon, color: color, size: 28),
           ),
           const SizedBox(width: 16),
@@ -945,9 +945,9 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.05),
+        color: color.withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withOpacity(0.2)),
+        border: Border.all(color: color.withValues(alpha: 0.2)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

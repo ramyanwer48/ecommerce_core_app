@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/localization/locale_cubit.dart';
 import '../../invoices/logic/invoice_cubit.dart';
@@ -129,7 +128,7 @@ class _PurchaseInvoicesScreenState extends State<PurchaseInvoicesScreen> {
                         children: [
                           CircleAvatar(
                             radius: 16,
-                            backgroundColor: Colors.indigo.withOpacity(0.1),
+                            backgroundColor: Colors.indigo.withValues(alpha: 0.1),
                             child: const Icon(Icons.arrow_downward, color: Colors.indigo, size: 18),
                           ),
                           const SizedBox(width: 8),
@@ -154,8 +153,8 @@ class _PurchaseInvoicesScreenState extends State<PurchaseInvoicesScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
                         color: invoice.status == 'paid'
-                            ? Colors.green.withOpacity(0.1)
-                            : Colors.orange.withOpacity(0.1),
+                            ? Colors.green.withValues(alpha: 0.1)
+                            : Colors.orange.withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
@@ -226,7 +225,7 @@ class _PurchaseInvoicesScreenState extends State<PurchaseInvoicesScreen> {
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: Colors.blueGrey.withOpacity(0.05),
+                    color: Colors.blueGrey.withValues(alpha: 0.05),
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(color: Colors.grey.shade200),
                   ),

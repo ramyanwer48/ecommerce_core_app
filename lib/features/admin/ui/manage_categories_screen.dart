@@ -387,7 +387,7 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                               decoration: BoxDecoration(
-                                color: appPrimaryColor.withOpacity(0.05),
+                                color: appPrimaryColor.withValues(alpha: 0.05),
                                 borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
                               ),
                               child: Row(
@@ -434,7 +434,7 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
                                         decoration: BoxDecoration(
                                           color: Colors.grey.shade50,
                                           borderRadius: BorderRadius.circular(20),
-                                          border: Border.all(color: appSecondaryColor.withOpacity(0.5), width: 1.2),
+                                          border: Border.all(color: appSecondaryColor.withValues(alpha: 0.5), width: 1.2),
                                         ),
                                         child: Row(
                                           mainAxisSize: MainAxisSize.min,
@@ -462,7 +462,7 @@ class _ManageCategoriesScreenState extends State<ManageCategoriesScreen> {
                                       ),
                                       style: TextButton.styleFrom(
                                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                        backgroundColor: appSecondaryColor.withOpacity(0.1),
+                                        backgroundColor: appSecondaryColor.withValues(alpha: 0.1),
                                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                       ),
                                     ),

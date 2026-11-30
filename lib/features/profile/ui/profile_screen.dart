@@ -139,7 +139,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               const SizedBox(height: 20),
               ListTile(
-                leading: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: brandOrange.withOpacity(0.1), shape: BoxShape.circle), child: Icon(Icons.camera_alt_rounded, color: brandOrange)),
+                leading: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: brandOrange.withValues(alpha: 0.1), shape: BoxShape.circle), child: Icon(Icons.camera_alt_rounded, color: brandOrange)),
                 title: Text(
                   isArabic ? 'التقاط صورة بالكاميرا' : 'Take Photo with Camera',
                   style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
@@ -150,7 +150,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 },
               ),
               ListTile(
-                leading: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: primaryNavy.withOpacity(0.1), shape: BoxShape.circle), child: Icon(Icons.photo_library_rounded, color: primaryNavy)),
+                leading: Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: primaryNavy.withValues(alpha: 0.1), shape: BoxShape.circle), child: Icon(Icons.photo_library_rounded, color: primaryNavy)),
                 title: Text(
                   isArabic ? 'اختيار من الاستوديو' : 'Choose from Gallery',
                   style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
@@ -223,7 +223,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     padding: const EdgeInsets.all(4),
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      border: Border.all(color: brandOrange.withOpacity(0.5), width: 2),
+                      border: Border.all(color: brandOrange.withValues(alpha: 0.5), width: 2),
                     ),
                     child: CircleAvatar(
                       radius: 50,
@@ -232,7 +232,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       child: _isUploading
                           ? CircularProgressIndicator(color: brandOrange)
                           : user?.photoURL == null
-                          ? Icon(Icons.person_rounded, size: 50, color: primaryNavy.withOpacity(0.5))
+                          ? Icon(Icons.person_rounded, size: 50, color: primaryNavy.withValues(alpha: 0.5))
                           : null,
                     ),
                   ),
@@ -270,7 +270,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
                 leading: Container(
                   padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(color: brandOrange.withOpacity(0.1), borderRadius: BorderRadius.circular(10)),
+                  decoration: BoxDecoration(color: brandOrange.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
                   child: Icon(Icons.receipt_long_rounded, color: brandOrange),
                 ),
                 title: Text(
@@ -289,7 +289,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
                 leading: Container(
                   padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(color: primaryNavy.withOpacity(0.1), borderRadius: BorderRadius.circular(10)),
+                  decoration: BoxDecoration(color: primaryNavy.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
                   child: Icon(Icons.location_on_rounded, color: primaryNavy),
                 ),
                 title: Text(

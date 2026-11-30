@@ -6,8 +6,6 @@ import 'package:go_router/go_router.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/routing/routes.dart';
-import '../../../core/theming/colors.dart';
-import '../../../core/theming/styles.dart';
 import '../../../core/localization/locale_cubit.dart';
 import '../logic/auth_cubit.dart';
 import '../logic/auth_state.dart';
@@ -32,17 +30,14 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _loadSavedEmail() async {
     final prefs = await SharedPreferences.getInstance();
-    final savedEmail = prefs.getString('saved_email');
+    if (!mounted) return;
 
+    final savedEmail = prefs.getString('saved_email');
     if (savedEmail != null && savedEmail.isNotEmpty) {
       setState(() {
         _isRememberMeChecked = true;
       });
-      Future.microtask(() {
-        if (mounted) {
-          context.read<AuthCubit>().emailController.text = savedEmail;
-        }
-      });
+      context.read<AuthCubit>().emailController.text = savedEmail;
     }
   }
 
@@ -80,6 +75,7 @@ class _LoginScreenState extends State<LoginScreen> {
               if (state is AuthSuccess) {
                 final prefs = await SharedPreferences.getInstance();
                 final supportsBiometrics = await _deviceSupportsBiometrics();
+                if (!mounted) return;
 
                 // لو الجهاز لا يدعم البصمة أو لا توجد بصمة مسجلة، ندخل مباشرة بدون إزعاج العميل
                 if (!supportsBiometrics) {
@@ -89,7 +85,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   return;
                 }
 
-                bool hasAskedBiometric = prefs.getBool('has_asked_biometric') ?? false;
+                final bool hasAskedBiometric =
+                    prefs.getBool('has_asked_biometric') ?? false;
 
                 if (!hasAskedBiometric && context.mounted) {
                   showDialog<void>(
@@ -105,7 +102,8 @@ class _LoginScreenState extends State<LoginScreen> {
                         child: Dialog(
                           backgroundColor: Colors.transparent,
                           elevation: 0,
-                          insetPadding: const EdgeInsets.symmetric(horizontal: 28),
+                          insetPadding:
+                          const EdgeInsets.symmetric(horizontal: 28),
                           child: Container(
                             padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
                             decoration: BoxDecoration(
@@ -182,15 +180,19 @@ class _LoginScreenState extends State<LoginScreen> {
                                             backgroundColor: dialogNavy,
                                             foregroundColor: dialogOrange,
                                             elevation: 0,
-                                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                            ),
                                             shape: RoundedRectangleBorder(
-                                              borderRadius: BorderRadius.circular(12),
+                                              borderRadius:
+                                              BorderRadius.circular(12),
                                             ),
                                           ),
                                           onPressed: () async {
                                             bool verified = false;
                                             try {
-                                              verified = await _localAuth.authenticate(
+                                              verified =
+                                              await _localAuth.authenticate(
                                                 localizedReason: ar
                                                     ? 'قم بتأكيد البصمة لتفعيل الدخول السريع'
                                                     : 'Verify your biometrics to enable quick login',
@@ -198,10 +200,20 @@ class _LoginScreenState extends State<LoginScreen> {
                                             } catch (_) {
                                               verified = false;
                                             }
-                                            await prefs.setBool('isBiometricEnabled', verified);
-                                            await prefs.setBool('has_asked_biometric', true);
-                                            if (dialogContext.mounted) Navigator.pop(dialogContext);
-                                            if (context.mounted) context.go(Routes.mainLayout);
+                                            await prefs.setBool(
+                                              'isBiometricEnabled',
+                                              verified,
+                                            );
+                                            await prefs.setBool(
+                                              'has_asked_biometric',
+                                              true,
+                                            );
+                                            if (dialogContext.mounted) {
+                                              Navigator.pop(dialogContext);
+                                            }
+                                            if (context.mounted) {
+                                              context.go(Routes.mainLayout);
+                                            }
                                           },
                                           child: FittedBox(
                                             fit: BoxFit.scaleDown,
@@ -226,20 +238,35 @@ class _LoginScreenState extends State<LoginScreen> {
                                         child: OutlinedButton(
                                           style: OutlinedButton.styleFrom(
                                             foregroundColor: dialogNavy,
-                                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                            ),
                                             side: BorderSide(
-                                              color: dialogNavy.withValues(alpha: 0.28),
+                                              color: dialogNavy.withValues(
+                                                alpha: 0.28,
+                                              ),
                                               width: 1.2,
                                             ),
                                             shape: RoundedRectangleBorder(
-                                              borderRadius: BorderRadius.circular(12),
+                                              borderRadius:
+                                              BorderRadius.circular(12),
                                             ),
                                           ),
                                           onPressed: () async {
-                                            await prefs.setBool('isBiometricEnabled', false);
-                                            await prefs.setBool('has_asked_biometric', true);
-                                            if (dialogContext.mounted) Navigator.pop(dialogContext);
-                                            if (context.mounted) context.go(Routes.mainLayout);
+                                            await prefs.setBool(
+                                              'isBiometricEnabled',
+                                              false,
+                                            );
+                                            await prefs.setBool(
+                                              'has_asked_biometric',
+                                              true,
+                                            );
+                                            if (dialogContext.mounted) {
+                                              Navigator.pop(dialogContext);
+                                            }
+                                            if (context.mounted) {
+                                              context.go(Routes.mainLayout);
+                                            }
                                           },
                                           child: FittedBox(
                                             fit: BoxFit.scaleDown,
@@ -271,15 +298,18 @@ class _LoginScreenState extends State<LoginScreen> {
                   if (context.mounted) context.go(Routes.mainLayout);
                 }
               } else if (state is AuthFailure) {
-                bool isNetworkError = state.errorMessage.contains('الإنترنت') ||
-                    state.errorMessage.toLowerCase().contains('internet') ||
-                    state.errorMessage.toLowerCase().contains('network');
+                final bool isNetworkError =
+                    state.errorMessage.contains('الإنترنت') ||
+                        state.errorMessage.toLowerCase().contains('internet') ||
+                        state.errorMessage.toLowerCase().contains('network');
                 showDialog(
                   context: context,
                   builder: (dialogContext) => Directionality(
                     textDirection: ar ? TextDirection.rtl : TextDirection.ltr,
                     child: Dialog(
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
+                      ),
                       backgroundColor: Colors.white,
                       child: Padding(
                         padding: const EdgeInsets.all(24.0),
@@ -288,9 +318,14 @@ class _LoginScreenState extends State<LoginScreen> {
                           children: [
                             Container(
                               padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(color: Colors.red.shade50, shape: BoxShape.circle),
+                              decoration: BoxDecoration(
+                                color: Colors.red.shade50,
+                                shape: BoxShape.circle,
+                              ),
                               child: Icon(
-                                isNetworkError ? Icons.wifi_off_rounded : Icons.error_outline_rounded,
+                                isNetworkError
+                                    ? Icons.wifi_off_rounded
+                                    : Icons.error_outline_rounded,
                                 color: Colors.redAccent,
                                 size: 48,
                               ),
@@ -298,13 +333,23 @@ class _LoginScreenState extends State<LoginScreen> {
                             const SizedBox(height: 16),
                             Text(
                               ar ? 'تنبيه' : 'Notice',
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 20, color: primaryNavy),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'Cairo',
+                                fontSize: 20,
+                                color: primaryNavy,
+                              ),
                             ),
                             const SizedBox(height: 8),
                             Text(
                               state.errorMessage,
                               textAlign: TextAlign.center,
-                              style: const TextStyle(fontFamily: 'Cairo', fontSize: 14, color: Colors.black87, height: 1.5),
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 14,
+                                color: Colors.black87,
+                                height: 1.5,
+                              ),
                             ),
                             const SizedBox(height: 24),
                             SizedBox(
@@ -314,12 +359,20 @@ class _LoginScreenState extends State<LoginScreen> {
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: primaryNavy,
                                   elevation: 0,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  padding:
+                                  const EdgeInsets.symmetric(vertical: 12),
                                 ),
                                 child: Text(
                                   ar ? 'حسناً' : 'OK',
-                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontFamily: 'Cairo', fontSize: 16),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                    fontFamily: 'Cairo',
+                                    fontSize: 16,
+                                  ),
                                 ),
                               ),
                             ),
@@ -339,7 +392,8 @@ class _LoginScreenState extends State<LoginScreen> {
                 key: cubit.formKey,
                 child: SingleChildScrollView(
                   physics: const BouncingScrollPhysics(),
-                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  keyboardDismissBehavior:
+                  ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: const EdgeInsets.fromLTRB(24.0, 12.0, 24.0, 20.0),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -354,16 +408,25 @@ class _LoginScreenState extends State<LoginScreen> {
                             context.read<LocaleCubit>().toggleLanguage();
                           },
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
                             decoration: BoxDecoration(
                               color: primaryNavy.withValues(alpha: 0.08),
                               borderRadius: BorderRadius.circular(20),
-                              border: Border.all(color: primaryNavy.withValues(alpha: 0.25)),
+                              border: Border.all(
+                                color: primaryNavy.withValues(alpha: 0.25),
+                              ),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Icon(Icons.language_rounded, color: primaryNavy, size: 16),
+                                const Icon(
+                                  Icons.language_rounded,
+                                  color: primaryNavy,
+                                  size: 16,
+                                ),
                                 const SizedBox(width: 4),
                                 Text(
                                   isArabic ? 'EN' : 'عربي',
@@ -401,7 +464,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
                       TextFormField(
                         controller: cubit.emailController,
-                        style: const TextStyle(color: primaryNavy, fontFamily: 'Cairo'),
+                        style: const TextStyle(
+                          color: primaryNavy,
+                          fontFamily: 'Cairo',
+                        ),
                         keyboardType: TextInputType.emailAddress,
                         validator: (value) {
                           if (value == null || value.trim().isEmpty) {
@@ -411,7 +477,8 @@ class _LoginScreenState extends State<LoginScreen> {
                             );
                           }
                           final trimmed = value.trim();
-                          if (!trimmed.contains('@') && !AuthCubit.isValidEgyptianPhone(trimmed)) {
+                          if (!trimmed.contains('@') &&
+                              !AuthCubit.isValidEgyptianPhone(trimmed)) {
                             return context.trRead(
                               'الرجاء إدخال رقم موبايل مصري صحيح (11 رقم يبدأ بـ 010 أو 011 أو 012 أو 015)',
                               'Please enter a valid Egyptian mobile number (11 digits starting with 010, 011, 012, or 015)',
@@ -420,22 +487,34 @@ class _LoginScreenState extends State<LoginScreen> {
                           return null;
                         },
                         decoration: InputDecoration(
-                          hintText: context.tr('رقم الموبايل أو البريد الإلكتروني', 'Phone number or email'),
-                          hintStyle: const TextStyle(color: Colors.grey, fontFamily: 'Cairo'),
-                          prefixIcon: Icon(Icons.person_outline, color: brandOrange),
+                          hintText: context.tr(
+                            'رقم الموبايل أو البريد الإلكتروني',
+                            'Phone number or email',
+                          ),
+                          hintStyle: const TextStyle(
+                            color: Colors.grey,
+                            fontFamily: 'Cairo',
+                          ),
+                          prefixIcon:
+                          Icon(Icons.person_outline, color: brandOrange),
                           filled: true,
                           fillColor: Colors.grey.shade50,
                           enabledBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: Colors.grey.shade300, width: 1),
+                            borderSide: BorderSide(
+                              color: Colors.grey.shade300,
+                              width: 1,
+                            ),
                           ),
                           focusedBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: brandOrange, width: 2),
+                            borderSide:
+                            BorderSide(color: brandOrange, width: 2),
                           ),
                           errorBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
-                            borderSide: const BorderSide(color: Colors.red, width: 1),
+                            borderSide:
+                            const BorderSide(color: Colors.red, width: 1),
                           ),
                         ),
                       ),
@@ -444,8 +523,12 @@ class _LoginScreenState extends State<LoginScreen> {
                       TextFormField(
                         controller: cubit.passwordController,
                         obscureText: true,
-                        style: const TextStyle(color: primaryNavy, fontFamily: 'Cairo'),
-                        validator: (value) => (value == null || value.isEmpty || value.length < 6)
+                        style: const TextStyle(
+                          color: primaryNavy,
+                          fontFamily: 'Cairo',
+                        ),
+                        validator: (value) =>
+                        (value == null || value.isEmpty || value.length < 6)
                             ? context.trRead(
                           'كلمة المرور يجب أن تكون 6 أحرف على الأقل',
                           'Password must be at least 6 characters',
@@ -453,21 +536,30 @@ class _LoginScreenState extends State<LoginScreen> {
                             : null,
                         decoration: InputDecoration(
                           hintText: context.tr('كلمة المرور', 'Password'),
-                          hintStyle: const TextStyle(color: Colors.grey, fontFamily: 'Cairo'),
-                          prefixIcon: Icon(Icons.lock_outline, color: brandOrange),
+                          hintStyle: const TextStyle(
+                            color: Colors.grey,
+                            fontFamily: 'Cairo',
+                          ),
+                          prefixIcon:
+                          Icon(Icons.lock_outline, color: brandOrange),
                           filled: true,
                           fillColor: Colors.grey.shade50,
                           enabledBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: Colors.grey.shade300, width: 1),
+                            borderSide: BorderSide(
+                              color: Colors.grey.shade300,
+                              width: 1,
+                            ),
                           ),
                           focusedBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(color: brandOrange, width: 2),
+                            borderSide:
+                            BorderSide(color: brandOrange, width: 2),
                           ),
                           errorBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
-                            borderSide: const BorderSide(color: Colors.red, width: 1),
+                            borderSide:
+                            const BorderSide(color: Colors.red, width: 1),
                           ),
                         ),
                       ),
@@ -476,20 +568,31 @@ class _LoginScreenState extends State<LoginScreen> {
                       Row(
                         children: [
                           Theme(
-                            data: ThemeData(unselectedWidgetColor: Colors.grey.shade400),
+                            data: ThemeData(
+                              unselectedWidgetColor: Colors.grey.shade400,
+                            ),
                             child: Checkbox(
                               value: _isRememberMeChecked,
                               activeColor: brandOrange,
                               checkColor: Colors.white,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(4),
+                              ),
                               onChanged: (value) {
-                                setState(() { _isRememberMeChecked = value ?? false; });
+                                setState(() {
+                                  _isRememberMeChecked = value ?? false;
+                                });
                               },
                             ),
                           ),
                           Text(
                             context.tr('تذكرني', 'Remember me'),
-                            style: const TextStyle(color: primaryNavy, fontWeight: FontWeight.w600, fontFamily: 'Cairo', fontSize: 15),
+                            style: const TextStyle(
+                              color: primaryNavy,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: 'Cairo',
+                              fontSize: 15,
+                            ),
                           ),
                         ],
                       ),
@@ -508,13 +611,20 @@ class _LoginScreenState extends State<LoginScreen> {
                             ? null
                             : () async {
                           if (cubit.formKey.currentState!.validate()) {
+                            final String emailToSave =
+                            cubit.emailController.text.trim();
                             setState(() => _isGoogleLoading = false);
-                            final prefs = await SharedPreferences.getInstance();
+                            final prefs =
+                            await SharedPreferences.getInstance();
                             if (_isRememberMeChecked) {
-                              await prefs.setString('saved_email', cubit.emailController.text.trim());
+                              await prefs.setString(
+                                'saved_email',
+                                emailToSave,
+                              );
                             } else {
                               await prefs.remove('saved_email');
                             }
+                            if (!mounted) return;
                             cubit.emitLoginStates();
                           }
                         },
@@ -522,11 +632,19 @@ class _LoginScreenState extends State<LoginScreen> {
                             ? const SizedBox(
                           height: 24,
                           width: 24,
-                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2.5,
+                          ),
                         )
                             : Text(
                           context.tr('تسجيل الدخول', 'Sign In'),
-                          style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold, fontFamily: 'Cairo'),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            fontFamily: 'Cairo',
+                          ),
                         ),
                       ),
 
@@ -535,15 +653,30 @@ class _LoginScreenState extends State<LoginScreen> {
                       // فاصل بين الدخول التقليدي وحساب جوجل
                       Row(
                         children: [
-                          Expanded(child: Divider(color: Colors.grey.shade300, thickness: 1)),
+                          Expanded(
+                            child: Divider(
+                              color: Colors.grey.shade300,
+                              thickness: 1,
+                            ),
+                          ),
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 14),
                             child: Text(
                               context.tr('أو', 'OR'),
-                              style: TextStyle(color: Colors.grey.shade600, fontFamily: 'Cairo', fontSize: 14, fontWeight: FontWeight.w600),
+                              style: TextStyle(
+                                color: Colors.grey.shade600,
+                                fontFamily: 'Cairo',
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
-                          Expanded(child: Divider(color: Colors.grey.shade300, thickness: 1)),
+                          Expanded(
+                            child: Divider(
+                              color: Colors.grey.shade300,
+                              thickness: 1,
+                            ),
+                          ),
                         ],
                       ),
 
@@ -555,7 +688,10 @@ class _LoginScreenState extends State<LoginScreen> {
                           backgroundColor: Colors.white,
                           foregroundColor: primaryNavy,
                           padding: const EdgeInsets.symmetric(vertical: 14),
-                          side: BorderSide(color: Colors.grey.shade300, width: 1.2),
+                          side: BorderSide(
+                            color: Colors.grey.shade300,
+                            width: 1.2,
+                          ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
                           ),
@@ -570,7 +706,10 @@ class _LoginScreenState extends State<LoginScreen> {
                             ? const SizedBox(
                           height: 24,
                           width: 24,
-                          child: CircularProgressIndicator(color: primaryNavy, strokeWidth: 2.5),
+                          child: CircularProgressIndicator(
+                            color: primaryNavy,
+                            strokeWidth: 2.5,
+                          ),
                         )
                             : Row(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -578,7 +717,10 @@ class _LoginScreenState extends State<LoginScreen> {
                             const _GoogleLogoIcon(size: 22),
                             const SizedBox(width: 12),
                             Text(
-                              context.tr('المتابعة بحساب جوجل', 'Continue with Google'),
+                              context.tr(
+                                'المتابعة بحساب جوجل',
+                                'Continue with Google',
+                              ),
                               style: const TextStyle(
                                 color: primaryNavy,
                                 fontSize: 16,
@@ -600,14 +742,25 @@ class _LoginScreenState extends State<LoginScreen> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                context.tr('ليس لديك حساب؟', "Don't have an account?"),
-                                style: const TextStyle(color: Colors.grey, fontFamily: 'Cairo', fontSize: 15),
+                                context.tr(
+                                  'ليس لديك حساب؟',
+                                  "Don't have an account?",
+                                ),
+                                style: const TextStyle(
+                                  color: Colors.grey,
+                                  fontFamily: 'Cairo',
+                                  fontSize: 15,
+                                ),
                               ),
                               TextButton(
                                 style: TextButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 4,
+                                  ),
                                   minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  tapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
                                 ),
                                 onPressed: () {
                                   context.push(Routes.signUp);
@@ -668,13 +821,37 @@ class _GoogleLogoPainter extends CustomPainter {
       ..strokeCap = StrokeCap.butt;
 
     // الأحمر (أعلى)
-    canvas.drawArc(rect, -150 * math.pi / 180, 115 * math.pi / 180, false, arcPaint(const Color(0xFFEA4335)));
+    canvas.drawArc(
+      rect,
+      -150 * math.pi / 180,
+      115 * math.pi / 180,
+      false,
+      arcPaint(const Color(0xFFEA4335)),
+    );
     // الأصفر (يسار)
-    canvas.drawArc(rect, 148 * math.pi / 180, 65 * math.pi / 180, false, arcPaint(const Color(0xFFFBBC05)));
+    canvas.drawArc(
+      rect,
+      148 * math.pi / 180,
+      65 * math.pi / 180,
+      false,
+      arcPaint(const Color(0xFFFBBC05)),
+    );
     // الأخضر (أسفل)
-    canvas.drawArc(rect, 42 * math.pi / 180, 108 * math.pi / 180, false, arcPaint(const Color(0xFF34A853)));
+    canvas.drawArc(
+      rect,
+      42 * math.pi / 180,
+      108 * math.pi / 180,
+      false,
+      arcPaint(const Color(0xFF34A853)),
+    );
     // الأزرق (يمين)
-    canvas.drawArc(rect, -5 * math.pi / 180, 50 * math.pi / 180, false, arcPaint(const Color(0xFF4285F4)));
+    canvas.drawArc(
+      rect,
+      -5 * math.pi / 180,
+      50 * math.pi / 180,
+      false,
+      arcPaint(const Color(0xFF4285F4)),
+    );
 
     // الخط الأفقي الأزرق لحرف G
     final Paint barPaint = Paint()

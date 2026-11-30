@@ -67,8 +67,7 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
               onPrimary: Colors.white,
               surface: Colors.white,
               onSurface: primaryNavy,
-            ),
-            dialogBackgroundColor: Colors.white,
+            ), dialogTheme: DialogThemeData(backgroundColor: Colors.white),
           ),
           child: Directionality(
             textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
@@ -129,7 +128,7 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
                 color: Colors.white,
-                boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 8, offset: const Offset(0, 4))],
+                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 8, offset: const Offset(0, 4))],
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -300,7 +299,7 @@ class _SalesInvoicesScreenState extends State<SalesInvoicesScreen> {
                         margin: const EdgeInsets.only(bottom: 14),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(16),
-                          side: BorderSide(color: brandOrange.withOpacity(0.5), width: 1.5),
+                          side: BorderSide(color: brandOrange.withValues(alpha: 0.5), width: 1.5),
                         ),
                         child: Padding(
                           padding: const EdgeInsets.all(16.0),

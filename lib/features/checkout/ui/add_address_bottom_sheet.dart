@@ -213,7 +213,7 @@ class _AddAddressBottomSheetState extends State<AddAddressBottomSheet> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: DropdownButtonFormField<String>(
-        value: value,
+        initialValue: value,
         isExpanded: true,
         icon: const Icon(Icons.arrow_drop_down_rounded, color: Colors.grey),
         style: const TextStyle(fontFamily: 'Cairo', fontSize: 14, fontWeight: FontWeight.bold, color: Colors.black87),
@@ -283,7 +283,7 @@ class _AddAddressBottomSheetState extends State<AddAddressBottomSheet> {
                     children: [
                       Container(
                         padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(color: brandOrange.withOpacity(0.1), shape: BoxShape.circle),
+                        decoration: BoxDecoration(color: brandOrange.withValues(alpha: 0.1), shape: BoxShape.circle),
                         child: Icon(Icons.location_on_rounded, color: brandOrange, size: 24),
                       ),
                       const SizedBox(width: 12),

@@ -69,7 +69,7 @@ class ManageReturnsView extends StatelessWidget {
                   );
                 },
                 style: TextButton.styleFrom(
-                  backgroundColor: Colors.orange.withOpacity(0.15),
+                  backgroundColor: Colors.orange.withValues(alpha: 0.15),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
                 ),
@@ -191,7 +191,7 @@ class ManageReturnsView extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: brandOrange, width: 1.2),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 4)),
+          BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 10, offset: const Offset(0, 4)),
         ],
       ),
       child: Padding(
@@ -360,7 +360,7 @@ class ManageReturnsView extends StatelessWidget {
             children: [
               Container(
                 padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: (isApprove ? Colors.green : Colors.red).withOpacity(0.1), shape: BoxShape.circle),
+                decoration: BoxDecoration(color: (isApprove ? Colors.green : Colors.red).withValues(alpha: 0.1), shape: BoxShape.circle),
                 child: Icon(isApprove ? Icons.check_circle : Icons.warning_amber_rounded, color: isApprove ? Colors.green : Colors.red),
               ),
               const SizedBox(width: 12),
@@ -419,7 +419,7 @@ class ManageReturnsView extends StatelessWidget {
               children: [
                 Container(
                   padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(color: Colors.green.withOpacity(0.1), shape: BoxShape.circle),
+                  decoration: BoxDecoration(color: Colors.green.withValues(alpha: 0.1), shape: BoxShape.circle),
                   child: const Icon(Icons.check_circle_rounded, color: Colors.green, size: 48),
                 ),
                 const SizedBox(height: 16),

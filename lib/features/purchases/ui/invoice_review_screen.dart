@@ -31,7 +31,7 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
   double? _currentGlobalMargin;
 
   List _extractedItems = [];
-  Map _localTaxonomy = {};
+  final Map _localTaxonomy = {};
   bool _isLoadingCategories = true;
 
   double _getSafeDouble(dynamic val) {
@@ -176,9 +176,9 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
                     onPressed: () {
                       Navigator.pop(ctx);
                       if (targetItemIndex == null) {
-                        _applyGlobalProfitMargin(margin as double);
+                        _applyGlobalProfitMargin(margin);
                       } else {
-                        _applyItemProfitMargin(targetItemIndex, margin as double);
+                        _applyItemProfitMargin(targetItemIndex, margin);
                       }
                     },
                     child: Text(
@@ -201,7 +201,7 @@ class _InvoiceReviewScreenState extends State<InvoiceReviewScreen> {
       Map itemMap = item as Map;
       double cartonPrice = double.tryParse((itemMap['priceController'] as TextEditingController).text) ?? 0.0;
       int qtyCarton = int.tryParse((itemMap['qtyController'] as TextEditingController).text) ?? 0;
-      return (totalSum as double) + (cartonPrice * qtyCarton);
+      return (totalSum) + (cartonPrice * qtyCarton);
     });
   }
 

@@ -1,12 +1,60 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+double _parseDouble(dynamic value, {double defaultValue = 0.0}) {
+  if (value == null) return defaultValue;
+  if (value is num) return value.toDouble();
+  return double.tryParse(value.toString().trim()) ?? defaultValue;
+}
+
+int _parseInt(dynamic value, {int defaultValue = 0}) {
+  if (value == null) return defaultValue;
+  if (value is int) return value;
+  if (value is num) return value.toInt();
+  final String text = value.toString().trim();
+  return int.tryParse(text) ?? double.tryParse(text)?.toInt() ?? defaultValue;
+}
+
+bool _parseBool(dynamic value, {required bool defaultValue}) {
+  if (value == null) return defaultValue;
+  if (value is bool) return value;
+  if (value is num) return value != 0;
+  final String text = value.toString().trim().toLowerCase();
+  if (text == 'true' || text == '1') return true;
+  if (text == 'false' || text == '0') return false;
+  return defaultValue;
+}
+
+List<String> _parseStringList(dynamic value) {
+  if (value is! List) return <String>[];
+  return value
+      .where((e) => e != null)
+      .map((e) => e.toString().trim())
+      .where((e) => e.isNotEmpty)
+      .toList();
+}
+
+DateTime _parseDate(dynamic value) {
+  if (value is Timestamp) return value.toDate();
+  if (value is DateTime) return value;
+  if (value is int) return DateTime.fromMillisecondsSinceEpoch(value);
+  if (value is String && value.trim().isNotEmpty) {
+    return DateTime.tryParse(value.trim()) ?? DateTime.now();
+  }
+  return DateTime.now();
+}
+
 class ProductBatch {
   final String batchId;
   final int quantity;
   final double costPrice;
   final DateTime dateAdded;
 
-  ProductBatch({required this.batchId, required this.quantity, required this.costPrice, required this.dateAdded});
+  ProductBatch({
+    required this.batchId,
+    required this.quantity,
+    required this.costPrice,
+    required this.dateAdded,
+  });
 
   Map<String, dynamic> toJson() => {
     'batchId': batchId,
@@ -16,18 +64,15 @@ class ProductBatch {
   };
 
   factory ProductBatch.fromJson(Map<String, dynamic> json) {
-    DateTime parsedDate = DateTime.now();
-    if (json['dateAdded'] is Timestamp) {
-      parsedDate = (json['dateAdded'] as Timestamp).toDate();
-    } else if (json['dateAdded'] is String) {
-      parsedDate = DateTime.tryParse(json['dateAdded']) ?? DateTime.now();
-    }
+    final double resolvedCost = json['costPrice'] != null
+        ? _parseDouble(json['costPrice'])
+        : _parseDouble(json['sellingPrice']);
 
     return ProductBatch(
       batchId: json['batchId']?.toString() ?? '',
-      quantity: (json['quantity'] as num?)?.toInt() ?? 0,
-      costPrice: (json['costPrice'] as num?)?.toDouble() ?? (json['sellingPrice'] as num?)?.toDouble() ?? 0.0,
-      dateAdded: parsedDate,
+      quantity: _parseInt(json['quantity']),
+      costPrice: resolvedCost,
+      dateAdded: _parseDate(json['dateAdded']),
     );
   }
 }
@@ -88,57 +133,84 @@ class ProductModel {
     this.descriptionAr = '',
     this.descriptionEn = '',
     required this.price,
-    this.oldPrice = 0.0, this.salesCount = 0,
-    this.rating = 0.0, this.reviewsCount = 0,
-    required this.imageUrl, required this.images, required this.variations, required this.category,
-    this.subCategory = 'Uncategorized', this.barcodes = const [], this.unitOfMeasure = 'Piece', this.storageLocation = 'Main Storage',
+    this.oldPrice = 0.0,
+    this.salesCount = 0,
+    this.rating = 0.0,
+    this.reviewsCount = 0,
+    required this.imageUrl,
+    required this.images,
+    required this.variations,
+    required this.category,
+    this.subCategory = 'Uncategorized',
+    this.barcodes = const [],
+    this.unitOfMeasure = 'Piece',
+    this.storageLocation = 'Main Storage',
     this.inStock = true,
-    this.isActive = true, required this.batches,
-    int dbStockQuantity = 0,
-  }) : _dbStockQuantity = dbStockQuantity;
+    this.isActive = true,
+    required this.batches,
+    this._dbStockQuantity = 0,
+  });
 
   factory ProductModel.fromJson(Map<String, dynamic> json, String documentId) {
-    List<String> parsedImages = [];
-    if (json['imageUrls'] != null) {
-      parsedImages = List<String>.from(json['imageUrls']);
-    } else if (json['images'] != null) {
-      parsedImages = List<String>.from(json['images']);
-    } else if (json['imageUrl'] != null && json['imageUrl'].toString().isNotEmpty) {
-      parsedImages = [json['imageUrl']];
+    List<String> parsedImages = _parseStringList(json['imageUrls']);
+    if (parsedImages.isEmpty) {
+      parsedImages = _parseStringList(json['images']);
     }
 
-    List<String> parsedVariations = [];
-    if (json['variations'] != null) parsedVariations = List<String>.from(json['variations']);
+    String resolvedImageUrl = json['imageUrl']?.toString().trim() ?? '';
+    if (parsedImages.isEmpty && resolvedImageUrl.isNotEmpty) {
+      parsedImages = [resolvedImageUrl];
+    } else if (resolvedImageUrl.isEmpty && parsedImages.isNotEmpty) {
+      resolvedImageUrl = parsedImages.first;
+    }
 
-    List<String> parsedBarcodes = [];
-    if (json['barcodes'] != null) parsedBarcodes = List<String>.from(json['barcodes']);
+    final List<String> parsedVariations = _parseStringList(json['variations']);
 
-    List<ProductBatch> parsedBatches = [];
-    if (json['batches'] != null) {
-      parsedBatches = (json['batches'] as List).map((b) => ProductBatch.fromJson(Map<String, dynamic>.from(b as Map))).toList();
+    List<String> parsedBarcodes = _parseStringList(json['barcodes']);
+    if (parsedBarcodes.isEmpty) {
+      final String singleBarcode = json['barcode']?.toString().trim() ?? '';
+      if (singleBarcode.isNotEmpty) {
+        parsedBarcodes = [singleBarcode];
+      }
+    }
+
+    final List<ProductBatch> parsedBatches = [];
+    final dynamic rawBatches = json['batches'];
+    if (rawBatches is List) {
+      for (final b in rawBatches) {
+        if (b is Map) {
+          parsedBatches.add(
+            ProductBatch.fromJson(Map<String, dynamic>.from(b)),
+          );
+        }
+      }
       parsedBatches.sort((a, b) => a.dateAdded.compareTo(b.dateAdded));
     }
 
-    double resolvedPrice = (json['price'] as num?)?.toDouble() ?? 0.0;
-    double resolvedOldPrice = (json['oldPrice'] as num?)?.toDouble() ?? 0.0;
-    int resolvedSalesCount = (json['salesCount'] as num?)?.toInt() ?? 0;
+    final double resolvedPrice = _parseDouble(json['price']);
+    final double resolvedOldPrice = _parseDouble(json['oldPrice']);
+    final int resolvedSalesCount = _parseInt(json['salesCount']);
+    final double resolvedRating = _parseDouble(json['rating']);
+    final int resolvedReviewsCount = _parseInt(json['reviewsCount']);
+    final int resolvedStockQty = _parseInt(json['stockQuantity']);
 
-    double resolvedRating = (json['rating'] as num?)?.toDouble() ?? 0.0;
-    int resolvedReviewsCount = (json['reviewsCount'] as num?)?.toInt() ?? 0;
+    final int calculatedStock = parsedBatches.isNotEmpty
+        ? parsedBatches.fold(0, (sum, b) => sum + b.quantity)
+        : resolvedStockQty;
+    final bool resolvedInStock =
+        _parseBool(json['inStock'], defaultValue: false) || calculatedStock > 0;
 
-    int resolvedStockQty = (json['stockQuantity'] as num?)?.toInt() ?? 0;
-
-    int calculatedStock = parsedBatches.isNotEmpty ? parsedBatches.fold(0, (sum, b) => sum + b.quantity) : resolvedStockQty;
-    bool resolvedInStock = (json['inStock'] == true) || calculatedStock > 0;
-
-    String resolvedId = documentId.isNotEmpty ? documentId : (json['id']?.toString() ?? '');
+    final String resolvedId =
+    documentId.isNotEmpty ? documentId : (json['id']?.toString() ?? '');
+    final String resolvedName =
+    (json['name'] ?? json['title'] ?? '').toString();
 
     return ProductModel(
       id: resolvedId,
-      name: json['name'] ?? json['title'] ?? '',
+      name: resolvedName,
       nameAr: (json['nameAr'] ?? '').toString(),
       nameEn: (json['nameEn'] ?? '').toString(),
-      description: json['description'] ?? '',
+      description: (json['description'] ?? '').toString(),
       descriptionAr: (json['descriptionAr'] ?? '').toString(),
       descriptionEn: (json['descriptionEn'] ?? '').toString(),
       price: resolvedPrice,
@@ -146,16 +218,16 @@ class ProductModel {
       salesCount: resolvedSalesCount,
       rating: resolvedRating,
       reviewsCount: resolvedReviewsCount,
-      imageUrl: json['imageUrl'] ?? '',
+      imageUrl: resolvedImageUrl,
       images: parsedImages,
       variations: parsedVariations,
-      category: json['category'] ?? 'General',
-      subCategory: json['subCategory'] ?? 'Uncategorized',
+      category: (json['category'] ?? 'General').toString(),
+      subCategory: (json['subCategory'] ?? 'Uncategorized').toString(),
       barcodes: parsedBarcodes,
-      unitOfMeasure: json['unitOfMeasure'] ?? 'Piece',
-      storageLocation: json['storageLocation'] ?? 'Main Storage',
+      unitOfMeasure: (json['unitOfMeasure'] ?? 'Piece').toString(),
+      storageLocation: (json['storageLocation'] ?? 'Main Storage').toString(),
       inStock: resolvedInStock,
-      isActive: json['isActive'] ?? true,
+      isActive: _parseBool(json['isActive'], defaultValue: true),
       batches: parsedBatches,
       dbStockQuantity: resolvedStockQty,
     );
@@ -171,11 +243,23 @@ class ProductModel {
       if (descriptionAr.isNotEmpty) 'descriptionAr': descriptionAr,
       if (descriptionEn.isNotEmpty) 'descriptionEn': descriptionEn,
       'price': price,
-      'oldPrice': oldPrice, 'salesCount': salesCount,
-      'rating': rating, 'reviewsCount': reviewsCount,
-      'imageUrl': imageUrl, 'imageUrls': images, 'images': images, 'variations': variations, 'category': category, 'subCategory': subCategory, 'barcodes': barcodes, 'unitOfMeasure': unitOfMeasure, 'storageLocation': storageLocation,
+      'oldPrice': oldPrice,
+      'salesCount': salesCount,
+      'rating': rating,
+      'reviewsCount': reviewsCount,
+      'imageUrl': imageUrl,
+      'imageUrls': images,
+      'images': images,
+      'variations': variations,
+      'category': category,
+      'subCategory': subCategory,
+      'barcodes': barcodes,
+      'unitOfMeasure': unitOfMeasure,
+      'storageLocation': storageLocation,
       'inStock': inStock,
-      'isActive': isActive, 'stockQuantity': stockQuantity, 'batches': batches.map((b) => b.toJson()).toList(),
+      'isActive': isActive,
+      'stockQuantity': stockQuantity,
+      'batches': batches.map((b) => b.toJson()).toList(),
     };
   }
 }

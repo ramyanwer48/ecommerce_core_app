@@ -224,7 +224,7 @@ class _PurchasesHistoryScreenState extends State<PurchasesHistoryScreen> {
 
       double totalSum = querySnapshot.docs.fold(
         0,
-            (sum, doc) => sum + _parseSafeDouble((doc.data() as Map<String, dynamic>)['totalAmount']),
+            (sum, doc) => sum + _parseSafeDouble((doc.data())['totalAmount']),
       );
       String title = 'كشف حساب مورد: $supplierName';
 
@@ -438,7 +438,6 @@ class _PurchasesHistoryScreenState extends State<PurchasesHistoryScreen> {
                           return Theme(
                             data: ThemeData.light().copyWith(
                               scaffoldBackgroundColor: Colors.white,
-                              dialogBackgroundColor: Colors.white,
                               colorScheme: ColorScheme.light(
                                 primary: brandOrange,
                                 onPrimary: Colors.white,
@@ -449,7 +448,7 @@ class _PurchasesHistoryScreenState extends State<PurchasesHistoryScreen> {
                                 backgroundColor: Colors.white,
                                 foregroundColor: Colors.black87,
                                 iconTheme: IconThemeData(color: Colors.black87),
-                              ),
+                              ), dialogTheme: DialogThemeData(backgroundColor: Colors.white),
                             ),
                             child: Directionality(
                               textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,

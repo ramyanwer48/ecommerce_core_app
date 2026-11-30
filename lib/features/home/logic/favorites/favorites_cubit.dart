@@ -11,17 +11,31 @@ class FavoritesCubit extends Cubit<FavoritesState> {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final FirebaseAuth _auth = FirebaseAuth.instance;
 
+  // لتسلسل التعديلات لكل منتج ومنع تضارب الضغطات السريعة
+  final Map<String, bool> _pendingDesiredState = {};
+  final Set<String> _syncingProductIds = {};
+
+  double _toDouble(dynamic value) {
+    if (value == null) return 0.0;
+    if (value is num) return value.toDouble();
+    return double.tryParse(value.toString()) ?? 0.0;
+  }
+
+  String _resolveProductImage(ProductModel product) {
+    return product.images.isNotEmpty ? product.images.first : product.imageUrl;
+  }
+
   // 🔄 جلب المفضلة مع مزامنة البيانات الحية من المخزن
   Future<void> fetchFavorites() async {
     final user = _auth.currentUser;
     if (user == null) {
-      emit(FavoritesError('يجب تسجيل الدخول لعرض المفضلة'));
+      if (!isClosed) emit(FavoritesError('يجب تسجيل الدخول لعرض المفضلة'));
       return;
     }
 
-    // ملاحظة: لا نقوم بعمل emit(FavoritesLoading()) إذا كانت البيانات محملة مسبقاً لمنع أي وميض (Flash)
+    // لا نطلق FavoritesLoading إذا كانت البيانات محملة مسبقاً لمنع أي وميض (Flash)
     if (state is! FavoritesLoaded) {
-      emit(FavoritesLoading());
+      if (!isClosed) emit(FavoritesLoading());
     }
 
     try {
@@ -31,55 +45,61 @@ class FavoritesCubit extends Cubit<FavoritesState> {
           .collection('favorites')
           .get();
 
-      List<FavoriteModel> freshFavorites = [];
+      final List<FavoriteModel> freshFavorites = [];
 
-      for (var doc in snapshot.docs) {
+      for (final doc in snapshot.docs) {
         final favoriteData = doc.data();
         final productId = doc.id;
 
-        final productDoc = await _firestore.collection('products').doc(productId).get();
+        final productDoc =
+        await _firestore.collection('products').doc(productId).get();
 
         if (productDoc.exists) {
-          final productData = productDoc.data()!;
+          final productData = productDoc.data() ?? const <String, dynamic>{};
           freshFavorites.add(
-              FavoriteModel(
-                productId: productId,
-                name: productData['name'] ?? favoriteData['name'],
-                price: (productData['price'] ?? favoriteData['price']).toDouble(),
-                imageUrl: favoriteData['imageUrl'],
-                isActive: productData['isActive'] ?? true,
-              )
+            FavoriteModel(
+              productId: productId,
+              name: (productData['name'] ?? favoriteData['name'] ?? '')
+                  .toString(),
+              price: _toDouble(productData['price'] ?? favoriteData['price']),
+              imageUrl: (favoriteData['imageUrl'] ?? '').toString(),
+              isActive: productData['isActive'] == true ||
+                  productData['isActive'] == null,
+            ),
           );
         } else {
           freshFavorites.add(
-              FavoriteModel(
-                productId: productId,
-                name: favoriteData['name'],
-                price: favoriteData['price'].toDouble(),
-                imageUrl: favoriteData['imageUrl'],
-                isActive: false,
-              )
+            FavoriteModel(
+              productId: productId,
+              name: (favoriteData['name'] ?? '').toString(),
+              price: _toDouble(favoriteData['price']),
+              imageUrl: (favoriteData['imageUrl'] ?? '').toString(),
+              isActive: false,
+            ),
           );
         }
       }
 
+      if (isClosed) return;
       final favoriteIds = freshFavorites.map((e) => e.productId).toList();
       emit(FavoritesLoaded(freshFavorites, favoriteIds));
     } catch (e) {
-      emit(FavoritesError('حدث خطأ أثناء جلب المفضلة: $e'));
+      if (!isClosed) {
+        emit(FavoritesError('حدث خطأ أثناء جلب المفضلة: $e'));
+      }
     }
   }
 
-  // ⚡ إضافة أو إزالة منتج من المفضلة فورياً (Optimistic UI Update) لمنع أي تأخير أو فلاش
-  // ⚡ إضافة أو إزالة منتج من المفضلة فورياً (Optimistic UI Update) لمنع أي تأخير أو فلاش
+  // ⚡ إضافة أو إزالة منتج من المفضلة فورياً مع مزامنة ذرية (Transaction) ضد تضارب الضغطات السريعة
   Future<void> toggleFavorite(ProductModel product) async {
     final user = _auth.currentUser;
     if (user == null) {
-      emit(FavoritesError('يجب تسجيل الدخول لإضافة المنتجات للمفضلة'));
+      if (!isClosed) {
+        emit(FavoritesError('يجب تسجيل الدخول لإضافة المنتجات للمفضلة'));
+      }
       return;
     }
 
-    // 1. الاحتفاظ بالحالة الحالية لتحديث الواجهة فوراً (أو البدء بقائمة فارغة إذا لم تكن محملة بعد)
     final List<FavoriteModel> currentFavorites = state is FavoritesLoaded
         ? List<FavoriteModel>.from((state as FavoritesLoaded).favoriteProducts)
         : [];
@@ -88,15 +108,11 @@ class FavoritesCubit extends Cubit<FavoritesState> {
         : [];
 
     final bool isAlreadyFavorite = currentIds.contains(product.id);
+    final bool shouldAdd = !isAlreadyFavorite;
+    final String imageUrl = _resolveProductImage(product);
 
-    if (isAlreadyFavorite) {
-      currentIds.remove(product.id);
-      currentFavorites.removeWhere((element) => element.productId == product.id);
-    } else {
+    if (shouldAdd) {
       currentIds.add(product.id);
-      final imageUrl = (product.images != null && product.images!.isNotEmpty)
-          ? product.images!.first
-          : product.imageUrl;
       currentFavorites.add(
         FavoriteModel(
           productId: product.id,
@@ -106,12 +122,26 @@ class FavoritesCubit extends Cubit<FavoritesState> {
           isActive: true,
         ),
       );
+    } else {
+      currentIds.remove(product.id);
+      currentFavorites
+          .removeWhere((element) => element.productId == product.id);
     }
 
-    // 🚀 تحديث الواجهة فوراً (فقط للزر والكارد الخاص بيه من غير أي Loading أو فلاش)
-    emit(FavoritesLoaded(currentFavorites, currentIds));
+    // تحديث الواجهة فوراً بدون Loading أو فلاش
+    if (!isClosed) {
+      emit(FavoritesLoaded(currentFavorites, currentIds));
+    }
 
-    // 2. تنفيذ التعديل في الخلفية مع فايرستور بصمت
+    // تسجيل آخر حالة مطلوبة لهذا المنتج
+    _pendingDesiredState[product.id] = shouldAdd;
+
+    // إذا كان هناك طلب مزامنة نشط لنفس المنتج، سيلتقط الحالة الأحدث تلقائياً بعد انتهائه
+    if (_syncingProductIds.contains(product.id)) {
+      return;
+    }
+
+    _syncingProductIds.add(product.id);
     try {
       final docRef = _firestore
           .collection('users')
@@ -119,26 +149,36 @@ class FavoritesCubit extends Cubit<FavoritesState> {
           .collection('favorites')
           .doc(product.id);
 
-      final docSnapshot = await docRef.get();
+      while (_pendingDesiredState.containsKey(product.id)) {
+        final bool targetState = _pendingDesiredState.remove(product.id)!;
 
-      if (docSnapshot.exists) {
-        await docRef.delete();
-      } else {
-        final imageUrl = (product.images != null && product.images!.isNotEmpty)
-            ? product.images!.first
-            : product.imageUrl;
-        final favoriteItem = FavoriteModel(
-          productId: product.id,
-          name: product.name,
-          price: product.price,
-          imageUrl: imageUrl,
-          isActive: true,
-        );
-        await docRef.set(favoriteItem.toJson());
+        await _firestore.runTransaction((tx) async {
+          final snapshot = await tx.get(docRef);
+
+          if (targetState) {
+            if (!snapshot.exists) {
+              final favoriteItem = FavoriteModel(
+                productId: product.id,
+                name: product.name,
+                price: product.price,
+                imageUrl: imageUrl,
+                isActive: true,
+              );
+              tx.set(docRef, favoriteItem.toJson());
+            }
+          } else {
+            if (snapshot.exists) {
+              tx.delete(docRef);
+            }
+          }
+        });
       }
     } catch (e) {
-      // في حالة حدوث خطأ فادح في الشبكة، نعيد مزامنة القائمة الحقيقية
+      _pendingDesiredState.remove(product.id);
+      // في حالة حدوث خطأ في الشبكة نعيد مزامنة القائمة الحقيقية من السيرفر
       await fetchFavorites();
+    } finally {
+      _syncingProductIds.remove(product.id);
     }
   }
 }
