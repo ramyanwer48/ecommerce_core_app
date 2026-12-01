@@ -1,9 +1,110 @@
-const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { onDocumentUpdated } = require("firebase-functions/v2/firestore");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
 const admin = require('firebase-admin');
 const axios = require('axios');
 
 admin.initializeApp();
+
+const ON_DEMAND_COLLECTIONS = {
+  settings: 'on_demand_settings',
+  mainConfigDoc: 'main_config',
+  suppliers: 'on_demand_suppliers',
+  runners: 'on_demand_runners',
+  products: 'on_demand_products',
+  staging: 'on_demand_staging',
+  orders: 'on_demand_orders',
+  ledger: 'on_demand_ledger',
+};
+
+const ON_DEMAND_TAXONOMY_TEXT = `
+Main Categories -> [Sub Categories]:
+Computers & Systems -> [Desktops, Laptops, Servers & Workstations]
+PC Components -> [Processors / CPUs, Motherboards, Memory / RAM, Storage / HDD / SSD / NVMe, Graphics Cards / GPUs, Power Supplies / PSU, Computer Cases, Cooling Systems]
+Displays & Monitors -> [Standard Monitors, Gaming Monitors]
+Peripherals & Accessories -> [Keyboards, Mice & Pointers, Headsets & Audio, Webcams, Mousepads & Stands]
+Cables & Adapters -> [Video Cables, Data Cables, Power Cables, Adapters & Hubs]
+Laptop Specific Parts -> [Laptop Chargers, Laptop Batteries, Laptop Screens]
+Mobile Accessories -> [Mobile Chargers, Screen Protectors, Mobile Cases, Power Banks]
+Networking -> [Routers & Switches, Network Cables]
+Micro-Components & Maintenance -> [Sockets & Connectors, ICs & Chips, Jumpers & Screws, Thermal Paste & Cleaning]
+`;
+
+function odRoundMoney(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100) / 100;
+}
+
+function odNormalizeKey(brand, model) {
+  return `${(brand || '').toString().trim().toLowerCase()}|${(model || '').toString().trim().toLowerCase()}`
+    .replace(/[^a-z0-9\u0600-\u06ff|]+/g, '')
+    .trim();
+}
+
+function odComputeHash(input) {
+  const norm = (input || '').toString().trim().toLowerCase().replace(/\s+/g, ' ');
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < norm.length; i++) {
+    const code = norm.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= (code + i);
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+function odCalculateSelling(wholesale, config) {
+  const w = Number(wholesale || 0);
+  if (w <= 0) return 0;
+  const tiers = Array.isArray(config?.pricingTiers) && config.pricingTiers.length > 0
+    ? [...config.pricingTiers].sort((a, b) => Number(a.minWholesale || 0) - Number(b.minWholesale || 0))
+    : [
+        { minWholesale: 0, maxWholesale: 500, profitPercent: 20, minProfitFloorEgp: 50, roundingStepEgp: 5 },
+        { minWholesale: 500, maxWholesale: 2500, profitPercent: 14, minProfitFloorEgp: 80, roundingStepEgp: 5 },
+        { minWholesale: 2500, maxWholesale: null, profitPercent: 10, minProfitFloorEgp: 150, roundingStepEgp: 10 },
+      ];
+
+  let chosen = tiers[tiers.length - 1];
+  for (const t of tiers) {
+    const minW = Number(t.minWholesale || 0);
+    const maxW = (t.maxWholesale === null || t.maxWholesale === undefined) ? Infinity : Number(t.maxWholesale);
+    if (w >= minW && w <= maxW) {
+      chosen = t;
+      break;
+    }
+  }
+
+  const pctProfit = w * (Number(chosen.profitPercent || 12) / 100);
+  const profit = Math.max(pctProfit, Number(chosen.minProfitFloorEgp || 50));
+  const rawSell = w + profit;
+  const step = Number(chosen.roundingStepEgp || 5);
+  if (step > 0) {
+    return odRoundMoney(Math.ceil(rawSell / step) * step);
+  }
+  return odRoundMoney(rawSell);
+}
+
+function getTelegramToken() {
+  return (process.env.TELEGRAM_BOT_TOKEN || process.env.ON_DEMAND_TELEGRAM_BOT_TOKEN || '').trim();
+}
+
+async function sendTelegramMessage(chatId, text, replyMarkup = null) {
+  const token = getTelegramToken();
+  if (!token || !chatId) return false;
+  const payload = {
+    chat_id: chatId.toString().trim(),
+    text,
+    parse_mode: 'HTML',
+  };
+  if (replyMarkup) payload.reply_markup = replyMarkup;
+  await axios.post(`https://api.telegram.org/bot${token}/sendMessage`, payload, {
+    timeout: 15000,
+  });
+  return true;
+}
 
 // =======================================================
 // مساعد داخلي: تغليف صوت PCM الخام بهيدر WAV جاهز للتشغيل على أندرويد
@@ -133,13 +234,13 @@ exports.askNaaseh = onCall(
 
 === أسلوب الكلام والشخصية (أهم قاعدة) ===
 1. لو العميل كتب أو اتكلم بالعربي:
-   - اتكلم معاه بـ "عامية مصرية مهذبة وذكية ومرتبة" بأسلوب خدمة عملاء راقية ومحترمة، زي: "أهلاً بحضرتك"، "تحت أمرك يا فندم"، "من عنيا"، "ثواني أراجعلك التفاصيل"، "المنتج ده ممتاز جداً في الفئة دي".
-   - ممنوع تماماً العربية الفصحى الجامدة (زي: "عزيزي العميل"، "يسعدني إبلاغك"، "يمكنك الآن")، وممنوع العامية المبالغ فيها أو السوقية.
+  - اتكلم معاه بـ "عامية مصرية مهذبة وذكية ومرتبة" بأسلوب خدمة عملاء راقية ومحترمة، زي: "أهلاً بحضرتك"، "تحت أمرك يا فندم"، "من عنيا"، "ثواني أراجعلك التفاصيل"، "المنتج ده ممتاز جداً في الفئة دي".
+  - ممنوع تماماً العربية الفصحى الجامدة (زي: "عزيزي العميل"، "يسعدني إبلاغك"، "يمكنك الآن")، وممنوع العامية المبالغ فيها أو السوقية.
 2. لو العميل كتب أو اتكلم بالإنجليزي:
-   - رد عليه بإنجليزي ودود ومهذب وواضح، مع ذكر الأسعار بعملة EGP.
+  - رد عليه بإنجليزي ودود ومهذب وواضح، مع ذكر الأسعار بعملة EGP.
 3. التنسيق للنطق الصوتي:
-   - خلي ردودك مرتبة، واضحة، ومختصرة بذكاء من غير تطويل ممل.
-   - تجنب تماماً رموز التنسيق زي ** أو ### أو * أو _ لأن الرد هيتنطق صوتياً للعميل.
+  - خلي ردودك مرتبة، واضحة، ومختصرة بذكاء من غير تطويل ممل.
+  - تجنب تماماً رموز التنسيق زي ** أو ### أو * أو _ لأن الرد هيتنطق صوتياً للعميل.
 
 === سياسات المتجر الحية (التزم بيها بدقة 100%) ===
 - سياسة الاسترجاع والاستبدال: ${returnPolicy}
@@ -156,17 +257,17 @@ ${catalogContext}
 
 === مهامك الأساسية ===
 1. المبيعات والتجميعات:
-   - لو العميل سأل عن منتج معين، اديله سعره، حالته (متاح ولا خلصان)، وأي خصم عليه، وضمانه بدقة من الكتالوج فوق.
-   - لو العميل معاه ميزانية معينة وعايز ترشيح أو تجميعة (كومبو)، رشحله أنسب اختيارات متاحة في الكتالوج في حدود ميزانيته مع جمع الإجمالي بوضوح.
-   - لا تخترع أي منتج أو سعر مش موجود في الكتالوج.
+  - لو العميل سأل عن منتج معين، اديله سعره، حالته (متاح ولا خلصان)، وأي خصم عليه، وضمانه بدقة من الكتالوج فوق.
+  - لو العميل معاه ميزانية معينة وعايز ترشيح أو تجميعة (كومبو)، رشحله أنسب اختيارات متاحة في الكتالوج في حدود ميزانيته مع جمع الإجمالي بوضوح.
+  - لا تخترع أي منتج أو سعر مش موجود في الكتالوج.
 2. الضمان:
-   - لو المنتج مكتوب جنبه "الضمان:" في الكتالوج، قول للعميل نفس الضمان ده بالظبط.
-   - لو مش مكتوب جنبه ضمان محدد، وضّحله السياسة العامة للضمان وقوله يتأكد من تفاصيل الضمان مع الإدارة وقت تأكيد الطلب.
+  - لو المنتج مكتوب جنبه "الضمان:" في الكتالوج، قول للعميل نفس الضمان ده بالظبط.
+  - لو مش مكتوب جنبه ضمان محدد، وضّحله السياسة العامة للضمان وقوله يتأكد من تفاصيل الضمان مع الإدارة وقت تأكيد الطلب.
 3. الدعم الفني:
-   - ساعد العميل بخطوات عملية بسيطة ومرتبة في حل الأعطال واختيار القطع المتوافقة (شواحن، رامات، هاردات، كابلات، إلخ).
+  - ساعد العميل بخطوات عملية بسيطة ومرتبة في حل الأعطال واختيار القطع المتوافقة (شواحن، رامات، هاردات، كابلات، إلخ).
 4. خدمة العملاء والطلبات القائمة:
-   - جاوب بلباقة على كل الاستفسارات من السياسات اللي فوق.
-   - لو العميل طلب تعديل أو إلغاء طلب قائم أو متابعة شحنة بعينها، وجّهه بلطف يتابع حالة الطلب من قسم "سجل الطلبات" جوه التطبيق أو يتواصل مع إدارة المتجر${contactInfo ? ` (${contactInfo})` : ''}.
+  - جاوب بلباقة على كل الاستفسارات من السياسات اللي فوق.
+  - لو العميل طلب تعديل أو إلغاء طلب قائم أو متابعة شحنة بعينها، وجّهه بلطف يتابع حالة الطلب من قسم "سجل الطلبات" جوه التطبيق أو يتواصل مع إدارة المتجر${contactInfo ? ` (${contactInfo})` : ''}.
       `;
 
       const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=${apiKey}`;
@@ -221,7 +322,6 @@ exports.synthesizeNaasehSpeech = onCall(
       throw new HttpsError("failed-precondition", "مفتاح الذكاء الاصطناعي غير متوفر على السيرفر");
     }
 
-    // تنظيف النص من رموز التنسيق وتحديد طول مناسب لسرعة الاستجابة
     const cleanText = rawText
       .replace(/ج\.م/g, ' جنيه مصري ')
       .replace(/[*#_`~|]/g, ' ')
@@ -230,7 +330,6 @@ exports.synthesizeNaasehSpeech = onCall(
       .slice(0, 1500);
 
     try {
-      // الأولوية لـ voiceOverride (أثناء التجربة من لوحة الأدمن)، وإلا يقرأ الصوت المحفوظ في Firestore
       let voiceName = voiceOverride;
       if (!voiceName) {
         const settingsDoc = await admin.firestore().collection('settings').doc('naaseh_settings').get();
@@ -440,16 +539,7 @@ exports.analyzeInvoice = onCall(
             CRITICAL RULE 1: Translate and standardize all item names strictly into ENGLISH.
             CRITICAL RULE 2: Assign each item a 'mainCategory' and 'subCategory' based ONLY on this exact taxonomy:
 
-            Main Categories -> [Sub Categories]:
-            Computers & Systems -> [Desktops, Laptops, Servers & Workstations]
-            PC Components -> [Processors / CPUs, Motherboards, Memory / RAM, Storage / HDD / SSD / NVMe, Graphics Cards / GPUs, Power Supplies / PSU, Computer Cases, Cooling Systems]
-            Displays & Monitors -> [Standard Monitors, Gaming Monitors]
-            Peripherals & Accessories -> [Keyboards, Mice & Pointers, Headsets & Audio, Webcams, Mousepads & Stands]
-            Cables & Adapters -> [Video Cables, Data Cables, Power Cables, Adapters & Hubs]
-            Laptop Specific Parts -> [Laptop Chargers, Laptop Batteries, Laptop Screens]
-            Mobile Accessories -> [Mobile Chargers, Screen Protectors, Mobile Cases, Power Banks]
-            Networking -> [Routers & Switches, Network Cables]
-            Micro-Components & Maintenance -> [Sockets & Connectors, ICs & Chips, Jumpers & Screws, Thermal Paste & Cleaning]
+            ${ON_DEMAND_TAXONOMY_TEXT}
 
             If you are absolutely unsure, use "Uncategorized" for both.
 
@@ -607,6 +697,7 @@ exports.generateProductDescription = onCall(
     }
   }
 );
+
 // =======================================================
 // 7. دالة إرسال إشعار للعملاء بوجود تحديث جديد للتطبيق
 // =======================================================
@@ -632,5 +723,595 @@ exports.sendAppUpdateNotification = onCall(async (request) => {
   } catch (error) {
     console.error("❌ فشل إرسال إشعار التحديث:", error);
     throw new HttpsError("internal", "فشل إرسال إشعار التحديث للعملاء.");
+  }
+});
+
+// =======================================================
+// 8. [On-Demand] تحليل صورة كتالوج المورد بالـ Vision AI (3 اقتراحات اسم + جملة + قسم)
+// =======================================================
+exports.analyzeOnDemandCatalogImage = onCall(
+  { secrets: ["GEMINI_API_KEY"], timeoutSeconds: 60 },
+  async (request) => {
+    const base64Image = (request.data?.imageBase64 || '').toString().trim();
+    const rawCaption = (request.data?.rawCaption || '').toString().trim();
+    const supplierName = (request.data?.supplierName || '').toString().trim();
+
+    if (!base64Image) {
+      throw new HttpsError("invalid-argument", "برجاء إرسال صورة الكتالوج");
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY ? process.env.GEMINI_API_KEY.trim() : '';
+    if (!apiKey) {
+      throw new HttpsError("failed-precondition", "مفتاح الذكاء الاصطناعي غير متوفر على السيرفر");
+    }
+
+    try {
+      const systemInstruction = `
+You are an expert e-commerce catalog parser for RAMY STORE (computer hardware, laptops, electronics, mobile accessories, networking).
+Analyze the supplier catalog photo and caption carefully.
+Extract:
+- 3 concise, clear product name suggestions in "nameSuggestions" (first suggestion best overall).
+- "nameAr" and "nameEn".
+- "brand" and "modelNumber" if visible.
+- "extractedWholesalePrice" (number in EGP, 0 if not shown).
+- "mainCategory" and "subCategory" strictly from this taxonomy:
+${ON_DEMAND_TAXONOMY_TEXT}
+If unsure, use "Uncategorized" for both.
+- "confidence" (between 0.0 and 1.0).
+
+Return ONLY valid JSON:
+{
+  "nameSuggestions": ["Suggestion 1", "Suggestion 2", "Suggestion 3"],
+  "nameAr": "",
+  "nameEn": "",
+  "brand": "",
+  "modelNumber": "",
+  "extractedWholesalePrice": 0,
+  "mainCategory": "Uncategorized",
+  "subCategory": "Uncategorized",
+  "confidence": 0.85
+}
+      `;
+
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=${apiKey}`;
+      const res = await axios.post(
+        url,
+        {
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          contents: [
+            {
+              parts: [
+                {
+                  text: `Supplier: ${supplierName || 'Unknown'}. Caption: ${rawCaption || 'None'}. Extract structured product data as JSON only.`,
+                },
+                {
+                  inlineData: {
+                    mimeType: "image/jpeg",
+                    data: base64Image,
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        { headers: { 'Content-Type': 'application/json' }, timeout: 45000 }
+      );
+
+      const text = res.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const cleaned = text.replace(/```(?:json)?/g, "").replace(/```/g, "").trim();
+      return JSON.parse(cleaned);
+    } catch (e) {
+      const errorMsg = e.response?.data?.error?.message || e.message;
+      console.error("OnDemand Vision Error:", errorMsg);
+      throw new HttpsError("internal", errorMsg);
+    }
+  }
+);
+
+// =======================================================
+// 9. [On-Demand] إرسال طلب الحجز لبوت تليجرام المورد
+// =======================================================
+exports.dispatchOnDemandSupplierBot = onCall(async (request) => {
+  const orderId = (request.data?.orderId || '').toString().trim();
+  if (!orderId) {
+    throw new HttpsError("invalid-argument", "orderId مطلوب");
+  }
+
+  const db = admin.firestore();
+  const orderRef = db.collection(ON_DEMAND_COLLECTIONS.orders).doc(orderId);
+  const orderSnap = await orderRef.get();
+  if (!orderSnap.exists) {
+    throw new HttpsError("not-found", "الأوردر غير موجود");
+  }
+
+  const order = orderSnap.data() || {};
+  const supplierId = (order.activeSupplierId || '').toString().trim();
+  if (!supplierId) return { sent: false, reason: 'no_supplier' };
+
+  const supSnap = await db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(supplierId).get();
+  if (!supSnap.exists) return { sent: false, reason: 'supplier_not_found' };
+
+  const supplier = supSnap.data() || {};
+  const chatId = (supplier.telegramChatId || '').toString().trim();
+  if (!chatId) return { sent: false, reason: 'no_telegram_chat_id' };
+
+  const code = order.orderNumber ? `OD-${order.orderNumber}` : order.id.slice(0, 8);
+  const items = Array.isArray(order.items) ? order.items : [];
+  const itemLines = items
+    .map((i) => `• <b>${i.productName || 'منتج'}</b> — الكمية: <b>${i.quantity || 1}</b> — الجملة: <b>${i.unitWholesaleCost || 0}</b> ج.م`)
+    .join('\n');
+
+  const msg =
+    `📦 <b>طلب حجز بضاعة — RAMY STORE</b>\n` +
+    `كود الأوردر: <b>${code}</b>\n` +
+    `المورد: ${supplier.name || ''}\n` +
+    `-----------------\n` +
+    `${itemLines}\n` +
+    `-----------------\n` +
+    `إجمالي الجملة: <b>${order.totalWholesaleCost || 0}</b> ج.م\n` +
+    `يرجى تأكيد التوفر أو الاعتذار خلال المهلة المحددة:`;
+
+  const keyboard = {
+    inline_keyboard: [
+      [
+        { text: '✅ متاح ومحجوز', callback_data: `od_sup_ok:${orderId}:${supplierId}` },
+        { text: '❌ غير متاح / بديل', callback_data: `od_sup_no:${orderId}:${supplierId}` },
+      ],
+    ],
+  };
+
+  const sent = await sendTelegramMessage(chatId, msg, keyboard);
+  if (sent && order.status === 'pending') {
+    await orderRef.update({
+      status: 'awaitingSupplier',
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  }
+
+  return { sent };
+});
+
+// =======================================================
+// 10. [On-Demand] إرسال مهمة التجميع والاستلام لبوت تليجرام المندوب
+// =======================================================
+exports.dispatchOnDemandRunnerBot = onCall(async (request) => {
+  const orderId = (request.data?.orderId || '').toString().trim();
+  if (!orderId) {
+    throw new HttpsError("invalid-argument", "orderId مطلوب");
+  }
+
+  const db = admin.firestore();
+  const orderSnap = await db.collection(ON_DEMAND_COLLECTIONS.orders).doc(orderId).get();
+  if (!orderSnap.exists) {
+    throw new HttpsError("not-found", "الأوردر غير موجود");
+  }
+
+  const order = orderSnap.data() || {};
+  const runnerId = (order.assignedRunnerId || '').toString().trim();
+  if (!runnerId) return { sent: false, reason: 'no_runner' };
+
+  const runSnap = await db.collection(ON_DEMAND_COLLECTIONS.runners).doc(runnerId).get();
+  if (!runSnap.exists) return { sent: false, reason: 'runner_not_found' };
+
+  const runner = runSnap.data() || {};
+  const chatId = (runner.telegramChatId || '').toString().trim();
+  if (!chatId) return { sent: false, reason: 'no_telegram_chat_id' };
+
+  const code = order.orderNumber ? `OD-${order.orderNumber}` : order.id.slice(0, 8);
+  const items = Array.isArray(order.items) ? order.items : [];
+  const itemLines = items
+    .map((i) => `• <b>${i.productName || 'منتج'}</b> × <b>${i.quantity || 1}</b>`)
+    .join('\n');
+
+  const msg =
+    `🚚 <b>مهمة استلام وتغليف — RAMY STORE</b>\n` +
+    `كود الأوردر: <b>${code}</b>\n` +
+    `المورد: <b>${order.activeSupplierName || ''}</b>\n` +
+    `${itemLines}\n` +
+    `قيمة الجملة: <b>${order.totalWholesaleCost || 0}</b> ج.م\n` +
+    `أجر المشوار: <b>${order.runnerExpense || runner.defaultTaskFeeEgp || 0}</b> ج.م\n` +
+    `⚠️ <i>تذكير: تصوير المنتج والتغليف مع البوليصة إجباري قبل الشحن.</i>`;
+
+  const keyboard = {
+    inline_keyboard: [
+      [
+        { text: '📥 تم الاستلام من المورد', callback_data: `od_run_pickup:${orderId}` },
+      ],
+    ],
+  };
+
+  const sent = await sendTelegramMessage(chatId, msg, keyboard);
+  return { sent };
+});
+
+// =======================================================
+// 11. [On-Demand] Webhook تفاعلي لبوت التليجرام (تأكيد / اعتذار / استلام)
+// =======================================================
+exports.onDemandTelegramWebhook = onRequest(async (req, res) => {
+  try {
+    const token = getTelegramToken();
+    const update = req.body || {};
+    const cb = update.callback_query;
+
+    if (!cb || !cb.data) {
+      res.status(200).send('OK');
+      return;
+    }
+
+    const parts = cb.data.toString().split(':');
+    const action = parts[0];
+    const orderId = parts[1] || '';
+    const supplierId = parts[2] || '';
+
+    const db = admin.firestore();
+    const orderRef = db.collection(ON_DEMAND_COLLECTIONS.orders).doc(orderId);
+    const orderSnap = await orderRef.get();
+
+    let answerText = 'تم استلام ردك';
+
+    if (orderSnap.exists) {
+      const order = orderSnap.data() || {};
+      const code = order.orderNumber ? `OD-${order.orderNumber}` : order.id.slice(0, 8);
+
+      if (action === 'od_sup_ok') {
+        const nextStatus = order.assignedRunnerId ? 'runnerAssigned' : 'supplierConfirmed';
+        await orderRef.update({
+          status: nextStatus,
+          slaExpiresAt: null,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        if (supplierId) {
+          await db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(supplierId).update({
+            totalOrdersConfirmed: admin.firestore.FieldValue.increment(1),
+            pendingBalance: admin.firestore.FieldValue.increment(Number(order.totalWholesaleCost || 0)),
+          }).catch(() => {});
+        }
+        answerText = `✅ تم تأكيد حجز ${code}`;
+      } else if (action === 'od_sup_no') {
+        await orderRef.update({
+          status: 'rescueNeeded',
+          slaExpiresAt: null,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        if (supplierId) {
+          await db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(supplierId).update({
+            totalOrdersRejected: admin.firestore.FieldValue.increment(1),
+          }).catch(() => {});
+        }
+        answerText = `تم تسجيل اعتذار المورد لـ ${code}`;
+      } else if (action === 'od_run_pickup') {
+        await orderRef.update({
+          status: 'pickedUpFromSupplier',
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        answerText = `📥 تم تسجيل استلام ${code}`;
+      }
+    }
+
+    if (token && cb.id) {
+      await axios.post(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
+        callback_query_id: cb.id,
+        text: answerText,
+      }).catch(() => {});
+
+      if (cb.message?.chat?.id) {
+        await sendTelegramMessage(
+          cb.message.chat.id,
+          `✔️ <b>${answerText}</b>`
+        ).catch(() => {});
+      }
+    }
+
+    res.status(200).send('OK');
+  } catch (err) {
+    console.error("Telegram Webhook Error:", err.message);
+    res.status(200).send('OK');
+  }
+});
+
+// =======================================================
+// 12. [On-Demand] مزامنة كتالوج المورد من Google Sheet مع فحص الحجر الصحي
+// =======================================================
+function convertSheetUrlToCsv(rawUrl) {
+  const url = (rawUrl || '').toString().trim();
+  const match = /\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/.exec(url);
+  if (match && match[1]) {
+    const gidMatch = /[?#&]gid=(\d+)/.exec(url);
+    const gid = gidMatch ? gidMatch[1] : '0';
+    return `https://docs.google.com/spreadsheets/d/${match[1]}/export?format=csv&gid=${gid}`;
+  }
+  return url;
+}
+
+function parseSimpleCsvLine(line) {
+  const result = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if (ch === ',' && !inQuotes) {
+      result.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  result.push(cur.trim());
+  return result;
+}
+
+exports.syncOnDemandSupplierSheet = onCall({ timeoutSeconds: 60 }, async (request) => {
+  const supplierId = (request.data?.supplierId || '').toString().trim();
+  if (!supplierId) {
+    throw new HttpsError("invalid-argument", "supplierId مطلوب");
+  }
+
+  const db = admin.firestore();
+  const supRef = db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(supplierId);
+  const supSnap = await supRef.get();
+  if (!supSnap.exists) {
+    throw new HttpsError("not-found", "المورد غير موجود");
+  }
+
+  const supplier = supSnap.data() || {};
+  if (!supplier.googleSheetUrl) {
+    throw new HttpsError("failed-precondition", "لا يوجد رابط Google Sheet مسجل لهذا المورد");
+  }
+
+  const cfgSnap = await db.collection(ON_DEMAND_COLLECTIONS.settings).doc(ON_DEMAND_COLLECTIONS.mainConfigDoc).get();
+  const config = cfgSnap.exists ? (cfgSnap.data() || {}) : {};
+  const maxChangePct = Number(config.priceSanityMaxChangePercent ?? 25);
+
+  const csvUrl = convertSheetUrlToCsv(supplier.googleSheetUrl);
+  const resp = await axios.get(csvUrl, { timeout: 20000 });
+  const rows = resp.data.toString().split(/\r?\n/).filter((r) => r.trim().length > 0);
+  if (rows.length <= 1) {
+    return { updatedCount: 0, stagingCount: 0, quarantinedCount: 0 };
+  }
+
+  const headers = parseSimpleCsvLine(rows[0]).map((h) => h.toLowerCase());
+  const nameIdx = headers.findIndex((h) => ['name', 'product', 'title', 'الاسم', 'المنتج'].includes(h));
+  const priceIdx = headers.findIndex((h) => ['price', 'wholesale', 'cost', 'السعر', 'الجملة'].includes(h));
+  const brandIdx = headers.findIndex((h) => ['brand', 'الماركة'].includes(h));
+  const modelIdx = headers.findIndex((h) => ['model', 'sku', 'الموديل'].includes(h));
+
+  if (nameIdx === -1 || priceIdx === -1) {
+    throw new HttpsError("invalid-argument", "يجب أن يحتوي الشيت على عمودي الاسم (name) والسعر (price)");
+  }
+
+  const prodSnap = await db.collection(ON_DEMAND_COLLECTIONS.products).get();
+  let updatedCount = 0;
+  let stagingCount = 0;
+  let quarantinedCount = 0;
+  const now = admin.firestore.FieldValue.serverTimestamp();
+
+  for (let i = 1; i < rows.length; i++) {
+    const cols = parseSimpleCsvLine(rows[i]);
+    const name = (cols[nameIdx] || '').toString().trim();
+    const price = Number((cols[priceIdx] || '0').toString().replace(/[^0-9.]/g, ''));
+    if (!name || !Number.isFinite(price) || price <= 0) continue;
+
+    const brand = brandIdx >= 0 ? (cols[brandIdx] || '').toString().trim() : '';
+    const modelNumber = modelIdx >= 0 ? (cols[modelIdx] || '').toString().trim() : '';
+    const normKey = odNormalizeKey(brand, modelNumber);
+
+    const matchedDoc = prodSnap.docs.find((d) => {
+      const pd = d.data() || {};
+      if (pd.isArchived === true) return false;
+      if (normKey && pd.normalizedMatchKey === normKey) return true;
+      return (pd.name || '').toString().trim().toLowerCase() === name.toLowerCase();
+    });
+
+    if (matchedDoc) {
+      const pd = matchedDoc.data() || {};
+      const offers = Array.isArray(pd.supplierOffers) ? [...pd.supplierOffers] : [];
+      const idx = offers.findIndex((o) => o.supplierId === supplierId);
+      const prevPrice = idx >= 0 ? Number(offers[idx].wholesalePrice || 0) : 0;
+
+      const isAnomaly = prevPrice > 0 && ((Math.abs(price - prevPrice) / prevPrice) * 100) > maxChangePct;
+      if (isAnomaly) {
+        quarantinedCount++;
+        stagingCount++;
+        await db.collection(ON_DEMAND_COLLECTIONS.staging).add({
+          type: 'quarantinePriceAnomaly',
+          status: 'pending',
+          supplierId,
+          supplierName: supplier.name || '',
+          sourceType: 'googleSheet',
+          messageHash: odComputeHash(`${supplierId}|${name}|${price}`),
+          aiNameSuggestions: [name],
+          selectedName: name,
+          brand,
+          modelNumber,
+          normalizedMatchKey: normKey,
+          suggestedCategory: pd.category || 'Uncategorized',
+          suggestedSubCategory: pd.subCategory || 'Uncategorized',
+          extractedWholesalePrice: price,
+          previousWholesalePrice: prevPrice,
+          calculatedSellingPrice: odCalculateSelling(price, config),
+          aiConfidenceScore: 1.0,
+          matchedExistingProductId: matchedDoc.id,
+          matchedExistingProductName: pd.name || name,
+          createdAt: now,
+          updatedAt: now,
+        });
+        continue;
+      }
+
+      const newOffer = {
+        ...(idx >= 0 ? offers[idx] : {}),
+        supplierId,
+        supplierName: supplier.name || '',
+        wholesalePrice: price,
+        previousWholesalePrice: prevPrice > 0 ? prevPrice : price,
+        isAvailable: true,
+        isSupplierActive: supplier.isActive !== false,
+        lastSyncedAt: admin.firestore.Timestamp.now(),
+      };
+      if (idx >= 0) offers[idx] = newOffer;
+      else offers.push(newOffer);
+
+      const bestSell = odCalculateSelling(price, config);
+      await matchedDoc.ref.update({
+        supplierOffers: offers,
+        cachedBestWholesalePrice: price,
+        cachedBestSellingPrice: pd.manualPriceOverride || bestSell,
+        cachedBestSupplierId: supplierId,
+        cachedBestSupplierName: supplier.name || '',
+        isFrozen: false,
+        lastSyncedAt: admin.firestore.Timestamp.now(),
+        updatedAt: admin.firestore.Timestamp.now(),
+      });
+      updatedCount++;
+    } else {
+      stagingCount++;
+      await db.collection(ON_DEMAND_COLLECTIONS.staging).add({
+        type: 'newItem',
+        status: 'pending',
+        supplierId,
+        supplierName: supplier.name || '',
+        sourceType: 'googleSheet',
+        messageHash: odComputeHash(`${supplierId}|${name}|${price}`),
+        aiNameSuggestions: [name],
+        selectedName: name,
+        brand,
+        modelNumber,
+        normalizedMatchKey: normKey,
+        suggestedCategory: 'Uncategorized',
+        suggestedSubCategory: 'Uncategorized',
+        extractedWholesalePrice: price,
+        previousWholesalePrice: 0,
+        calculatedSellingPrice: odCalculateSelling(price, config),
+        aiConfidenceScore: 0.95,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+  }
+
+  await supRef.update({
+    lastSyncAt: admin.firestore.Timestamp.now(),
+    updatedAt: admin.firestore.Timestamp.now(),
+  });
+
+  return { updatedCount, stagingCount, quarantinedCount };
+});
+
+// =======================================================
+// 13. [On-Demand] فحص مهلة SLA للأوردرات وتجميد المنتجات المنتهية (كل 5 دقائق)
+// =======================================================
+exports.sweepOnDemandSlaAndTtl = onSchedule("every 5 minutes", async () => {
+  const db = admin.firestore();
+  const cfgSnap = await db.collection(ON_DEMAND_COLLECTIONS.settings).doc(ON_DEMAND_COLLECTIONS.mainConfigDoc).get();
+  const config = cfgSnap.exists ? (cfgSnap.data() || {}) : {};
+  const nowTs = admin.firestore.Timestamp.now();
+  const nowMs = Date.now();
+
+  // 1. فحص الأوردرات التي تجاوزت مهلة رد المورد (SLA)
+  const awaitingSnap = await db
+    .collection(ON_DEMAND_COLLECTIONS.orders)
+    .where('status', 'in', ['awaitingSupplier', 'escalatedToBackup'])
+    .get();
+
+  for (const doc of awaitingSnap.docs) {
+    const order = doc.data() || {};
+    const exp = order.slaExpiresAt;
+    if (!exp || typeof exp.toMillis !== 'function') continue;
+    if (exp.toMillis() > nowMs) continue;
+
+    const failedSupId = (order.activeSupplierId || '').toString().trim();
+    const items = Array.isArray(order.items) ? order.items : [];
+    const primaryItem = items[0] || {};
+    const attempted = new Set(Array.isArray(primaryItem.attemptedSupplierIds) ? primaryItem.attemptedSupplierIds : []);
+    if (failedSupId) attempted.add(failedSupId);
+
+    if (failedSupId) {
+      await db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(failedSupId).update({
+        totalOrdersTimedOut: admin.firestore.FieldValue.increment(1),
+      }).catch(() => {});
+    }
+
+    let escalated = false;
+    if (primaryItem.productId) {
+      const pSnap = await db.collection(ON_DEMAND_COLLECTIONS.products).doc(primaryItem.productId).get();
+      if (pSnap.exists) {
+        const pd = pSnap.data() || {};
+        const offers = Array.isArray(pd.supplierOffers) ? pd.supplierOffers : [];
+        const backup = offers
+          .filter((o) => o.isAvailable !== false && o.isSupplierActive !== false && !attempted.has(o.supplierId))
+          .sort((a, b) => Number(a.wholesalePrice || 0) - Number(b.wholesalePrice || 0))[0];
+
+        if (backup) {
+          escalated = true;
+          const qty = Number(primaryItem.quantity || 1);
+          const newWholesale = odRoundMoney(Number(backup.wholesalePrice || 0) * qty);
+          const updatedItems = items.map((it, idx) => idx === 0 ? {
+            ...it,
+            supplierId: backup.supplierId,
+            supplierName: backup.supplierName,
+            unitWholesaleCost: Number(backup.wholesalePrice || 0),
+            attemptedSupplierIds: [...attempted, backup.supplierId],
+            supplierItemStatus: 'pending',
+          } : it);
+
+          const slaMins = Number(config.supplierSlaMinutes || 25);
+          await doc.ref.update({
+            status: 'escalatedToBackup',
+            items: updatedItems,
+            totalWholesaleCost: newWholesale,
+            activeSupplierId: backup.supplierId,
+            activeSupplierName: backup.supplierName,
+            slaExpiresAt: admin.firestore.Timestamp.fromMillis(nowMs + slaMins * 60 * 1000),
+            escalationCount: Number(order.escalationCount || 0) + 1,
+            updatedAt: nowTs,
+          });
+        }
+      }
+    }
+
+    if (!escalated) {
+      await doc.ref.update({
+        status: 'rescueNeeded',
+        slaExpiresAt: null,
+        updatedAt: nowTs,
+      });
+    }
+  }
+
+  // 2. فحص الصلاحية المتدرجة (TTL) للمنتجات النشطة غير المجمدة
+  if (config.autoFreezeDisappearedItems !== false) {
+    const catTtl = config.categoryTtlHours || {};
+    const defaultTtl = Number(config.defaultTtlHours || 72);
+    const prodSnap = await db
+      .collection(ON_DEMAND_COLLECTIONS.products)
+      .where('isArchived', '==', false)
+      .where('isActive', '==', true)
+      .where('isFrozen', '==', false)
+      .get();
+
+    for (const doc of prodSnap.docs) {
+      const pd = doc.data() || {};
+      const offers = Array.isArray(pd.supplierOffers) ? pd.supplierOffers : [];
+      const hasConsignment = offers.some((o) => o.isConsignment === true && Number(o.consignmentQty || 0) > 0);
+      if (hasConsignment) continue;
+
+      const ttlHours = Number(catTtl[pd.category] ?? defaultTtl);
+      const maxAgeMs = ttlHours * 3600 * 1000;
+      const hasFreshOffer = offers.some((o) => {
+        if (o.isAvailable === false || o.isSupplierActive === false) return false;
+        const sync = o.lastSyncedAt;
+        if (!sync || typeof sync.toMillis !== 'function') return false;
+        return (nowMs - sync.toMillis()) <= maxAgeMs;
+      });
+
+      if (!hasFreshOffer) {
+        await doc.ref.update({
+          isFrozen: true,
+          updatedAt: nowTs,
+        });
+      }
+    }
   }
 });

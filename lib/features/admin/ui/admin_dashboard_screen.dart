@@ -34,7 +34,10 @@ import '../../admin/logic/admin_orders_cubit.dart';
 import 'manage_returns_screen.dart';
 import 'widgets/naaseh_control_sheet.dart';
 import 'app_update_admin_screen.dart';
-
+import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_hub_screen.dart';
+import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_staging_inbox_screen.dart';
+import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_orders_screen.dart';
+import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_settings_screen.dart';
 class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
 
