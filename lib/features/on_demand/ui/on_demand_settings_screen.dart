@@ -86,6 +86,14 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
         .replaceAll(RegExp(r'\.00$'), '');
   }
 
+  void _disposeControllersSafe(List<TextEditingController> ctrls) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final c in ctrls) {
+        c.dispose();
+      }
+    });
+  }
+
   @override
   void dispose() {
     _slaController.dispose();
@@ -183,6 +191,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
   }
 
   Future<void> _confirmResetDefaults() async {
+    FocusScope.of(context).unfocus();
     final bool isArabic = context.isArabicRead;
     final confirmed = await OnDemandUI.showDarkModal<bool>(
       context: context,
@@ -256,8 +265,11 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
     );
 
     if (confirmed == true && mounted) {
-      setState(() {
-        _populateFromConfig(OnDemandConfigModel.defaults());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {
+          _populateFromConfig(OnDemandConfigModel.defaults());
+        });
       });
     }
   }
@@ -266,6 +278,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
     PricingTierModel? existing,
     int? index,
   }) async {
+    FocusScope.of(context).unfocus();
     final bool isArabic = context.isArabicRead;
     final minCtrl = TextEditingController(
       text: existing != null ? _cleanNum(existing.minWholesale) : '0',
@@ -285,6 +298,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
       text: existing != null ? _cleanNum(existing.roundingStepEgp) : '5',
     );
     bool isOpenEnded = existing != null && existing.maxWholesale == null;
+    String? validationError;
 
     final result = await OnDemandUI.showDarkModal<PricingTierModel>(
       context: context,
@@ -366,6 +380,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                     onChanged: (val) {
                       setModalState(() {
                         isOpenEnded = val;
+                        validationError = null;
                         if (val) maxCtrl.clear();
                       });
                     },
@@ -431,6 +446,18 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                     prefixIcon: Icons.trending_up_rounded,
                   ),
                 ),
+                if (validationError != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    validationError!,
+                    style: const TextStyle(
+                      fontFamily: OnDemandUI.fontFamily,
+                      color: OnDemandUI.dangerRed,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 18),
                 SizedBox(
                   height: 48,
@@ -442,14 +469,11 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                           ? null
                           : odParseDouble(maxCtrl.text);
                       if (maxW != null && maxW < minW) {
-                        OnDemandUI.showStatusDialog(
-                          context: sheetCtx,
-                          title: isArabic ? 'تنبيه' : 'Notice',
-                          message: isArabic
+                        setModalState(() {
+                          validationError = isArabic
                               ? 'الحد الأقصى يجب أن يكون أكبر من أو يساوي الحد الأدنى'
-                              : 'Max wholesale must be >= Min wholesale',
-                          isError: true,
-                        );
+                              : 'Max wholesale must be >= Min wholesale';
+                        });
                         return;
                       }
                       final tier = PricingTierModel(
@@ -470,6 +494,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                           defaultValue: 5.0,
                         ),
                       );
+                      FocusScope.of(sheetCtx).unfocus();
                       Navigator.of(sheetCtx).pop(tier);
                     },
                     style: ElevatedButton.styleFrom(
@@ -497,25 +522,31 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
       },
     );
 
-    minCtrl.dispose();
-    maxCtrl.dispose();
-    percentCtrl.dispose();
-    floorCtrl.dispose();
-    roundCtrl.dispose();
+    _disposeControllersSafe([
+      minCtrl,
+      maxCtrl,
+      percentCtrl,
+      floorCtrl,
+      roundCtrl,
+    ]);
 
     if (result != null && mounted) {
-      setState(() {
-        if (index != null && index >= 0 && index < _pricingTiers.length) {
-          _pricingTiers[index] = result;
-        } else {
-          _pricingTiers.add(result);
-        }
-        _pricingTiers.sort((a, b) => a.minWholesale.compareTo(b.minWholesale));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {
+          if (index != null && index >= 0 && index < _pricingTiers.length) {
+            _pricingTiers[index] = result;
+          } else {
+            _pricingTiers.add(result);
+          }
+          _pricingTiers.sort((a, b) => a.minWholesale.compareTo(b.minWholesale));
+        });
       });
     }
   }
 
   Future<void> _openCategoryTtlModal() async {
+    FocusScope.of(context).unfocus();
     final bool isArabic = context.isArabicRead;
     final Map<String, TextEditingController> controllers = {};
     final int fallbackTtl =
@@ -601,6 +632,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                         odParseInt(ctrl.text, defaultValue: fallbackTtl)
                             .clamp(6, 720);
                   });
+                  FocusScope.of(sheetCtx).unfocus();
                   Navigator.of(sheetCtx).pop(nextMap);
                 },
                 style: ElevatedButton.styleFrom(
@@ -626,13 +658,14 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
       },
     );
 
-    for (final c in controllers.values) {
-      c.dispose();
-    }
+    _disposeControllersSafe(controllers.values.toList());
 
     if (savedMap != null && mounted) {
-      setState(() {
-        _categoryTtlHours = savedMap;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {
+          _categoryTtlHours = savedMap;
+        });
       });
     }
   }

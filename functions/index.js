@@ -88,7 +88,7 @@ function odCalculateSelling(wholesale, config) {
 }
 
 function getTelegramToken() {
-  return (process.env.TELEGRAM_BOT_TOKEN || process.env.ON_DEMAND_TELEGRAM_BOT_TOKEN || '').trim();
+  return (process.env.TELEGRAM_BOT_TOKEN || '').trim();
 }
 
 async function sendTelegramMessage(chatId, text, replyMarkup = null) {
@@ -809,205 +809,228 @@ Return ONLY valid JSON:
 );
 
 // =======================================================
-// 9. [On-Demand] إرسال طلب الحجز لبوت تليجرام المورد
+// 9. [On-Demand] إرسال طلب الحجز لبوت تليجرام المورد (Cloud Secret)
 // =======================================================
-exports.dispatchOnDemandSupplierBot = onCall(async (request) => {
-  const orderId = (request.data?.orderId || '').toString().trim();
-  if (!orderId) {
-    throw new HttpsError("invalid-argument", "orderId مطلوب");
-  }
-
-  const db = admin.firestore();
-  const orderRef = db.collection(ON_DEMAND_COLLECTIONS.orders).doc(orderId);
-  const orderSnap = await orderRef.get();
-  if (!orderSnap.exists) {
-    throw new HttpsError("not-found", "الأوردر غير موجود");
-  }
-
-  const order = orderSnap.data() || {};
-  const supplierId = (order.activeSupplierId || '').toString().trim();
-  if (!supplierId) return { sent: false, reason: 'no_supplier' };
-
-  const supSnap = await db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(supplierId).get();
-  if (!supSnap.exists) return { sent: false, reason: 'supplier_not_found' };
-
-  const supplier = supSnap.data() || {};
-  const chatId = (supplier.telegramChatId || '').toString().trim();
-  if (!chatId) return { sent: false, reason: 'no_telegram_chat_id' };
-
-  const code = order.orderNumber ? `OD-${order.orderNumber}` : order.id.slice(0, 8);
-  const items = Array.isArray(order.items) ? order.items : [];
-  const itemLines = items
-    .map((i) => `• <b>${i.productName || 'منتج'}</b> — الكمية: <b>${i.quantity || 1}</b> — الجملة: <b>${i.unitWholesaleCost || 0}</b> ج.م`)
-    .join('\n');
-
-  const msg =
-    `📦 <b>طلب حجز بضاعة — RAMY STORE</b>\n` +
-    `كود الأوردر: <b>${code}</b>\n` +
-    `المورد: ${supplier.name || ''}\n` +
-    `-----------------\n` +
-    `${itemLines}\n` +
-    `-----------------\n` +
-    `إجمالي الجملة: <b>${order.totalWholesaleCost || 0}</b> ج.م\n` +
-    `يرجى تأكيد التوفر أو الاعتذار خلال المهلة المحددة:`;
-
-  const keyboard = {
-    inline_keyboard: [
-      [
-        { text: '✅ متاح ومحجوز', callback_data: `od_sup_ok:${orderId}:${supplierId}` },
-        { text: '❌ غير متاح / بديل', callback_data: `od_sup_no:${orderId}:${supplierId}` },
-      ],
-    ],
-  };
-
-  const sent = await sendTelegramMessage(chatId, msg, keyboard);
-  if (sent && order.status === 'pending') {
-    await orderRef.update({
-      status: 'awaitingSupplier',
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-  }
-
-  return { sent };
-});
-
-// =======================================================
-// 10. [On-Demand] إرسال مهمة التجميع والاستلام لبوت تليجرام المندوب
-// =======================================================
-exports.dispatchOnDemandRunnerBot = onCall(async (request) => {
-  const orderId = (request.data?.orderId || '').toString().trim();
-  if (!orderId) {
-    throw new HttpsError("invalid-argument", "orderId مطلوب");
-  }
-
-  const db = admin.firestore();
-  const orderSnap = await db.collection(ON_DEMAND_COLLECTIONS.orders).doc(orderId).get();
-  if (!orderSnap.exists) {
-    throw new HttpsError("not-found", "الأوردر غير موجود");
-  }
-
-  const order = orderSnap.data() || {};
-  const runnerId = (order.assignedRunnerId || '').toString().trim();
-  if (!runnerId) return { sent: false, reason: 'no_runner' };
-
-  const runSnap = await db.collection(ON_DEMAND_COLLECTIONS.runners).doc(runnerId).get();
-  if (!runSnap.exists) return { sent: false, reason: 'runner_not_found' };
-
-  const runner = runSnap.data() || {};
-  const chatId = (runner.telegramChatId || '').toString().trim();
-  if (!chatId) return { sent: false, reason: 'no_telegram_chat_id' };
-
-  const code = order.orderNumber ? `OD-${order.orderNumber}` : order.id.slice(0, 8);
-  const items = Array.isArray(order.items) ? order.items : [];
-  const itemLines = items
-    .map((i) => `• <b>${i.productName || 'منتج'}</b> × <b>${i.quantity || 1}</b>`)
-    .join('\n');
-
-  const msg =
-    `🚚 <b>مهمة استلام وتغليف — RAMY STORE</b>\n` +
-    `كود الأوردر: <b>${code}</b>\n` +
-    `المورد: <b>${order.activeSupplierName || ''}</b>\n` +
-    `${itemLines}\n` +
-    `قيمة الجملة: <b>${order.totalWholesaleCost || 0}</b> ج.م\n` +
-    `أجر المشوار: <b>${order.runnerExpense || runner.defaultTaskFeeEgp || 0}</b> ج.م\n` +
-    `⚠️ <i>تذكير: تصوير المنتج والتغليف مع البوليصة إجباري قبل الشحن.</i>`;
-
-  const keyboard = {
-    inline_keyboard: [
-      [
-        { text: '📥 تم الاستلام من المورد', callback_data: `od_run_pickup:${orderId}` },
-      ],
-    ],
-  };
-
-  const sent = await sendTelegramMessage(chatId, msg, keyboard);
-  return { sent };
-});
-
-// =======================================================
-// 11. [On-Demand] Webhook تفاعلي لبوت التليجرام (تأكيد / اعتذار / استلام)
-// =======================================================
-exports.onDemandTelegramWebhook = onRequest(async (req, res) => {
-  try {
-    const token = getTelegramToken();
-    const update = req.body || {};
-    const cb = update.callback_query;
-
-    if (!cb || !cb.data) {
-      res.status(200).send('OK');
-      return;
+exports.dispatchOnDemandSupplierBot = onCall(
+  { secrets: ["TELEGRAM_BOT_TOKEN"] },
+  async (request) => {
+    const orderId = (request.data?.orderId || '').toString().trim();
+    if (!orderId) {
+      throw new HttpsError("invalid-argument", "orderId مطلوب");
     }
-
-    const parts = cb.data.toString().split(':');
-    const action = parts[0];
-    const orderId = parts[1] || '';
-    const supplierId = parts[2] || '';
 
     const db = admin.firestore();
     const orderRef = db.collection(ON_DEMAND_COLLECTIONS.orders).doc(orderId);
     const orderSnap = await orderRef.get();
-
-    let answerText = 'تم استلام ردك';
-
-    if (orderSnap.exists) {
-      const order = orderSnap.data() || {};
-      const code = order.orderNumber ? `OD-${order.orderNumber}` : order.id.slice(0, 8);
-
-      if (action === 'od_sup_ok') {
-        const nextStatus = order.assignedRunnerId ? 'runnerAssigned' : 'supplierConfirmed';
-        await orderRef.update({
-          status: nextStatus,
-          slaExpiresAt: null,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-        if (supplierId) {
-          await db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(supplierId).update({
-            totalOrdersConfirmed: admin.firestore.FieldValue.increment(1),
-            pendingBalance: admin.firestore.FieldValue.increment(Number(order.totalWholesaleCost || 0)),
-          }).catch(() => {});
-        }
-        answerText = `✅ تم تأكيد حجز ${code}`;
-      } else if (action === 'od_sup_no') {
-        await orderRef.update({
-          status: 'rescueNeeded',
-          slaExpiresAt: null,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-        if (supplierId) {
-          await db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(supplierId).update({
-            totalOrdersRejected: admin.firestore.FieldValue.increment(1),
-          }).catch(() => {});
-        }
-        answerText = `تم تسجيل اعتذار المورد لـ ${code}`;
-      } else if (action === 'od_run_pickup') {
-        await orderRef.update({
-          status: 'pickedUpFromSupplier',
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-        answerText = `📥 تم تسجيل استلام ${code}`;
-      }
+    if (!orderSnap.exists) {
+      throw new HttpsError("not-found", "الأوردر غير موجود");
     }
 
-    if (token && cb.id) {
-      await axios.post(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
-        callback_query_id: cb.id,
-        text: answerText,
-      }).catch(() => {});
+    const order = orderSnap.data() || {};
+    const supplierId = (order.activeSupplierId || '').toString().trim();
+    if (!supplierId) return { sent: false, reason: 'no_supplier' };
 
-      if (cb.message?.chat?.id) {
-        await sendTelegramMessage(
-          cb.message.chat.id,
-          `✔️ <b>${answerText}</b>`
-        ).catch(() => {});
-      }
+    const supSnap = await db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(supplierId).get();
+    if (!supSnap.exists) return { sent: false, reason: 'supplier_not_found' };
+
+    const supplier = supSnap.data() || {};
+    const chatId = (supplier.telegramChatId || '').toString().trim();
+    if (!chatId) return { sent: false, reason: 'no_telegram_chat_id' };
+
+    const code = order.orderNumber ? `OD-${order.orderNumber}` : orderId.slice(0, 8);
+    const items = Array.isArray(order.items) ? order.items : [];
+    const itemLines = items
+      .map((i) => `• <b>${i.productName || 'منتج'}</b> — الكمية: <b>${i.quantity || 1}</b> — الجملة: <b>${i.unitWholesaleCost || 0}</b> ج.م`)
+      .join('\n');
+
+    const msg =
+      `📦 <b>طلب حجز بضاعة — RAMY STORE</b>\n` +
+      `كود الأوردر: <b>${code}</b>\n` +
+      `المورد: ${supplier.name || ''}\n` +
+      `-----------------\n` +
+      `${itemLines}\n` +
+      `-----------------\n` +
+      `إجمالي الجملة: <b>${order.totalWholesaleCost || 0}</b> ج.م\n` +
+      `يرجى تأكيد التوفر أو الاعتذار خلال المهلة المحددة:`;
+
+    const keyboard = {
+      inline_keyboard: [
+        [
+          { text: '✅ متاح ومحجوز', callback_data: `od_sup_ok:${orderId}:${supplierId}` },
+          { text: '❌ غير متاح / بديل', callback_data: `od_sup_no:${orderId}:${supplierId}` },
+        ],
+      ],
+    };
+
+    const sent = await sendTelegramMessage(chatId, msg, keyboard);
+    if (sent && order.status === 'pending') {
+      await orderRef.update({
+        status: 'awaitingSupplier',
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
     }
 
-    res.status(200).send('OK');
-  } catch (err) {
-    console.error("Telegram Webhook Error:", err.message);
-    res.status(200).send('OK');
+    return { sent };
   }
-});
+);
+
+// =======================================================
+// 10. [On-Demand] إرسال مهمة التجميع والاستلام لبوت تليجرام المندوب (Cloud Secret)
+// =======================================================
+exports.dispatchOnDemandRunnerBot = onCall(
+  { secrets: ["TELEGRAM_BOT_TOKEN"] },
+  async (request) => {
+    const orderId = (request.data?.orderId || '').toString().trim();
+    if (!orderId) {
+      throw new HttpsError("invalid-argument", "orderId مطلوب");
+    }
+
+    const db = admin.firestore();
+    const orderSnap = await db.collection(ON_DEMAND_COLLECTIONS.orders).doc(orderId).get();
+    if (!orderSnap.exists) {
+      throw new HttpsError("not-found", "الأوردر غير موجود");
+    }
+
+    const order = orderSnap.data() || {};
+    const runnerId = (order.assignedRunnerId || '').toString().trim();
+    if (!runnerId) return { sent: false, reason: 'no_runner' };
+
+    const runSnap = await db.collection(ON_DEMAND_COLLECTIONS.runners).doc(runnerId).get();
+    if (!runSnap.exists) return { sent: false, reason: 'runner_not_found' };
+
+    const runner = runSnap.data() || {};
+    const chatId = (runner.telegramChatId || '').toString().trim();
+    if (!chatId) return { sent: false, reason: 'no_telegram_chat_id' };
+
+    const code = order.orderNumber ? `OD-${order.orderNumber}` : orderId.slice(0, 8);
+    const items = Array.isArray(order.items) ? order.items : [];
+    const itemLines = items
+      .map((i) => `• <b>${i.productName || 'منتج'}</b> × <b>${i.quantity || 1}</b>`)
+      .join('\n');
+
+    const msg =
+      `🚚 <b>مهمة استلام وتغليف — RAMY STORE</b>\n` +
+      `كود الأوردر: <b>${code}</b>\n` +
+      `المورد: <b>${order.activeSupplierName || ''}</b>\n` +
+      `${itemLines}\n` +
+      `قيمة الجملة: <b>${order.totalWholesaleCost || 0}</b> ج.م\n` +
+      `أجر المشوار: <b>${order.runnerExpense || runner.defaultTaskFeeEgp || 0}</b> ج.م\n` +
+      `⚠️ <i>تذكير: تصوير المنتج والتغليف مع البوليصة إجباري قبل الشحن.</i>`;
+
+    const keyboard = {
+      inline_keyboard: [
+        [
+          { text: '📥 تم الاستلام من المورد', callback_data: `od_run_pickup:${orderId}` },
+        ],
+      ],
+    };
+
+    const sent = await sendTelegramMessage(chatId, msg, keyboard);
+    return { sent };
+  }
+);
+
+// =======================================================
+// 11. [On-Demand] Webhook تفاعلي لبوت التليجرام (تأكيد / اعتذار / استلام / /start)
+// =======================================================
+exports.onDemandTelegramWebhook = onRequest(
+  { secrets: ["TELEGRAM_BOT_TOKEN"] },
+  async (req, res) => {
+    try {
+      const token = getTelegramToken();
+      const update = req.body || {};
+
+      // رد تلقائي على /start أو /id لإظهار Chat ID للمورد أو المندوب بسهولة
+      if (update.message && update.message.chat && update.message.chat.id) {
+        const text = (update.message.text || '').toString().trim();
+        if (text.startsWith('/start') || text.startsWith('/id')) {
+          const chatId = update.message.chat.id;
+          await sendTelegramMessage(
+            chatId,
+            `👋 أهلاً بك في بوت تشغيل <b>RAMY STORE</b>\nرقم الـ Chat ID الخاص بك هو:\n<code>${chatId}</code>\nانسخ الرقم وأرسله لإدارة المتجر لربط حسابك.`
+          ).catch(() => {});
+        }
+        res.status(200).send('OK');
+        return;
+      }
+
+      const cb = update.callback_query;
+      if (!cb || !cb.data) {
+        res.status(200).send('OK');
+        return;
+      }
+
+      const parts = cb.data.toString().split(':');
+      const action = parts[0];
+      const orderId = parts[1] || '';
+      const supplierId = parts[2] || '';
+
+      const db = admin.firestore();
+      const orderRef = db.collection(ON_DEMAND_COLLECTIONS.orders).doc(orderId);
+      const orderSnap = await orderRef.get();
+
+      let answerText = 'تم استلام ردك';
+
+      if (orderSnap.exists) {
+        const order = orderSnap.data() || {};
+        const code = order.orderNumber ? `OD-${order.orderNumber}` : orderId.slice(0, 8);
+
+        if (action === 'od_sup_ok') {
+          const nextStatus = order.assignedRunnerId ? 'runnerAssigned' : 'supplierConfirmed';
+          await orderRef.update({
+            status: nextStatus,
+            slaExpiresAt: null,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+          if (supplierId) {
+            await db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(supplierId).update({
+              totalOrdersConfirmed: admin.firestore.FieldValue.increment(1),
+              pendingBalance: admin.firestore.FieldValue.increment(Number(order.totalWholesaleCost || 0)),
+            }).catch(() => {});
+          }
+          answerText = `✅ تم تأكيد حجز ${code}`;
+        } else if (action === 'od_sup_no') {
+          await orderRef.update({
+            status: 'rescueNeeded',
+            slaExpiresAt: null,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+          if (supplierId) {
+            await db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(supplierId).update({
+              totalOrdersRejected: admin.firestore.FieldValue.increment(1),
+            }).catch(() => {});
+          }
+          answerText = `تم تسجيل اعتذار المورد لـ ${code}`;
+        } else if (action === 'od_run_pickup') {
+          await orderRef.update({
+            status: 'pickedUpFromSupplier',
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+          answerText = `📥 تم تسجيل استلام ${code}`;
+        }
+      }
+
+      if (token && cb.id) {
+        await axios.post(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
+          callback_query_id: cb.id,
+          text: answerText,
+        }).catch(() => {});
+
+        if (cb.message?.chat?.id) {
+          await sendTelegramMessage(
+            cb.message.chat.id,
+            `✔️ <b>${answerText}</b>`
+          ).catch(() => {});
+        }
+      }
+
+      res.status(200).send('OK');
+    } catch (err) {
+      console.error("Telegram Webhook Error:", err.message);
+      res.status(200).send('OK');
+    }
+  }
+);
 
 // =======================================================
 // 12. [On-Demand] مزامنة كتالوج المورد من Google Sheet مع فحص الحجر الصحي
@@ -1202,116 +1225,147 @@ exports.syncOnDemandSupplierSheet = onCall({ timeoutSeconds: 60 }, async (reques
 // =======================================================
 // 13. [On-Demand] فحص مهلة SLA للأوردرات وتجميد المنتجات المنتهية (كل 5 دقائق)
 // =======================================================
-exports.sweepOnDemandSlaAndTtl = onSchedule("every 5 minutes", async () => {
-  const db = admin.firestore();
-  const cfgSnap = await db.collection(ON_DEMAND_COLLECTIONS.settings).doc(ON_DEMAND_COLLECTIONS.mainConfigDoc).get();
-  const config = cfgSnap.exists ? (cfgSnap.data() || {}) : {};
-  const nowTs = admin.firestore.Timestamp.now();
-  const nowMs = Date.now();
+exports.sweepOnDemandSlaAndTtl = onSchedule(
+  { schedule: "every 5 minutes", secrets: ["TELEGRAM_BOT_TOKEN"] },
+  async () => {
+    const db = admin.firestore();
+    const cfgSnap = await db.collection(ON_DEMAND_COLLECTIONS.settings).doc(ON_DEMAND_COLLECTIONS.mainConfigDoc).get();
+    const config = cfgSnap.exists ? (cfgSnap.data() || {}) : {};
+    const nowTs = admin.firestore.Timestamp.now();
+    const nowMs = Date.now();
 
-  // 1. فحص الأوردرات التي تجاوزت مهلة رد المورد (SLA)
-  const awaitingSnap = await db
-    .collection(ON_DEMAND_COLLECTIONS.orders)
-    .where('status', 'in', ['awaitingSupplier', 'escalatedToBackup'])
-    .get();
+    // 1. فحص الأوردرات التي تجاوزت مهلة رد المورد (SLA)
+    const awaitingSnap = await db
+      .collection(ON_DEMAND_COLLECTIONS.orders)
+      .where('status', 'in', ['awaitingSupplier', 'escalatedToBackup'])
+      .get();
 
-  for (const doc of awaitingSnap.docs) {
-    const order = doc.data() || {};
-    const exp = order.slaExpiresAt;
-    if (!exp || typeof exp.toMillis !== 'function') continue;
-    if (exp.toMillis() > nowMs) continue;
+    for (const doc of awaitingSnap.docs) {
+      const order = doc.data() || {};
+      const exp = order.slaExpiresAt;
+      if (!exp || typeof exp.toMillis !== 'function') continue;
+      if (exp.toMillis() > nowMs) continue;
 
-    const failedSupId = (order.activeSupplierId || '').toString().trim();
-    const items = Array.isArray(order.items) ? order.items : [];
-    const primaryItem = items[0] || {};
-    const attempted = new Set(Array.isArray(primaryItem.attemptedSupplierIds) ? primaryItem.attemptedSupplierIds : []);
-    if (failedSupId) attempted.add(failedSupId);
+      const failedSupId = (order.activeSupplierId || '').toString().trim();
+      const items = Array.isArray(order.items) ? order.items : [];
+      const primaryItem = items[0] || {};
+      const attempted = new Set(Array.isArray(primaryItem.attemptedSupplierIds) ? primaryItem.attemptedSupplierIds : []);
+      if (failedSupId) attempted.add(failedSupId);
 
-    if (failedSupId) {
-      await db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(failedSupId).update({
-        totalOrdersTimedOut: admin.firestore.FieldValue.increment(1),
-      }).catch(() => {});
+      if (failedSupId) {
+        await db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(failedSupId).update({
+          totalOrdersTimedOut: admin.firestore.FieldValue.increment(1),
+        }).catch(() => {});
+      }
+
+      let escalated = false;
+      if (primaryItem.productId) {
+        const pSnap = await db.collection(ON_DEMAND_COLLECTIONS.products).doc(primaryItem.productId).get();
+        if (pSnap.exists) {
+          const pd = pSnap.data() || {};
+          const offers = Array.isArray(pd.supplierOffers) ? pd.supplierOffers : [];
+          const backup = offers
+            .filter((o) => o.isAvailable !== false && o.isSupplierActive !== false && !attempted.has(o.supplierId))
+            .sort((a, b) => Number(a.wholesalePrice || 0) - Number(b.wholesalePrice || 0))[0];
+
+          if (backup) {
+            escalated = true;
+            const qty = Number(primaryItem.quantity || 1);
+            const newWholesale = odRoundMoney(Number(backup.wholesalePrice || 0) * qty);
+            const updatedItems = items.map((it, idx) => idx === 0 ? {
+              ...it,
+              supplierId: backup.supplierId,
+              supplierName: backup.supplierName,
+              unitWholesaleCost: Number(backup.wholesalePrice || 0),
+              attemptedSupplierIds: [...attempted, backup.supplierId],
+              supplierItemStatus: 'pending',
+            } : it);
+
+            const slaMins = Number(config.supplierSlaMinutes || 25);
+            await doc.ref.update({
+              status: 'escalatedToBackup',
+              items: updatedItems,
+              totalWholesaleCost: newWholesale,
+              activeSupplierId: backup.supplierId,
+              activeSupplierName: backup.supplierName,
+              slaExpiresAt: admin.firestore.Timestamp.fromMillis(nowMs + slaMins * 60 * 1000),
+              escalationCount: Number(order.escalationCount || 0) + 1,
+              updatedAt: nowTs,
+            });
+
+            // إرسال تنبيه تلقائي لبوت المورد البديل إن كان مربوطاً بتليجرام
+            const backupSupSnap = await db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(backup.supplierId).get();
+            const backupChatId = backupSupSnap.exists ? (backupSupSnap.data()?.telegramChatId || '').toString().trim() : '';
+            if (backupChatId) {
+              const code = order.orderNumber ? `OD-${order.orderNumber}` : doc.id.slice(0, 8);
+              const itemLines = updatedItems
+                .map((i) => `• <b>${i.productName || 'منتج'}</b> — الكمية: <b>${i.quantity || 1}</b> — الجملة: <b>${i.unitWholesaleCost || 0}</b> ج.م`)
+                .join('\n');
+              const msg =
+                `⚡ <b>طلب حجز بضاعة (تصعيد تلقائي) — RAMY STORE</b>\n` +
+                `كود الأوردر: <b>${code}</b>\n` +
+                `المورد: ${backup.supplierName || ''}\n` +
+                `-----------------\n` +
+                `${itemLines}\n` +
+                `-----------------\n` +
+                `إجمالي الجملة: <b>${newWholesale}</b> ج.م\n` +
+                `يرجى تأكيد التوفر أو الاعتذار خلال المهلة المحددة:`;
+              const keyboard = {
+                inline_keyboard: [
+                  [
+                    { text: '✅ متاح ومحجوز', callback_data: `od_sup_ok:${doc.id}:${backup.supplierId}` },
+                    { text: '❌ غير متاح / بديل', callback_data: `od_sup_no:${doc.id}:${backup.supplierId}` },
+                  ],
+                ],
+              };
+              await sendTelegramMessage(backupChatId, msg, keyboard).catch(() => {});
+            }
+          }
+        }
+      }
+
+      if (!escalated) {
+        await doc.ref.update({
+          status: 'rescueNeeded',
+          slaExpiresAt: null,
+          updatedAt: nowTs,
+        });
+      }
     }
 
-    let escalated = false;
-    if (primaryItem.productId) {
-      const pSnap = await db.collection(ON_DEMAND_COLLECTIONS.products).doc(primaryItem.productId).get();
-      if (pSnap.exists) {
-        const pd = pSnap.data() || {};
+    // 2. فحص الصلاحية المتدرجة (TTL) للمنتجات النشطة غير المجمدة
+    if (config.autoFreezeDisappearedItems !== false) {
+      const catTtl = config.categoryTtlHours || {};
+      const defaultTtl = Number(config.defaultTtlHours || 72);
+      const prodSnap = await db
+        .collection(ON_DEMAND_COLLECTIONS.products)
+        .where('isArchived', '==', false)
+        .where('isActive', '==', true)
+        .where('isFrozen', '==', false)
+        .get();
+
+      for (const doc of prodSnap.docs) {
+        const pd = doc.data() || {};
         const offers = Array.isArray(pd.supplierOffers) ? pd.supplierOffers : [];
-        const backup = offers
-          .filter((o) => o.isAvailable !== false && o.isSupplierActive !== false && !attempted.has(o.supplierId))
-          .sort((a, b) => Number(a.wholesalePrice || 0) - Number(b.wholesalePrice || 0))[0];
+        const hasConsignment = offers.some((o) => o.isConsignment === true && Number(o.consignmentQty || 0) > 0);
+        if (hasConsignment) continue;
 
-        if (backup) {
-          escalated = true;
-          const qty = Number(primaryItem.quantity || 1);
-          const newWholesale = odRoundMoney(Number(backup.wholesalePrice || 0) * qty);
-          const updatedItems = items.map((it, idx) => idx === 0 ? {
-            ...it,
-            supplierId: backup.supplierId,
-            supplierName: backup.supplierName,
-            unitWholesaleCost: Number(backup.wholesalePrice || 0),
-            attemptedSupplierIds: [...attempted, backup.supplierId],
-            supplierItemStatus: 'pending',
-          } : it);
+        const ttlHours = Number(catTtl[pd.category] ?? defaultTtl);
+        const maxAgeMs = ttlHours * 3600 * 1000;
+        const hasFreshOffer = offers.some((o) => {
+          if (o.isAvailable === false || o.isSupplierActive === false) return false;
+          const sync = o.lastSyncedAt;
+          if (!sync || typeof sync.toMillis !== 'function') return false;
+          return (nowMs - sync.toMillis()) <= maxAgeMs;
+        });
 
-          const slaMins = Number(config.supplierSlaMinutes || 25);
+        if (!hasFreshOffer) {
           await doc.ref.update({
-            status: 'escalatedToBackup',
-            items: updatedItems,
-            totalWholesaleCost: newWholesale,
-            activeSupplierId: backup.supplierId,
-            activeSupplierName: backup.supplierName,
-            slaExpiresAt: admin.firestore.Timestamp.fromMillis(nowMs + slaMins * 60 * 1000),
-            escalationCount: Number(order.escalationCount || 0) + 1,
+            isFrozen: true,
             updatedAt: nowTs,
           });
         }
       }
     }
-
-    if (!escalated) {
-      await doc.ref.update({
-        status: 'rescueNeeded',
-        slaExpiresAt: null,
-        updatedAt: nowTs,
-      });
-    }
   }
-
-  // 2. فحص الصلاحية المتدرجة (TTL) للمنتجات النشطة غير المجمدة
-  if (config.autoFreezeDisappearedItems !== false) {
-    const catTtl = config.categoryTtlHours || {};
-    const defaultTtl = Number(config.defaultTtlHours || 72);
-    const prodSnap = await db
-      .collection(ON_DEMAND_COLLECTIONS.products)
-      .where('isArchived', '==', false)
-      .where('isActive', '==', true)
-      .where('isFrozen', '==', false)
-      .get();
-
-    for (const doc of prodSnap.docs) {
-      const pd = doc.data() || {};
-      const offers = Array.isArray(pd.supplierOffers) ? pd.supplierOffers : [];
-      const hasConsignment = offers.some((o) => o.isConsignment === true && Number(o.consignmentQty || 0) > 0);
-      if (hasConsignment) continue;
-
-      const ttlHours = Number(catTtl[pd.category] ?? defaultTtl);
-      const maxAgeMs = ttlHours * 3600 * 1000;
-      const hasFreshOffer = offers.some((o) => {
-        if (o.isAvailable === false || o.isSupplierActive === false) return false;
-        const sync = o.lastSyncedAt;
-        if (!sync || typeof sync.toMillis !== 'function') return false;
-        return (nowMs - sync.toMillis()) <= maxAgeMs;
-      });
-
-      if (!hasFreshOffer) {
-        await doc.ref.update({
-          isFrozen: true,
-          updatedAt: nowTs,
-        });
-      }
-    }
-  }
-});
+);

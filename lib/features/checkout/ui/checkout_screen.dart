@@ -12,6 +12,20 @@ import '../../cart/logic/cart_cubit.dart';
 import '../logic/checkout_cubit.dart';
 import '../data/models/address_model.dart';
 import 'addresses_screen.dart';
+import '../../on_demand/data/repos/on_demand_orders_ledger_repo.dart';
+import '../../on_demand/services/on_demand_ai_pipeline_service.dart';
+
+typedef _JsonMap = Map<String, dynamic>;
+
+class _CartSplitResult {
+  final List<_JsonMap> stockItems;
+  final List<_JsonMap> onDemandItems;
+
+  const _CartSplitResult({
+    required this.stockItems,
+    required this.onDemandItems,
+  });
+}
 
 class CheckoutScreen extends StatefulWidget {
   final double cartTotal;
@@ -57,12 +71,157 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   final Color primaryNavy = const Color(0xFF0D1B2A);
   final Color brandOrange = const Color(0xFFFF9F0A);
 
+  // متغيرات فصل سلة التوريد عند الطلب (On-Demand) بدون لمس CheckoutRepo
+  bool _isPlacingOnDemandOrder = false;
+  List<_JsonMap> _pendingOnDemandItems = [];
+  double _pendingOnDemandDiscount = 0.0;
+  String _pendingOnDemandUserId = 'guest';
+  _JsonMap _pendingOnDemandShipping = {};
+  String _pendingOnDemandPaymentDesc = 'Cash';
+
   @override
   void initState() {
     super.initState();
     context.read<CheckoutCubit>().initCheckout(widget.cartTotal);
     _fetchPaymentSettingsFromFirebase();
     _fetchCashbackData();
+  }
+
+  double _calcItemsSubtotal(List<_JsonMap> items) {
+    double total = 0.0;
+    for (final item in items) {
+      final price = double.tryParse(
+        (item['price'] ?? item['unitPrice'] ?? 0).toString(),
+      ) ??
+          0.0;
+      final qty = int.tryParse(
+        (item['quantity'] ?? item['qty'] ?? 1).toString(),
+      ) ??
+          1;
+      total += price * qty;
+    }
+    return total;
+  }
+
+  /// فصل عناصر السلة بدقة: مخزون خاص vs توريد عند الطلب
+  Future<_CartSplitResult> _splitCartItems(List<_JsonMap> rawItems) async {
+    final List<_JsonMap> stockItems = [];
+    final List<_JsonMap> onDemandItems = [];
+    final firestore = FirebaseFirestore.instance;
+
+    for (final raw in rawItems) {
+      final item = Map<String, dynamic>.from(raw);
+      final bool flaggedOnDemand = item['isOnDemand'] == true ||
+          item['source'] == 'on_demand' ||
+          item['productSource'] == 'on_demand';
+
+      if (flaggedOnDemand) {
+        onDemandItems.add(item);
+        continue;
+      }
+
+      final pid = (item['productId'] ?? item['id'] ?? '').toString().trim();
+      if (pid.isNotEmpty) {
+        final odDoc =
+        await firestore.collection('on_demand_products').doc(pid).get();
+        if (odDoc.exists) {
+          onDemandItems.add(item);
+          continue;
+        }
+      }
+
+      stockItems.add(item);
+    }
+
+    return _CartSplitResult(
+      stockItems: stockItems,
+      onDemandItems: onDemandItems,
+    );
+  }
+
+  /// تنفيذ أوردر التوريد عند الطلب وإرسال تنبيه البوت للمورد تلقائياً
+  Future<String?> _submitOnDemandOrder({
+    required String userId,
+    required List<_JsonMap> onDemandItems,
+    required _JsonMap shippingAddress,
+    required String paymentMethod,
+    required double discountAmount,
+    String notes = '',
+  }) async {
+    final odRepo = OnDemandOrdersLedgerRepo();
+    final aiService = OnDemandAiPipelineService();
+
+    final createdOrder = await odRepo.placeOnDemandOrder(
+      userId: userId,
+      rawCartItems: onDemandItems,
+      shippingAddress: shippingAddress,
+      paymentMethod: paymentMethod,
+      discountAmount: discountAmount,
+      notes: notes,
+    );
+
+    if (!createdOrder.isConsignmentInstant) {
+      try {
+        await aiService.dispatchOrderToSupplierBot(createdOrder.id);
+      } catch (_) {}
+    }
+
+    return createdOrder.displayCode;
+  }
+
+  /// استكمال أوردر التوريد بعد نجاح أوردر المخزون الخاص (في حالة السلة المختلطة)
+  Future<void> _finalizeAfterStockOrderSuccess() async {
+    final bool ar = context.isArabicRead;
+    String? odCode;
+    String? odError;
+
+    if (_pendingOnDemandItems.isNotEmpty) {
+      if (mounted) setState(() => _isPlacingOnDemandOrder = true);
+      try {
+        odCode = await _submitOnDemandOrder(
+          userId: _pendingOnDemandUserId,
+          onDemandItems: List<_JsonMap>.from(_pendingOnDemandItems),
+          shippingAddress: Map<String, dynamic>.from(_pendingOnDemandShipping),
+          paymentMethod: _pendingOnDemandPaymentDesc,
+          discountAmount: _pendingOnDemandDiscount,
+          notes: 'طلب مختلط مع أوردر مخزون المتجر',
+        );
+      } catch (e) {
+        odError = e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
+      } finally {
+        _pendingOnDemandItems = [];
+        _pendingOnDemandDiscount = 0.0;
+        if (mounted) setState(() => _isPlacingOnDemandOrder = false);
+      }
+    }
+
+    getIt<CartCubit>().clearCart();
+    if (!mounted) return;
+
+    String successMsg = ar
+        ? 'تم تسجيل طلبك وتجهيزه بنجاح 🚀\nسيتم التواصل معك قريباً.'
+        : 'Your order has been placed and is being prepared 🚀\nWe will contact you soon.';
+
+    if (odCode != null) {
+      successMsg = ar
+          ? 'تم تسجيل طلب المخزون وطلب التوريد ($odCode) بنجاح 🚀\nسيتم التواصل معك قريباً.'
+          : 'Both stock order and On-Demand order ($odCode) were placed 🚀';
+    } else if (odError != null) {
+      successMsg = ar
+          ? 'تم تسجيل طلب المخزون بنجاح ✅\nملاحظة بخصوص منتجات التوريد: $odError'
+          : 'Stock order placed ✅\nOn-Demand note: $odError';
+    }
+
+    _showCenterDialog(
+      ar ? 'تم الطلب بنجاح' : 'Order Placed Successfully',
+      successMsg,
+      isSuccess: true,
+      onDismiss: () {
+        if (mounted) {
+          context.pushReplacement(Routes.orders);
+        }
+      },
+    );
   }
 
   Future<void> _fetchCashbackData() async {
@@ -100,9 +259,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       if (uid != null && uid.isNotEmpty) {
         final userDoc = await firestore.collection('users').doc(uid).get();
         if (userDoc.exists && userDoc.data() != null) {
-          userCashbackBalance =
-              double.tryParse((userDoc.data()!['cashbackBalance'] ?? 0).toString()) ??
-                  0.0;
+          userCashbackBalance = double.tryParse(
+            (userDoc.data()!['cashbackBalance'] ?? 0).toString(),
+          ) ??
+              0.0;
         }
 
         final ordersSnap = await firestore
@@ -403,20 +563,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             }
 
             if (state is CheckoutOrderSuccess) {
-              getIt<CartCubit>().clearCart();
-              _showCenterDialog(
-                ar ? 'تم الطلب بنجاح' : 'Order Placed Successfully',
-                ar
-                    ? 'تم تسجيل طلبك وتجهيزه بنجاح 🚀\nسيتم التواصل معك قريباً.'
-                    : 'Your order has been placed and is being prepared 🚀\nWe will contact you soon.',
-                isSuccess: true,
-                onDismiss: () {
-                  if (mounted) {
-                    context.pushReplacement(Routes.orders);
-                  }
-                },
-              );
+              _finalizeAfterStockOrderSuccess();
             } else if (state is CheckoutOrderError) {
+              _pendingOnDemandItems = [];
+              _pendingOnDemandDiscount = 0.0;
               _showCenterDialog(ar ? 'خطأ' : 'Error', state.error);
             }
 
@@ -954,297 +1104,298 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                       borderRadius: BorderRadius.circular(16),
                       side: BorderSide(color: Colors.grey.shade200),
                     ),
-                    child: Column(
-                      children: [
-                        RadioListTile<String>(
-                          title: Text(
-                            context.tr(
-                              'الدفع عند الاستلام (كاش)',
-                              'Cash on Delivery',
-                            ),
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'Cairo',
-                              fontSize: 14,
-                            ),
-                          ),
-                          value: 'cash',
-                          groupValue: _selectedPaymentMethod,
-                          activeColor: brandOrange,
-                          onChanged: (value) =>
-                              setState(() => _selectedPaymentMethod = value!),
-                        ),
-                        const Divider(height: 1, color: Color(0xFFEEEEEE)),
-                        RadioListTile<String>(
-                          title: Text(
-                            context.tr('المحفظة الإلكترونية', 'E-Wallet'),
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'Cairo',
-                              fontSize: 14,
-                            ),
-                          ),
-                          value: 'wallet_cash',
-                          groupValue: _selectedPaymentMethod,
-                          activeColor: brandOrange,
-                          onChanged: (value) {
-                            setState(() => _selectedPaymentMethod = value!);
-                            _launchWalletPayment(finalPayableTotal);
-                          },
-                        ),
-                        const Divider(height: 1, color: Color(0xFFEEEEEE)),
-                        RadioListTile<String>(
-                          title: const Text(
-                            'InstaPay',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'Cairo',
-                              fontSize: 14,
-                            ),
-                          ),
-                          value: 'instapay',
-                          groupValue: _selectedPaymentMethod,
-                          activeColor: brandOrange,
-                          onChanged: (value) {
-                            setState(() => _selectedPaymentMethod = value!);
-                            _launchInstaPay();
-                          },
-                        ),
-                        if (_selectedPaymentMethod == 'wallet_cash') ...[
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                            decoration: BoxDecoration(
-                              color: brandOrange.withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: brandOrange.withValues(alpha: 0.3),
+                    child: RadioGroup<String>(
+                      groupValue: _selectedPaymentMethod,
+                      onChanged: (value) {
+                        if (value == null) return;
+                        setState(() => _selectedPaymentMethod = value);
+                        if (value == 'wallet_cash') {
+                          _launchWalletPayment(finalPayableTotal);
+                        } else if (value == 'instapay') {
+                          _launchInstaPay();
+                        }
+                      },
+                      child: Column(
+                        children: [
+                          RadioListTile<String>(
+                            title: Text(
+                              context.tr(
+                                'الدفع عند الاستلام (كاش)',
+                                'Cash on Delivery',
+                              ),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'Cairo',
+                                fontSize: 14,
                               ),
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                Row(
-                                  mainAxisAlignment:
-                                  MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        context.tr(
-                                          'امسح الـ QR أو حول على الرقم:',
-                                          'Scan QR or transfer to:',
-                                        ),
-                                        style: const TextStyle(
-                                          fontFamily: 'Cairo',
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 12,
-                                          color: Color(0xFF0D1B2A),
-                                        ),
-                                      ),
-                                    ),
-                                    TextButton.icon(
-                                      onPressed: () =>
-                                          _launchWalletPayment(finalPayableTotal),
-                                      icon: const Icon(
-                                        Icons.phone_android,
-                                        size: 14,
-                                      ),
-                                      label: Text(
-                                        context.tr('دفع سريع', 'Quick Pay'),
-                                        style: const TextStyle(
-                                          fontFamily: 'Cairo',
-                                          fontSize: 11,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 10),
-                                if (activeWalletQrUrl != null &&
-                                    activeWalletQrUrl!.isNotEmpty)
-                                  Container(
-                                    width: 140,
-                                    height: 140,
-                                    decoration: BoxDecoration(
-                                      color: Colors.white,
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: Colors.grey.shade300,
-                                      ),
-                                    ),
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(12),
-                                      child: Image.network(
-                                        activeWalletQrUrl!,
-                                        fit: BoxFit.cover,
-                                      ),
-                                    ),
-                                  ),
-                                const SizedBox(height: 8),
-                                SelectableText(
-                                  activeWalletPhone,
-                                  style: TextStyle(
-                                    fontFamily: 'Cairo',
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 16,
-                                    color: brandOrange,
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                TextFormField(
-                                  controller: _walletPhoneController,
-                                  keyboardType: TextInputType.phone,
-                                  decoration: InputDecoration(
-                                    labelText: context.tr(
-                                      'رقم محفظتك المحول منها',
-                                      'Your sender wallet number',
-                                    ),
-                                    labelStyle: const TextStyle(
-                                      fontFamily: 'Cairo',
-                                      fontSize: 12,
-                                    ),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                  ),
-                                  validator: (value) {
-                                    if (_selectedPaymentMethod ==
-                                        'wallet_cash' &&
-                                        (value == null || value.isEmpty)) {
-                                      return context.trRead(
-                                        'برجاء إدخال رقم محفظتك للتحقق',
-                                        'Please enter your wallet number for verification',
-                                      );
-                                    }
-                                    return null;
-                                  },
-                                ),
-                              ],
-                            ),
+                            value: 'cash',
+                            activeColor: brandOrange,
                           ),
-                        ],
-                        if (_selectedPaymentMethod == 'instapay') ...[
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                            decoration: BoxDecoration(
-                              color: primaryNavy.withValues(alpha: 0.05),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: primaryNavy.withValues(alpha: 0.2),
+                          const Divider(height: 1, color: Color(0xFFEEEEEE)),
+                          RadioListTile<String>(
+                            title: Text(
+                              context.tr('المحفظة الإلكترونية', 'E-Wallet'),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'Cairo',
+                                fontSize: 14,
                               ),
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                Row(
-                                  mainAxisAlignment:
-                                  MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        context.tr(
-                                          'امسح الـ QR للتحويل الفوري:',
-                                          'Scan QR for instant transfer:',
-                                        ),
-                                        style: const TextStyle(
-                                          fontFamily: 'Cairo',
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 12,
-                                          color: Color(0xFF0D1B2A),
-                                        ),
-                                      ),
-                                    ),
-                                    TextButton.icon(
-                                      onPressed: _launchInstaPay,
-                                      icon: const Icon(Icons.bolt, size: 14),
-                                      label: Text(
-                                        context.tr(
-                                          'فتح InstaPay',
-                                          'Open InstaPay',
-                                        ),
-                                        style: const TextStyle(
-                                          fontFamily: 'Cairo',
-                                          fontSize: 11,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 10),
-                                if (activeInstaQrUrl != null &&
-                                    activeInstaQrUrl!.isNotEmpty)
-                                  Container(
-                                    width: 140,
-                                    height: 140,
-                                    decoration: BoxDecoration(
-                                      color: Colors.white,
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: Colors.grey.shade300,
-                                      ),
-                                    ),
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(12),
-                                      child: Image.network(
-                                        activeInstaQrUrl!,
-                                        fit: BoxFit.cover,
-                                      ),
-                                    ),
-                                  ),
-                                const SizedBox(height: 8),
-                                SelectableText(
-                                  activeInstaVpa,
-                                  style: TextStyle(
-                                    fontFamily: 'Cairo',
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 15,
-                                    color: primaryNavy,
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                TextFormField(
-                                  controller: _instapayRefController,
-                                  decoration: InputDecoration(
-                                    labelText: context.tr(
-                                      'رقم مرجع التحويل (Transaction ID / Ref)',
-                                      'Transfer Reference (Transaction ID / Ref)',
-                                    ),
-                                    labelStyle: const TextStyle(
-                                      fontFamily: 'Cairo',
-                                      fontSize: 12,
-                                    ),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                  ),
-                                  validator: (value) {
-                                    if (_selectedPaymentMethod == 'instapay' &&
-                                        (value == null || value.isEmpty)) {
-                                      return context.trRead(
-                                        'برجاء إدخال رقم مرجع التحويل',
-                                        'Please enter the transfer reference number',
-                                      );
-                                    }
-                                    return null;
-                                  },
-                                ),
-                              ],
-                            ),
+                            value: 'wallet_cash',
+                            activeColor: brandOrange,
                           ),
+                          const Divider(height: 1, color: Color(0xFFEEEEEE)),
+                          RadioListTile<String>(
+                            title: const Text(
+                              'InstaPay',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'Cairo',
+                                fontSize: 14,
+                              ),
+                            ),
+                            value: 'instapay',
+                            activeColor: brandOrange,
+                          ),
+                          if (_selectedPaymentMethod == 'wallet_cash') ...[
+                            Container(
+                              padding: const EdgeInsets.all(16),
+                              margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                              decoration: BoxDecoration(
+                                color: brandOrange.withValues(alpha: 0.08),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: brandOrange.withValues(alpha: 0.3),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          context.tr(
+                                            'امسح الـ QR أو حول على الرقم:',
+                                            'Scan QR or transfer to:',
+                                          ),
+                                          style: const TextStyle(
+                                            fontFamily: 'Cairo',
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 12,
+                                            color: Color(0xFF0D1B2A),
+                                          ),
+                                        ),
+                                      ),
+                                      TextButton.icon(
+                                        onPressed: () => _launchWalletPayment(
+                                          finalPayableTotal,
+                                        ),
+                                        icon: const Icon(
+                                          Icons.phone_android,
+                                          size: 14,
+                                        ),
+                                        label: Text(
+                                          context.tr('دفع سريع', 'Quick Pay'),
+                                          style: const TextStyle(
+                                            fontFamily: 'Cairo',
+                                            fontSize: 11,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  if (activeWalletQrUrl != null &&
+                                      activeWalletQrUrl!.isNotEmpty)
+                                    Container(
+                                      width: 140,
+                                      height: 140,
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: Colors.grey.shade300,
+                                        ),
+                                      ),
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: Image.network(
+                                          activeWalletQrUrl!,
+                                          fit: BoxFit.cover,
+                                        ),
+                                      ),
+                                    ),
+                                  const SizedBox(height: 8),
+                                  SelectableText(
+                                    activeWalletPhone,
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16,
+                                      color: brandOrange,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  TextFormField(
+                                    controller: _walletPhoneController,
+                                    keyboardType: TextInputType.phone,
+                                    decoration: InputDecoration(
+                                      labelText: context.tr(
+                                        'رقم محفظتك المحول منها',
+                                        'Your sender wallet number',
+                                      ),
+                                      labelStyle: const TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontSize: 12,
+                                      ),
+                                      filled: true,
+                                      fillColor: Colors.white,
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                    ),
+                                    validator: (value) {
+                                      if (_selectedPaymentMethod ==
+                                          'wallet_cash' &&
+                                          (value == null || value.isEmpty)) {
+                                        return context.trRead(
+                                          'برجاء إدخال رقم محفظتك للتحقق',
+                                          'Please enter your wallet number for verification',
+                                        );
+                                      }
+                                      return null;
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                          if (_selectedPaymentMethod == 'instapay') ...[
+                            Container(
+                              padding: const EdgeInsets.all(16),
+                              margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                              decoration: BoxDecoration(
+                                color: primaryNavy.withValues(alpha: 0.05),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: primaryNavy.withValues(alpha: 0.2),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          context.tr(
+                                            'امسح الـ QR للتحويل الفوري:',
+                                            'Scan QR for instant transfer:',
+                                          ),
+                                          style: const TextStyle(
+                                            fontFamily: 'Cairo',
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 12,
+                                            color: Color(0xFF0D1B2A),
+                                          ),
+                                        ),
+                                      ),
+                                      TextButton.icon(
+                                        onPressed: _launchInstaPay,
+                                        icon: const Icon(Icons.bolt, size: 14),
+                                        label: Text(
+                                          context.tr(
+                                            'فتح InstaPay',
+                                            'Open InstaPay',
+                                          ),
+                                          style: const TextStyle(
+                                            fontFamily: 'Cairo',
+                                            fontSize: 11,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  if (activeInstaQrUrl != null &&
+                                      activeInstaQrUrl!.isNotEmpty)
+                                    Container(
+                                      width: 140,
+                                      height: 140,
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: Colors.grey.shade300,
+                                        ),
+                                      ),
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: Image.network(
+                                          activeInstaQrUrl!,
+                                          fit: BoxFit.cover,
+                                        ),
+                                      ),
+                                    ),
+                                  const SizedBox(height: 8),
+                                  SelectableText(
+                                    activeInstaVpa,
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 15,
+                                      color: primaryNavy,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  TextFormField(
+                                    controller: _instapayRefController,
+                                    decoration: InputDecoration(
+                                      labelText: context.tr(
+                                        'رقم مرجع التحويل (Transaction ID / Ref)',
+                                        'Transfer Reference (Transaction ID / Ref)',
+                                      ),
+                                      labelStyle: const TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontSize: 12,
+                                      ),
+                                      filled: true,
+                                      fillColor: Colors.white,
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                    ),
+                                    validator: (value) {
+                                      if (_selectedPaymentMethod == 'instapay' &&
+                                          (value == null || value.isEmpty)) {
+                                        return context.trRead(
+                                          'برجاء إدخال رقم مرجع التحويل',
+                                          'Please enter the transfer reference number',
+                                        );
+                                      }
+                                      return null;
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
                   const SizedBox(height: 32),
 
                   Builder(
                     builder: (context) {
-                      bool isLoading = state is CheckoutOrderLoading ||
+                      bool isLoading = _isPlacingOnDemandOrder ||
+                          state is CheckoutOrderLoading ||
                           state is CheckoutPaymobLoading ||
                           state is CheckoutWalletLoading;
 
@@ -1259,35 +1410,166 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                         ),
                         onPressed: isLoading
                             ? null
-                            : () {
+                            : () async {
                           HapticFeedback.heavyImpact();
-                          if (_formKey.currentState!.validate()) {
-                            String paymentDesc = 'Cash';
-                            if (_selectedPaymentMethod == 'wallet_cash') {
-                              paymentDesc =
-                              'المحفظة الإلكترونية (${_walletPhoneController.text.trim()})';
-                            } else if (_selectedPaymentMethod ==
-                                'instapay') {
-                              paymentDesc =
-                              'InstaPay (Ref: ${_instapayRefController.text.trim()})';
+                          if (!_formKey.currentState!.validate()) return;
+
+                          String paymentDesc = 'Cash';
+                          if (_selectedPaymentMethod == 'wallet_cash') {
+                            paymentDesc =
+                            'المحفظة الإلكترونية (${_walletPhoneController.text.trim()})';
+                          } else if (_selectedPaymentMethod ==
+                              'instapay') {
+                            paymentDesc =
+                            'InstaPay (Ref: ${_instapayRefController.text.trim()})';
+                          }
+
+                          final userId =
+                              FirebaseAuth.instance.currentUser?.uid ??
+                                  'guest';
+                          final _JsonMap shippingAddress = {
+                            'fullName': _fullNameController.text.trim(),
+                            'address': _addressController.text.trim(),
+                            'phone': _phoneController.text.trim(),
+                          };
+                          final List<_JsonMap> rawItems =
+                          getIt<CartCubit>()
+                              .cartItemsAsMap
+                              .map((e) => Map<String, dynamic>.from(e))
+                              .toList();
+
+                          setState(() => _isPlacingOnDemandOrder = true);
+
+                          try {
+                            final split = await _splitCartItems(rawItems);
+                            if (!mounted) return;
+
+                            final stockItems = split.stockItems;
+                            final onDemandItems = split.onDemandItems;
+
+                            // 1) سلة مخزون خاص فقط (السلوك القديم 100%)
+                            if (onDemandItems.isEmpty) {
+                              setState(
+                                    () => _isPlacingOnDemandOrder = false,
+                              );
+                              cubit.placeOrder(
+                                userId: userId,
+                                cartItems: stockItems,
+                                totalSellingAmount: finalPayableTotal,
+                                shippingAddress: shippingAddress,
+                                paymentMethod: paymentDesc,
+                                earnedCashback: earnedCashbackAmount,
+                                usedCashback: usedCashbackAmount,
+                              );
+                              return;
                             }
 
+                            // 2) سلة توريد عند الطلب فقط (100% On-Demand)
+                            if (stockItems.isEmpty) {
+                              final totalDeductions =
+                              (couponDiscount + usedCashbackAmount)
+                                  .clamp(0.0, double.infinity);
+
+                              final odCode = await _submitOnDemandOrder(
+                                userId: userId,
+                                onDemandItems: onDemandItems,
+                                shippingAddress: shippingAddress,
+                                paymentMethod: paymentDesc,
+                                discountAmount: totalDeductions,
+                              );
+
+                              // خصم رصيد الكاش باك المستخدم إن وجد
+                              if (usedCashbackAmount > 0 &&
+                                  userId != 'guest') {
+                                try {
+                                  await FirebaseFirestore.instance
+                                      .collection('users')
+                                      .doc(userId)
+                                      .update({
+                                    'cashbackBalance':
+                                    FieldValue.increment(
+                                      -usedCashbackAmount,
+                                    ),
+                                  });
+                                } catch (_) {}
+                              }
+
+                              getIt<CartCubit>().clearCart();
+                              if (!mounted) return;
+                              setState(
+                                    () => _isPlacingOnDemandOrder = false,
+                              );
+
+                              final ar = context.isArabicRead;
+                              _showCenterDialog(
+                                ar
+                                    ? 'تم الطلب بنجاح'
+                                    : 'Order Placed Successfully',
+                                ar
+                                    ? 'تم تسجيل طلب التوريد ($odCode) بنجاح 🚀\nسيتم تأكيده والتواصل معك قريباً.'
+                                    : 'Your On-Demand order ($odCode) has been placed 🚀',
+                                isSuccess: true,
+                                onDismiss: () {
+                                  if (mounted) {
+                                    context.pushReplacement(Routes.orders);
+                                  }
+                                },
+                              );
+                              return;
+                            }
+
+                            // 3) سلة مختلطة (مخزون خاص + توريد عند الطلب)
+                            final stockRaw =
+                            _calcItemsSubtotal(stockItems);
+                            final onDemandRaw =
+                            _calcItemsSubtotal(onDemandItems);
+                            final totalRaw = stockRaw + onDemandRaw;
+                            final totalDeductions =
+                            (cubit.subTotal - finalPayableTotal)
+                                .clamp(0.0, double.infinity);
+
+                            final onDemandRatio = totalRaw > 0
+                                ? (onDemandRaw / totalRaw)
+                                : 0.0;
+                            final onDemandDiscount = double.parse(
+                              (totalDeductions * onDemandRatio)
+                                  .toStringAsFixed(2),
+                            );
+                            final stockPayable = (finalPayableTotal -
+                                (onDemandRaw - onDemandDiscount))
+                                .clamp(0.0, double.infinity);
+
+                            _pendingOnDemandItems = onDemandItems;
+                            _pendingOnDemandDiscount = onDemandDiscount;
+                            _pendingOnDemandUserId = userId;
+                            _pendingOnDemandShipping = shippingAddress;
+                            _pendingOnDemandPaymentDesc = paymentDesc;
+
+                            setState(
+                                  () => _isPlacingOnDemandOrder = false,
+                            );
+
                             cubit.placeOrder(
-                              userId:
-                              FirebaseAuth.instance.currentUser?.uid ??
-                                  'guest',
-                              cartItems:
-                              getIt<CartCubit>().cartItemsAsMap,
-                              totalSellingAmount: finalPayableTotal,
-                              shippingAddress: {
-                                'fullName':
-                                _fullNameController.text.trim(),
-                                'address': _addressController.text.trim(),
-                                'phone': _phoneController.text.trim(),
-                              },
+                              userId: userId,
+                              cartItems: stockItems,
+                              totalSellingAmount: stockPayable,
+                              shippingAddress: shippingAddress,
                               paymentMethod: paymentDesc,
                               earnedCashback: earnedCashbackAmount,
                               usedCashback: usedCashbackAmount,
+                            );
+                          } catch (e) {
+                            if (!mounted) return;
+                            setState(
+                                  () => _isPlacingOnDemandOrder = false,
+                            );
+                            final ar = context.isArabicRead;
+                            _showCenterDialog(
+                              ar ? 'خطأ' : 'Error',
+                              e.toString().replaceFirst(
+                                RegExp(r'^Exception:\s*'),
+                                '',
+                              ),
                             );
                           }
                         },

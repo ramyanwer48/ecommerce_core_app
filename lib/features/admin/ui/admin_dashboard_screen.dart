@@ -38,6 +38,7 @@ import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_hub_screen.da
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_staging_inbox_screen.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_orders_screen.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_settings_screen.dart';
+import 'package:ecommerce_core_app/features/on_demand/logic/on_demand_cubit.dart';
 class AdminDashboardScreen extends StatefulWidget {
   const AdminDashboardScreen({super.key});
 
@@ -718,6 +719,119 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       ),
     );
   }
+  Widget _buildOnDemandLiveBanner(BuildContext context) {
+    final bool isArabic = context.isArabic;
+
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance.collection('on_demand_orders').snapshots(),
+      builder: (context, ordersSnap) {
+        return StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance.collection('on_demand_staging').snapshots(),
+          builder: (context, stagingSnap) {
+            int attentionOrders = 0;
+            final oDocs = ordersSnap.data?.docs ?? [];
+            for (final doc in oDocs) {
+              final data = doc.data() as Map<String, dynamic>;
+              final st = (data['status'] ?? '').toString();
+              if (st == 'awaitingSupplier' ||
+                  st == 'escalatedToBackup' ||
+                  st == 'rescueNeeded') {
+                attentionOrders++;
+              }
+            }
+
+            int pendingStaging = 0;
+            final sDocs = stagingSnap.data?.docs ?? [];
+            for (final doc in sDocs) {
+              final data = doc.data() as Map<String, dynamic>;
+              if ((data['status'] ?? '').toString() == 'pending') {
+                pendingStaging++;
+              }
+            }
+
+            return InkWell(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const OnDemandHubScreen()),
+                );
+              },
+              borderRadius: BorderRadius.circular(14),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: const [Color(0xFF0D1B2A), Color(0xFF102A43)],
+                    begin: isArabic ? Alignment.centerRight : Alignment.centerLeft,
+                    end: isArabic ? Alignment.centerLeft : Alignment.centerRight,
+                  ),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFFF8C24), width: 1.4),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(9),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFF8C24).withAlpha(38),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.hub_rounded,
+                        color: Color(0xFFFF8C24),
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            context.tr(
+                              'غرفة عمليات التوريد عند الطلب (لايف)',
+                              'On-Demand Operations Hub (Live)',
+                            ),
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            isArabic
+                                ? 'أوردرات تحتاج متابعة: ${context.fmtNum(attentionOrders)} • استيراد AI معلق: ${context.fmtNum(pendingStaging)}'
+                                : 'Orders awaiting: $attentionOrders • AI inbox: $pendingStaging',
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 11.5,
+                              color: Color(0xFFFFD166),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      isArabic
+                          ? Icons.chevron_left_rounded
+                          : Icons.chevron_right_rounded,
+                      textDirection: TextDirection.ltr,
+                      color: const Color(0xFFFF8C24),
+                      size: 22,
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -857,6 +971,78 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     ),
                     const SizedBox(height: 32),
                     _buildSectionTitle(context.tr('إدارة المشتريات والموردين', 'Purchases & Suppliers'), Icons.shopping_cart_checkout_rounded),
+                    _buildSectionTitle(
+                      context.tr('التوريد عند الطلب (On-Demand)', 'On-Demand Dropshipping'),
+                      Icons.hub_rounded,
+                    ),
+                    _buildOnDemandLiveBanner(context),
+                    const SizedBox(height: 12),
+                    GridView.count(
+                      crossAxisCount: 2,
+                      crossAxisSpacing: 12,
+                      mainAxisSpacing: 12,
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      childAspectRatio: 1.1,
+                      children: [
+                        _buildActionCard(
+                          title: context.tr('لوحة التوريد (Hub)', 'On-Demand Hub'),
+                          subtitle: context.tr('موردون، مناديب، وأرباح', 'Suppliers, Runners & P&L'),
+                          icon: Icons.dashboard_customize_rounded,
+                          color: const Color(0xFFFF8C24),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const OnDemandHubScreen()),
+                          ),
+                        ),
+                        _buildActionCard(
+                          title: context.tr('أوردرات التوريد', 'On-Demand Orders'),
+                          subtitle: context.tr('تأكيد، مندوب، وتوثيق QC', 'Confirm, Runner & QC'),
+                          icon: Icons.local_shipping_outlined,
+                          color: Colors.teal.shade700,
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => BlocProvider<OnDemandCubit>(
+                                create: (_) => OnDemandCubit()..startWatching(),
+                                child: const OnDemandOrdersScreen(),
+                              ),
+                            ),
+                          ),
+                        ),
+                        _buildActionCard(
+                          title: context.tr('استيراد AI ✨', 'AI Staging ✨'),
+                          subtitle: context.tr('كتالوج وحجر صحي', 'Catalog & Quarantine'),
+                          icon: Icons.auto_awesome_motion_rounded,
+                          color: Colors.indigo.shade600,
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => BlocProvider<OnDemandCubit>(
+                                create: (_) => OnDemandCubit()..startWatching(),
+                                child: const OnDemandStagingInboxScreen(),
+                              ),
+                            ),
+                          ),
+                        ),
+                        _buildActionCard(
+                          title: context.tr('إعدادات التوريد', 'On-Demand Settings'),
+                          subtitle: context.tr('التسعير، الـ TTL والبوت', 'Pricing, TTL & Bot'),
+                          icon: Icons.tune_rounded,
+                          color: const Color(0xFF0D1B2A),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => BlocProvider<OnDemandCubit>(
+                                create: (_) => OnDemandCubit()..startWatching(),
+                                child: const OnDemandSettingsScreen(),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
                     GridView.count(
                       crossAxisCount: 2, crossAxisSpacing: 12, mainAxisSpacing: 12, shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), childAspectRatio: 1.1,
                       children: [
