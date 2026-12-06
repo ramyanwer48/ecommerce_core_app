@@ -32,10 +32,23 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
   final _magicLinkUrlController = TextEditingController();
   final _simulatorWholesaleController = TextEditingController(text: '1000');
 
+  // متحكمات إعدادات الظهور على الهوم والشارات
+  final _orderLimitController = TextEditingController();
+  final _consignBadgeArController = TextEditingController();
+  final _consignBadgeEnController = TextEditingController();
+  final _onDemandBadgeArController = TextEditingController();
+  final _onDemandBadgeEnController = TextEditingController();
+
   late bool _isModuleEnabled;
   late bool _autoApplySafePriceUpdates;
   late bool _autoFreezeDisappearedItems;
   late bool _whatsappFallbackEnabled;
+  late bool _showOnDemandInHome;
+  late bool _mergeOnDemandCategoriesInHome;
+  late bool _showOnDemandBadgeOnHomeCard;
+  late String _consignmentBadgeColorHex;
+  late String _onDemandBadgeColorHex;
+
   late List<PricingTierModel> _pricingTiers;
   late _TtlMap _categoryTtlHours;
   late DateTime _lastUpdatedAt;
@@ -44,6 +57,15 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
 
   static final TextInputFormatter _decimalFormatter =
   FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'));
+
+  static const List<String> _badgePresetHexes = [
+    '#0B1E3F', // كحلي
+    '#FF9F0A', // برتقالي
+    '#15803D', // أخضر
+    '#0284C7', // أزرق
+    '#B91C1C', // أحمر
+    '#7C3AED', // بنفسجي
+  ];
 
   @override
   void initState() {
@@ -58,6 +80,12 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
     _autoApplySafePriceUpdates = config.autoApplySafePriceUpdates;
     _autoFreezeDisappearedItems = config.autoFreezeDisappearedItems;
     _whatsappFallbackEnabled = config.whatsappFallbackEnabled;
+    _showOnDemandInHome = config.showOnDemandInHome;
+    _mergeOnDemandCategoriesInHome = config.mergeOnDemandCategoriesInHome;
+    _showOnDemandBadgeOnHomeCard = config.showOnDemandBadgeOnHomeCard;
+    _consignmentBadgeColorHex = config.consignmentBadgeColorHex;
+    _onDemandBadgeColorHex = config.onDemandBadgeColorHex;
+
     _pricingTiers = List<PricingTierModel>.from(config.pricingTiers);
     _categoryTtlHours = _TtlMap.from(config.categoryTtlHours);
     _lastUpdatedAt = config.updatedAt;
@@ -78,6 +106,12 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
     _botUsernameController.text = config.telegramBotUsername;
     _adminChatIdController.text = config.telegramAdminChatId;
     _magicLinkUrlController.text = config.magicLinkBaseUrl;
+
+    _orderLimitController.text = config.defaultOnDemandOrderLimit.toString();
+    _consignBadgeArController.text = config.consignmentBadgeAr;
+    _consignBadgeEnController.text = config.consignmentBadgeEn;
+    _onDemandBadgeArController.text = config.onDemandBadgeAr;
+    _onDemandBadgeEnController.text = config.onDemandBadgeEn;
   }
 
   String _cleanNum(double value) {
@@ -110,6 +144,11 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
     _adminChatIdController.dispose();
     _magicLinkUrlController.dispose();
     _simulatorWholesaleController.dispose();
+    _orderLimitController.dispose();
+    _consignBadgeArController.dispose();
+    _consignBadgeEnController.dispose();
+    _onDemandBadgeArController.dispose();
+    _onDemandBadgeEnController.dispose();
     super.dispose();
   }
 
@@ -161,6 +200,25 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
       telegramAdminChatId: _adminChatIdController.text.trim(),
       magicLinkBaseUrl: _magicLinkUrlController.text.trim(),
       whatsappFallbackEnabled: _whatsappFallbackEnabled,
+      showOnDemandInHome: _showOnDemandInHome,
+      mergeOnDemandCategoriesInHome: _mergeOnDemandCategoriesInHome,
+      defaultOnDemandOrderLimit:
+      odParseInt(_orderLimitController.text, defaultValue: 5).clamp(1, 99),
+      showOnDemandBadgeOnHomeCard: _showOnDemandBadgeOnHomeCard,
+      consignmentBadgeAr: _consignBadgeArController.text.trim().isNotEmpty
+          ? _consignBadgeArController.text.trim()
+          : 'شحن فوري',
+      consignmentBadgeEn: _consignBadgeEnController.text.trim().isNotEmpty
+          ? _consignBadgeEnController.text.trim()
+          : 'Instant Ship',
+      onDemandBadgeAr: _onDemandBadgeArController.text.trim().isNotEmpty
+          ? _onDemandBadgeArController.text.trim()
+          : 'توفير ٢٤-٤٨ ساعة',
+      onDemandBadgeEn: _onDemandBadgeEnController.text.trim().isNotEmpty
+          ? _onDemandBadgeEnController.text.trim()
+          : 'Ships in 24-48h',
+      consignmentBadgeColorHex: _consignmentBadgeColorHex,
+      onDemandBadgeColorHex: _onDemandBadgeColorHex,
       updatedAt: DateTime.now(),
     );
   }
@@ -720,6 +778,159 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _buildHeaderKillSwitchCard(context),
+                  const SizedBox(height: 16),
+
+                  // قسم التحكم الكامل بالظهور على الهوم والشارات والألوان
+                  _buildSectionCard(
+                    title: context.tr(
+                      'الظهور على المتجر الرئيسي والشارات (صفر ثوابت)',
+                      'Home Storefront & Badges',
+                    ),
+                    icon: Icons.storefront_rounded,
+                    children: [
+                      _buildSwitchTile(
+                        title: context.tr(
+                          'إظهار منتجات التوريد والأمانة في الهوم',
+                          'Show On-Demand Products in Home',
+                        ),
+                        subtitle: context.tr(
+                          'أي منتج معتمد يظهر فوراً للعملاء ويختفي عند التجميد',
+                          'Approved products appear live on Home',
+                        ),
+                        value: _showOnDemandInHome,
+                        onChanged: (v) =>
+                            setState(() => _showOnDemandInHome = v),
+                      ),
+                      const SizedBox(height: 8),
+                      _buildSwitchTile(
+                        title: context.tr(
+                          'دمج أقسام التوريد في شريط «تسوق حسب القسم»',
+                          'Merge On-Demand Categories in Home',
+                        ),
+                        subtitle: context.tr(
+                          'إضافة أقسام منتجات التوريد النشطة تلقائياً لأقسام الهوم',
+                          'Auto-include active on-demand categories',
+                        ),
+                        value: _mergeOnDemandCategoriesInHome,
+                        onChanged: (v) =>
+                            setState(() => _mergeOnDemandCategoriesInHome = v),
+                      ),
+                      const SizedBox(height: 8),
+                      _buildSwitchTile(
+                        title: context.tr(
+                          'إظهار شارة التوفر على كارت المنتج',
+                          'Show Availability Badge on Card',
+                        ),
+                        subtitle: context.tr(
+                          'تمييز بضاعة الأمانة الفورية عن التوريد عند الطلب',
+                          'Distinguish instant consignment vs on-demand',
+                        ),
+                        value: _showOnDemandBadgeOnHomeCard,
+                        onChanged: (v) =>
+                            setState(() => _showOnDemandBadgeOnHomeCard = v),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _orderLimitController,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: OnDemandUI.brandOrange,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        decoration: OnDemandUI.fieldDecoration(
+                          context.tr(
+                            'أقصى كمية متاحة للطلب (لمنتجات التوريد)',
+                            'Default Order Limit (On-Demand)',
+                          ),
+                          prefixIcon: Icons.shopping_bag_outlined,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _consignBadgeArController,
+                              style: const TextStyle(
+                                fontFamily: OnDemandUI.fontFamily,
+                                color: Colors.white,
+                                fontSize: 12.5,
+                              ),
+                              decoration: OnDemandUI.fieldDecoration(
+                                context.tr('شارة الأمانة (عربي)', 'Consign AR'),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: TextField(
+                              controller: _consignBadgeEnController,
+                              textDirection: TextDirection.ltr,
+                              style: const TextStyle(
+                                fontFamily: OnDemandUI.fontFamily,
+                                color: Colors.white,
+                                fontSize: 12.5,
+                              ),
+                              decoration: OnDemandUI.fieldDecoration(
+                                context.tr('شارة الأمانة (EN)', 'Consign EN'),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      _buildColorHexPickerRow(
+                        label: context.tr('لون شارة الأمانة:', 'Consign Color:'),
+                        selectedHex: _consignmentBadgeColorHex,
+                        onSelect: (hex) =>
+                            setState(() => _consignmentBadgeColorHex = hex),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _onDemandBadgeArController,
+                              style: const TextStyle(
+                                fontFamily: OnDemandUI.fontFamily,
+                                color: Colors.white,
+                                fontSize: 12.5,
+                              ),
+                              decoration: OnDemandUI.fieldDecoration(
+                                context.tr('شارة التوريد (عربي)', 'On-Demand AR'),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: TextField(
+                              controller: _onDemandBadgeEnController,
+                              textDirection: TextDirection.ltr,
+                              style: const TextStyle(
+                                fontFamily: OnDemandUI.fontFamily,
+                                color: Colors.white,
+                                fontSize: 12.5,
+                              ),
+                              decoration: OnDemandUI.fieldDecoration(
+                                context.tr('شارة التوريد (EN)', 'On-Demand EN'),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      _buildColorHexPickerRow(
+                        label: context.tr('لون شارة التوريد:', 'On-Demand Color:'),
+                        selectedHex: _onDemandBadgeColorHex,
+                        onSelect: (hex) =>
+                            setState(() => _onDemandBadgeColorHex = hex),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 16),
 
                   _buildSectionCard(
@@ -1587,6 +1798,61 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
           fontWeight: FontWeight.bold,
         ),
       ),
+    );
+  }
+
+  Color _parseHex(String hex) {
+    final cleaned = hex.trim().replaceFirst('#', '');
+    final val = int.tryParse('FF$cleaned', radix: 16);
+    return val != null ? Color(val) : OnDemandUI.brandOrange;
+  }
+
+  Widget _buildColorHexPickerRow({
+    required String label,
+    required String selectedHex,
+    required ValueChanged<String> onSelect,
+  }) {
+    return Row(
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontFamily: OnDemandUI.fontFamily,
+            color: Colors.white70,
+            fontSize: 11.5,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: _badgePresetHexes.map((hex) {
+              final isSelected =
+                  selectedHex.toUpperCase() == hex.toUpperCase();
+              return GestureDetector(
+                onTap: () => onSelect(hex),
+                child: Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    color: _parseHex(hex),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: isSelected ? Colors.white : Colors.white24,
+                      width: isSelected ? 2.5 : 1,
+                    ),
+                  ),
+                  child: isSelected
+                      ? const Icon(Icons.check, size: 14, color: Colors.white)
+                      : null,
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+      ],
     );
   }
 }

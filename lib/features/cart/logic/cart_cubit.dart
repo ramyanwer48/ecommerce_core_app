@@ -5,7 +5,6 @@ import 'cart_state.dart';
 
 typedef CartJsonItem = Map<String, dynamic>;
 
-// كلاس لربط المنتج بكميته المطلوبة في السلة
 class CartItemModel {
   final ProductModel product;
   int quantity;
@@ -18,20 +17,42 @@ class CartCubit extends Cubit<CartState> {
 
   final List<CartItemModel> _items = [];
 
-  // 👇 إضافة Getter لتحويل بيانات السلة لـ JSON لإرسالها للسيرفر أو لـ CheckoutRepo
-  List<CartJsonItem> get cartItemsAsMap {
-    return _items.map((item) => {
-      'productId': item.product.id,
-      'name': item.product.name,
-      'price': item.product.price,
-      'quantity': item.quantity,
-      'imageUrl': item.product.imageUrl,
-    }).toList();
+  /// إجمالي عدد القطع في السلة (لظهور العدّاد الصحيح في الـ AppBar)
+  int get totalUnitsCount =>
+      _items.fold(0, (sum, item) => sum + item.quantity);
+
+  /// عدد الأصناف المختلفة في السلة
+  int get uniqueItemsCount => _items.length;
+
+  /// الرصيد المسموح طلبه (يدعم المخزون الفعلي ومنتجات التوريد والأمانة)
+  int _effectiveAvailableStock(ProductModel product) {
+    if (product.isOnDemand) {
+      if (product.stockQuantity > 0) return product.stockQuantity;
+      return product.inStock ? 5 : 0;
+    }
+    return product.stockQuantity;
   }
 
-  // 1. إضافة منتج للسلة مع فحص المخزون المتاح
+  /// تحويل بيانات السلة لـ JSON لإرسالها للسيرفر أو لـ CheckoutRepo
+  List<CartJsonItem> get cartItemsAsMap {
+    return _items
+        .map(
+          (item) => {
+        'productId': item.product.id,
+        'name': item.product.name,
+        'price': item.product.price,
+        'quantity': item.quantity,
+        'imageUrl': item.product.imageUrl,
+        'storageLocation': item.product.storageLocation,
+        'isOnDemand': item.product.isOnDemand,
+      },
+    )
+        .toList();
+  }
+
+  // 1. إضافة منتج للسلة مع فحص المخزون أو حد التوريد المتاح
   void addToCart(ProductModel product) {
-    final availableStock = product.stockQuantity;
+    final availableStock = _effectiveAvailableStock(product);
     final bool isArabic = LocaleCubit.currentIsArabic;
 
     if (availableStock <= 0) {
@@ -44,7 +65,8 @@ class CartCubit extends Cubit<CartState> {
       return;
     }
 
-    final existingIndex = _items.indexWhere((item) => item.product.id == product.id);
+    final existingIndex =
+    _items.indexWhere((item) => item.product.id == product.id);
 
     if (existingIndex >= 0) {
       if (_items[existingIndex].quantity < availableStock) {
@@ -52,8 +74,8 @@ class CartCubit extends Cubit<CartState> {
       } else {
         emit(CartError(
           isArabic
-              ? "لا يمكنك إضافة المزيد، الكمية المتوفرة هي ${AppLanguageHelper.formatNumbers(availableStock.toString(), true)} قطع فقط"
-              : "You cannot add more, only $availableStock items are available in stock",
+              ? "لا يمكنك إضافة المزيد، الحد المتاح هو ${AppLanguageHelper.formatNumbers(availableStock.toString(), true)} قطع فقط"
+              : "You cannot add more, maximum available is $availableStock items",
         ));
       }
     } else {
@@ -64,9 +86,10 @@ class CartCubit extends Cubit<CartState> {
 
   // 2. زيادة كمية المنتج
   void increaseQuantity(ProductModel product) {
-    final existingIndex = _items.indexWhere((item) => item.product.id == product.id);
+    final existingIndex =
+    _items.indexWhere((item) => item.product.id == product.id);
     if (existingIndex >= 0) {
-      final availableStock = product.stockQuantity;
+      final availableStock = _effectiveAvailableStock(product);
       final bool isArabic = LocaleCubit.currentIsArabic;
 
       if (_items[existingIndex].quantity < availableStock) {
@@ -75,17 +98,20 @@ class CartCubit extends Cubit<CartState> {
       } else {
         emit(CartError(
           isArabic
-              ? "عذراً، أقصى كمية متوفرة في المخزن هي ${AppLanguageHelper.formatNumbers(availableStock.toString(), true)} فقط"
-              : "Sorry, the maximum available quantity in stock is $availableStock",
+              ? "عذراً، أقصى كمية متاحة هي ${AppLanguageHelper.formatNumbers(availableStock.toString(), true)} فقط"
+              : "Sorry, the maximum available quantity is $availableStock",
         ));
         _calculateTotal();
       }
+    } else {
+      addToCart(product);
     }
   }
 
   // 3. تقليل كمية المنتج
   void decreaseQuantity(ProductModel product) {
-    final existingIndex = _items.indexWhere((item) => item.product.id == product.id);
+    final existingIndex =
+    _items.indexWhere((item) => item.product.id == product.id);
     if (existingIndex >= 0) {
       if (_items[existingIndex].quantity > 1) {
         _items[existingIndex].quantity--;
@@ -104,8 +130,12 @@ class CartCubit extends Cubit<CartState> {
 
   // 5. حساب الإجمالي بدقة
   void _calculateTotal() {
-    double total = _items.fold(0, (totalSum, item) => totalSum + (item.product.price * item.quantity));
-    int totalQuantity = _items.fold(0, (sum, item) => sum + item.quantity);
+    final double total = _items.fold(
+      0,
+          (totalSum, item) => totalSum + (item.product.price * item.quantity),
+    );
+    final int totalQuantity =
+    _items.fold(0, (sum, item) => sum + item.quantity);
 
     final List<ProductModel> rawProducts = _items.map((e) => e.product).toList();
     emit(CartUpdated(List.from(rawProducts), total, totalQuantity));
@@ -120,8 +150,7 @@ class CartCubit extends Cubit<CartState> {
     return item.quantity;
   }
 
-  // 🌟 تفريغ السلة بالكامل بعد نجاح الطلب 🌟
-  // (سيتم استدعاؤها من الـ CheckoutCubit بعد نجاح حفظ الأوردر في فايربيز)
+  // تفريغ السلة بالكامل بعد نجاح الطلب
   void clearCart() {
     _items.clear();
     emit(CartUpdated([], 0, 0));

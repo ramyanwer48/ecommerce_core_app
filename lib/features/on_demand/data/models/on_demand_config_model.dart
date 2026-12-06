@@ -101,7 +101,7 @@ class OnDemandConfigModel extends Equatable {
   /// نسبة التغير القصوى المسموحة في السعر قبل الحجر الصحي (%)
   final double priceSanityMaxChangePercent;
 
-  /// حد الثقة للذكاء الاصطناعي (أقل منه تظهر شارة صفراء للمراجعة)
+  /// حد الثقة للذكاء الاصطناعي (أقل منه تظهر شارة للمراجعة)
   final double aiConfidenceThreshold;
 
   /// أتمتة التحديثات الآمنة (بدون تدخل يدوي)
@@ -128,6 +128,18 @@ class OnDemandConfigModel extends Equatable {
   final String magicLinkBaseUrl;
   final bool whatsappFallbackEnabled;
 
+  /// إعدادات الظهور الديناميكي على الهوم والشارات والألوان (صفر ثوابت)
+  final bool showOnDemandInHome;
+  final bool mergeOnDemandCategoriesInHome;
+  final int defaultOnDemandOrderLimit;
+  final bool showOnDemandBadgeOnHomeCard;
+  final String consignmentBadgeAr;
+  final String consignmentBadgeEn;
+  final String onDemandBadgeAr;
+  final String onDemandBadgeEn;
+  final String consignmentBadgeColorHex;
+  final String onDemandBadgeColorHex;
+
   final DateTime updatedAt;
 
   const OnDemandConfigModel({
@@ -150,6 +162,16 @@ class OnDemandConfigModel extends Equatable {
     required this.telegramAdminChatId,
     required this.magicLinkBaseUrl,
     required this.whatsappFallbackEnabled,
+    this.showOnDemandInHome = true,
+    this.mergeOnDemandCategoriesInHome = true,
+    this.defaultOnDemandOrderLimit = 5,
+    this.showOnDemandBadgeOnHomeCard = true,
+    this.consignmentBadgeAr = 'شحن فوري',
+    this.consignmentBadgeEn = 'Instant Ship',
+    this.onDemandBadgeAr = 'توفير ٢٤-٤٨ ساعة',
+    this.onDemandBadgeEn = 'Ships in 24-48h',
+    this.consignmentBadgeColorHex = '#0B1E3F',
+    this.onDemandBadgeColorHex = '#FF9F0A',
     required this.updatedAt,
   });
 
@@ -211,6 +233,16 @@ class OnDemandConfigModel extends Equatable {
       telegramAdminChatId: '',
       magicLinkBaseUrl: '',
       whatsappFallbackEnabled: true,
+      showOnDemandInHome: true,
+      mergeOnDemandCategoriesInHome: true,
+      defaultOnDemandOrderLimit: 5,
+      showOnDemandBadgeOnHomeCard: true,
+      consignmentBadgeAr: 'شحن فوري',
+      consignmentBadgeEn: 'Instant Ship',
+      onDemandBadgeAr: 'توفير ٢٤-٤٨ ساعة',
+      onDemandBadgeEn: 'Ships in 24-48h',
+      consignmentBadgeColorHex: '#0B1E3F',
+      onDemandBadgeColorHex: '#FF9F0A',
       updatedAt: DateTime.now(),
     );
   }
@@ -309,6 +341,16 @@ class OnDemandConfigModel extends Equatable {
       });
     }
 
+    String readStr(String key, String fallback) {
+      final raw = (json[key] ?? '').toString().trim();
+      return raw.isNotEmpty ? raw : fallback;
+    }
+
+    final int orderLimit = odParseInt(
+      json['defaultOnDemandOrderLimit'],
+      defaultValue: defaults.defaultOnDemandOrderLimit,
+    );
+
     return OnDemandConfigModel(
       isModuleEnabled: odParseBool(
         json['isModuleEnabled'],
@@ -372,6 +414,33 @@ class OnDemandConfigModel extends Equatable {
         json['whatsappFallbackEnabled'],
         defaultValue: defaults.whatsappFallbackEnabled,
       ),
+      showOnDemandInHome: odParseBool(
+        json['showOnDemandInHome'],
+        defaultValue: defaults.showOnDemandInHome,
+      ),
+      mergeOnDemandCategoriesInHome: odParseBool(
+        json['mergeOnDemandCategoriesInHome'],
+        defaultValue: defaults.mergeOnDemandCategoriesInHome,
+      ),
+      defaultOnDemandOrderLimit: orderLimit > 0 ? orderLimit : 5,
+      showOnDemandBadgeOnHomeCard: odParseBool(
+        json['showOnDemandBadgeOnHomeCard'],
+        defaultValue: defaults.showOnDemandBadgeOnHomeCard,
+      ),
+      consignmentBadgeAr:
+      readStr('consignmentBadgeAr', defaults.consignmentBadgeAr),
+      consignmentBadgeEn:
+      readStr('consignmentBadgeEn', defaults.consignmentBadgeEn),
+      onDemandBadgeAr: readStr('onDemandBadgeAr', defaults.onDemandBadgeAr),
+      onDemandBadgeEn: readStr('onDemandBadgeEn', defaults.onDemandBadgeEn),
+      consignmentBadgeColorHex: readStr(
+        'consignmentBadgeColorHex',
+        defaults.consignmentBadgeColorHex,
+      ),
+      onDemandBadgeColorHex: readStr(
+        'onDemandBadgeColorHex',
+        defaults.onDemandBadgeColorHex,
+      ),
       updatedAt: odParseDate(json['updatedAt']),
     );
   }
@@ -398,6 +467,16 @@ class OnDemandConfigModel extends Equatable {
       'telegramAdminChatId': telegramAdminChatId,
       'magicLinkBaseUrl': magicLinkBaseUrl,
       'whatsappFallbackEnabled': whatsappFallbackEnabled,
+      'showOnDemandInHome': showOnDemandInHome,
+      'mergeOnDemandCategoriesInHome': mergeOnDemandCategoriesInHome,
+      'defaultOnDemandOrderLimit': defaultOnDemandOrderLimit,
+      'showOnDemandBadgeOnHomeCard': showOnDemandBadgeOnHomeCard,
+      'consignmentBadgeAr': consignmentBadgeAr,
+      'consignmentBadgeEn': consignmentBadgeEn,
+      'onDemandBadgeAr': onDemandBadgeAr,
+      'onDemandBadgeEn': onDemandBadgeEn,
+      'consignmentBadgeColorHex': consignmentBadgeColorHex,
+      'onDemandBadgeColorHex': onDemandBadgeColorHex,
       'updatedAt': Timestamp.fromDate(updatedAt),
     };
   }
@@ -422,6 +501,16 @@ class OnDemandConfigModel extends Equatable {
     String? telegramAdminChatId,
     String? magicLinkBaseUrl,
     bool? whatsappFallbackEnabled,
+    bool? showOnDemandInHome,
+    bool? mergeOnDemandCategoriesInHome,
+    int? defaultOnDemandOrderLimit,
+    bool? showOnDemandBadgeOnHomeCard,
+    String? consignmentBadgeAr,
+    String? consignmentBadgeEn,
+    String? onDemandBadgeAr,
+    String? onDemandBadgeEn,
+    String? consignmentBadgeColorHex,
+    String? onDemandBadgeColorHex,
     DateTime? updatedAt,
   }) {
     return OnDemandConfigModel(
@@ -453,6 +542,21 @@ class OnDemandConfigModel extends Equatable {
       magicLinkBaseUrl: magicLinkBaseUrl ?? this.magicLinkBaseUrl,
       whatsappFallbackEnabled:
       whatsappFallbackEnabled ?? this.whatsappFallbackEnabled,
+      showOnDemandInHome: showOnDemandInHome ?? this.showOnDemandInHome,
+      mergeOnDemandCategoriesInHome:
+      mergeOnDemandCategoriesInHome ?? this.mergeOnDemandCategoriesInHome,
+      defaultOnDemandOrderLimit:
+      defaultOnDemandOrderLimit ?? this.defaultOnDemandOrderLimit,
+      showOnDemandBadgeOnHomeCard:
+      showOnDemandBadgeOnHomeCard ?? this.showOnDemandBadgeOnHomeCard,
+      consignmentBadgeAr: consignmentBadgeAr ?? this.consignmentBadgeAr,
+      consignmentBadgeEn: consignmentBadgeEn ?? this.consignmentBadgeEn,
+      onDemandBadgeAr: onDemandBadgeAr ?? this.onDemandBadgeAr,
+      onDemandBadgeEn: onDemandBadgeEn ?? this.onDemandBadgeEn,
+      consignmentBadgeColorHex:
+      consignmentBadgeColorHex ?? this.consignmentBadgeColorHex,
+      onDemandBadgeColorHex:
+      onDemandBadgeColorHex ?? this.onDemandBadgeColorHex,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
@@ -478,6 +582,16 @@ class OnDemandConfigModel extends Equatable {
     telegramAdminChatId,
     magicLinkBaseUrl,
     whatsappFallbackEnabled,
+    showOnDemandInHome,
+    mergeOnDemandCategoriesInHome,
+    defaultOnDemandOrderLimit,
+    showOnDemandBadgeOnHomeCard,
+    consignmentBadgeAr,
+    consignmentBadgeEn,
+    onDemandBadgeAr,
+    onDemandBadgeEn,
+    consignmentBadgeColorHex,
+    onDemandBadgeColorHex,
     updatedAt,
   ];
 }

@@ -69,6 +69,9 @@ class _OnDemandHubViewState extends State<_OnDemandHubView> {
         listener: (context, state) {
           if (state.feedbackNonce != _lastHandledNonce) {
             _lastHandledNonce = state.feedbackNonce;
+            // منع تكرار رسائل النجاح/التنبيه إذا كانت شاشة فرعية مفتوحة فوق شاشة الهب
+            if (ModalRoute.of(context)?.isCurrent != true) return;
+
             if (state.errorMessage != null && state.errorMessage!.isNotEmpty) {
               OnDemandUI.showStatusDialog(
                 context: context,
@@ -133,7 +136,9 @@ class _OnDemandHubViewState extends State<_OnDemandHubView> {
                 ),
               ],
             ),
-            body: state.isInitialLoading && state.orders.isEmpty && state.suppliers.isEmpty
+            body: state.isInitialLoading &&
+                state.orders.isEmpty &&
+                state.suppliers.isEmpty
                 ? const Center(
               child: CircularProgressIndicator(
                 color: OnDemandUI.brandOrange,

@@ -43,6 +43,17 @@ DateTime _parseDate(dynamic value) {
   return DateTime.now();
 }
 
+DateTime? _parseNullableDate(dynamic value) {
+  if (value == null) return null;
+  if (value is Timestamp) return value.toDate();
+  if (value is DateTime) return value;
+  if (value is int) return DateTime.fromMillisecondsSinceEpoch(value);
+  if (value is String && value.trim().isNotEmpty) {
+    return DateTime.tryParse(value.trim());
+  }
+  return null;
+}
+
 class ProductBatch {
   final String batchId;
   final int quantity;
@@ -103,6 +114,15 @@ class ProductModel {
   final List<ProductBatch> batches;
   final int _dbStockQuantity;
 
+  /// خصائص الربط الديناميكي لمنتجات التوريد والأمانة (صفر ثوابت)
+  final bool isOnDemand;
+  final bool isConsignment;
+  final bool showAvailabilityBadge;
+  final String availabilityBadgeAr;
+  final String availabilityBadgeEn;
+  final String availabilityBadgeColorHex;
+  final DateTime? updatedAt;
+
   int get stockQuantity {
     if (batches.isNotEmpty) {
       return batches.fold(0, (sum, batch) => sum + batch.quantity);
@@ -122,6 +142,11 @@ class ProductModel {
       return descriptionAr.trim().isNotEmpty ? descriptionAr : description;
     }
     return descriptionEn.trim().isNotEmpty ? descriptionEn : description;
+  }
+
+  String localizedAvailabilityBadge(bool isArabic) {
+    if (isArabic) return availabilityBadgeAr.trim();
+    return availabilityBadgeEn.trim();
   }
 
   ProductModel({
@@ -148,8 +173,15 @@ class ProductModel {
     this.inStock = true,
     this.isActive = true,
     required this.batches,
-    this._dbStockQuantity = 0,
-  });
+    int dbStockQuantity = 0,
+    this.isOnDemand = false,
+    this.isConsignment = false,
+    this.showAvailabilityBadge = false,
+    this.availabilityBadgeAr = '',
+    this.availabilityBadgeEn = '',
+    this.availabilityBadgeColorHex = '',
+    this.updatedAt,
+  }) : _dbStockQuantity = dbStockQuantity;
 
   factory ProductModel.fromJson(Map<String, dynamic> json, String documentId) {
     List<String> parsedImages = _parseStringList(json['imageUrls']);
@@ -204,6 +236,8 @@ class ProductModel {
     documentId.isNotEmpty ? documentId : (json['id']?.toString() ?? '');
     final String resolvedName =
     (json['name'] ?? json['title'] ?? '').toString();
+    final String resolvedStorageLocation =
+    (json['storageLocation'] ?? 'Main Storage').toString();
 
     return ProductModel(
       id: resolvedId,
@@ -225,11 +259,29 @@ class ProductModel {
       subCategory: (json['subCategory'] ?? 'Uncategorized').toString(),
       barcodes: parsedBarcodes,
       unitOfMeasure: (json['unitOfMeasure'] ?? 'Piece').toString(),
-      storageLocation: (json['storageLocation'] ?? 'Main Storage').toString(),
+      storageLocation: resolvedStorageLocation,
       inStock: resolvedInStock,
       isActive: _parseBool(json['isActive'], defaultValue: true),
       batches: parsedBatches,
       dbStockQuantity: resolvedStockQty,
+      isOnDemand: _parseBool(
+        json['isOnDemand'],
+        defaultValue: resolvedStorageLocation.startsWith('ON_DEMAND_'),
+      ),
+      isConsignment: _parseBool(
+        json['isConsignment'],
+        defaultValue: resolvedStorageLocation == 'ON_DEMAND_CONSIGNMENT',
+      ),
+      showAvailabilityBadge: _parseBool(
+        json['showAvailabilityBadge'],
+        defaultValue: false,
+      ),
+      availabilityBadgeAr: (json['availabilityBadgeAr'] ?? '').toString(),
+      availabilityBadgeEn: (json['availabilityBadgeEn'] ?? '').toString(),
+      availabilityBadgeColorHex:
+      (json['availabilityBadgeColorHex'] ?? '').toString(),
+      updatedAt:
+      _parseNullableDate(json['updatedAt']) ?? _parseNullableDate(json['createdAt']),
     );
   }
 

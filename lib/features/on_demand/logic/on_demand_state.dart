@@ -8,6 +8,7 @@ import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_runn
 import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_staging_model.dart';
 import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_supplier_model.dart';
 import 'package:ecommerce_core_app/features/on_demand/data/repos/on_demand_orders_ledger_repo.dart';
+import 'package:ecommerce_core_app/features/on_demand/services/on_demand_ai_pipeline_service.dart';
 
 class OnDemandState extends Equatable {
   final OnDemandConfigModel config;
@@ -30,6 +31,9 @@ class OnDemandState extends Equatable {
   final int batchCurrent;
   final int batchTotal;
 
+  /// تقرير آخر دفعة رفع (لعرض الصور المكررة المتخطّاة وإمكانية استيراد أي منها يدوياً)
+  final CatalogBatchSummary? lastBatchSummary;
+
   /// رسائل التنبيه اللحظية للـ BlocListener
   final String? successMessage;
   final String? errorMessage;
@@ -51,6 +55,7 @@ class OnDemandState extends Equatable {
     this.busyMessage = '',
     this.batchCurrent = 0,
     this.batchTotal = 0,
+    this.lastBatchSummary,
     this.successMessage,
     this.errorMessage,
     this.feedbackNonce = 0,
@@ -91,9 +96,19 @@ class OnDemandState extends Equatable {
       .where((i) => i.type == StagingItemType.quarantinePriceAnomaly)
       .length;
 
+  /// إجمالي المطابقات والتكرارات (مورد بديل + تحديث نفس المورد + مكرر داخل الصندوق)
   int get duplicateCandidatesCount => pendingStagingItems
-      .where((i) => i.hasDuplicateMatch)
+      .where((i) => i.hasDuplicateMatch || i.isInboxDuplicate)
       .length;
+
+  int get backupSupplierCandidatesCount =>
+      pendingStagingItems.where((i) => i.isBackupSupplierCandidate).length;
+
+  int get sameSupplierUpdatesCount =>
+      pendingStagingItems.where((i) => i.isSameSupplierUpdate).length;
+
+  int get inboxDuplicatesCount =>
+      pendingStagingItems.where((i) => i.isInboxDuplicate).length;
 
   int get awaitingSupplierOrdersCount => orders
       .where(
@@ -186,6 +201,8 @@ class OnDemandState extends Equatable {
     String? busyMessage,
     int? batchCurrent,
     int? batchTotal,
+    CatalogBatchSummary? lastBatchSummary,
+    bool clearLastBatchSummary = false,
     String? successMessage,
     String? errorMessage,
     bool clearFeedback = false,
@@ -207,6 +224,9 @@ class OnDemandState extends Equatable {
       busyMessage: busyMessage ?? this.busyMessage,
       batchCurrent: batchCurrent ?? this.batchCurrent,
       batchTotal: batchTotal ?? this.batchTotal,
+      lastBatchSummary: clearLastBatchSummary
+          ? null
+          : (lastBatchSummary ?? this.lastBatchSummary),
       successMessage:
       clearFeedback ? null : (successMessage ?? this.successMessage),
       errorMessage: clearFeedback ? null : (errorMessage ?? this.errorMessage),
@@ -231,6 +251,7 @@ class OnDemandState extends Equatable {
     busyMessage,
     batchCurrent,
     batchTotal,
+    lastBatchSummary,
     successMessage,
     errorMessage,
     feedbackNonce,

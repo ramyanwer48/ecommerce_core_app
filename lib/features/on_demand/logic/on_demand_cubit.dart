@@ -46,13 +46,17 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     return error.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
   }
 
-  void _emitSuccess(String message) {
+  void _emitSuccess(
+      String message, {
+        CatalogBatchSummary? lastBatchSummary,
+      }) {
     _safeEmit(
       state.copyWith(
         isBusy: false,
         busyMessage: '',
         batchCurrent: 0,
         batchTotal: 0,
+        lastBatchSummary: lastBatchSummary,
         successMessage: message,
         errorMessage: null,
         feedbackNonce: state.feedbackNonce + 1,
@@ -60,13 +64,17 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     );
   }
 
-  void _emitError(Object error) {
+  void _emitError(
+      Object error, {
+        CatalogBatchSummary? lastBatchSummary,
+      }) {
     _safeEmit(
       state.copyWith(
         isBusy: false,
         busyMessage: '',
         batchCurrent: 0,
         batchTotal: 0,
+        lastBatchSummary: lastBatchSummary,
         successMessage: null,
         errorMessage: _cleanError(error),
         feedbackNonce: state.feedbackNonce + 1,
@@ -76,6 +84,10 @@ class OnDemandCubit extends Cubit<OnDemandState> {
 
   void clearFeedback() {
     _safeEmit(state.copyWith(clearFeedback: true));
+  }
+
+  void clearLastBatchSummary() {
+    _safeEmit(state.copyWith(clearLastBatchSummary: true));
   }
 
   // =======================================================
@@ -116,7 +128,10 @@ class OnDemandCubit extends Cubit<OnDemandState> {
       onError: (e) => _emitError(e),
     );
 
-    _stagingSub = aiService.watchStagingItems().listen(
+    // الاستماع للعناصر المعلّقة فقط مع حد أقصى لتقليل قراءات Firestore
+    _stagingSub = aiService
+        .watchStagingItems(statusFilter: StagingStatus.pending, limit: 120)
+        .listen(
           (stagingItems) {
         _safeEmit(
           state.copyWith(stagingItems: stagingItems, isInitialLoading: false),
@@ -234,7 +249,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     );
     try {
       await coreRepo.saveConfig(config);
-      _emitSuccess('تم حفظ إعدادات التوريد والأتمتة بنجاح');
+      _emitSuccess('تم حفظ الإعدادات');
       return true;
     } catch (e) {
       _emitError(e);
@@ -248,11 +263,11 @@ class OnDemandCubit extends Cubit<OnDemandState> {
 
   Future<bool> saveSupplier(OnDemandSupplierModel supplier) async {
     _safeEmit(
-      state.copyWith(isBusy: true, busyMessage: 'جاري حفظ بيانات المورد...'),
+      state.copyWith(isBusy: true, busyMessage: 'جاري حفظ المورد...'),
     );
     try {
       await coreRepo.upsertSupplier(supplier);
-      _emitSuccess('تم حفظ بيانات المورد بنجاح');
+      _emitSuccess('تم حفظ المورد');
       return true;
     } catch (e) {
       _emitError(e);
@@ -267,9 +282,8 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     _safeEmit(
       state.copyWith(
         isBusy: true,
-        busyMessage: isActive
-            ? 'جاري تفعيل المورد وتحديث المنتجات...'
-            : 'جاري إيقاف المورد فوراً وتحديث البدائل...',
+        busyMessage:
+        isActive ? 'جاري تفعيل المورد...' : 'جاري إيقاف المورد...',
       ),
     );
     try {
@@ -277,11 +291,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         supplierId: supplierId,
         isActive: isActive,
       );
-      _emitSuccess(
-        isActive
-            ? 'تم تفعيل المورد وتحديث عروضه بنجاح'
-            : 'تم إيقاف المورد فوراً (Kill Switch) وتحويل المنتجات للبدائل',
-      );
+      _emitSuccess(isActive ? 'تم تفعيل المورد' : 'تم إيقاف المورد');
     } catch (e) {
       _emitError(e);
     }
@@ -289,11 +299,11 @@ class OnDemandCubit extends Cubit<OnDemandState> {
 
   Future<void> archiveSupplier(String supplierId) async {
     _safeEmit(
-      state.copyWith(isBusy: true, busyMessage: 'جاري أرشفة المورد بأمان...'),
+      state.copyWith(isBusy: true, busyMessage: 'جاري أرشفة المورد...'),
     );
     try {
       await coreRepo.archiveSupplier(supplierId);
-      _emitSuccess('تمت أرشفة المورد مع الحفاظ على تاريخه المحاسبي');
+      _emitSuccess('تمت الأرشفة');
     } catch (e) {
       _emitError(e);
     }
@@ -307,7 +317,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     bool allowDeductFromPendingIfNeeded = false,
   }) async {
     _safeEmit(
-      state.copyWith(isBusy: true, busyMessage: 'جاري تسجيل السداد للمورد...'),
+      state.copyWith(isBusy: true, busyMessage: 'جاري تسجيل السداد...'),
     );
     try {
       final settlementId =
@@ -320,7 +330,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         settlementId: settlementId,
         allowDeductFromPendingIfNeeded: allowDeductFromPendingIfNeeded,
       );
-      _emitSuccess('تم تسجيل دفعة السداد وتحديث حساب المورد بنجاح');
+      _emitSuccess('تم تسجيل السداد');
       return true;
     } catch (e) {
       _emitError(e);
@@ -332,7 +342,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     _safeEmit(
       state.copyWith(
         isBusy: true,
-        busyMessage: 'جاري مزامنة كتالوج المورد من Google Sheet...',
+        busyMessage: 'جاري مزامنة الشيت...',
       ),
     );
     try {
@@ -341,7 +351,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
       final created = odParseInt(res['stagingCount']);
       final quarantined = odParseInt(res['quarantinedCount']);
       _emitSuccess(
-        'تمت المزامنة: تحديث $updated | جديد للمراجعة $created | حجر صحي $quarantined',
+        'تحديث $updated • جديد $created • حجر $quarantined',
       );
     } catch (e) {
       _emitError(e);
@@ -354,11 +364,11 @@ class OnDemandCubit extends Cubit<OnDemandState> {
 
   Future<bool> saveRunner(OnDemandRunnerModel runner) async {
     _safeEmit(
-      state.copyWith(isBusy: true, busyMessage: 'جاري حفظ بيانات المندوب...'),
+      state.copyWith(isBusy: true, busyMessage: 'جاري حفظ المندوب...'),
     );
     try {
       await coreRepo.upsertRunner(runner);
-      _emitSuccess('تم حفظ بيانات المندوب بنجاح');
+      _emitSuccess('تم حفظ المندوب');
       return true;
     } catch (e) {
       _emitError(e);
@@ -372,7 +382,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
   }) async {
     try {
       await coreRepo.toggleRunnerActive(runnerId: runnerId, isActive: isActive);
-      _emitSuccess(isActive ? 'تم تفعيل المندوب' : 'تم إيقاف المندوب مؤقتاً');
+      _emitSuccess(isActive ? 'تم التفعيل' : 'تم الإيقاف');
     } catch (e) {
       _emitError(e);
     }
@@ -384,7 +394,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     );
     try {
       await coreRepo.archiveRunner(runnerId);
-      _emitSuccess('تمت أرشفة المندوب بأمان مع حفظ سجل العهدة');
+      _emitSuccess('تمت الأرشفة');
     } catch (e) {
       _emitError(e);
     }
@@ -398,7 +408,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     String notes = '',
   }) async {
     _safeEmit(
-      state.copyWith(isBusy: true, busyMessage: 'جاري تحديث عهدة المندوب...'),
+      state.copyWith(isBusy: true, busyMessage: 'جاري تحديث العهدة...'),
     );
     try {
       final movementId =
@@ -411,11 +421,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         paymentMethod: paymentMethod,
         notes: notes,
       );
-      _emitSuccess(
-        isAdvanceToRunner
-            ? 'تم تسليم العهدة النقدية للمندوب بنجاح'
-            : 'تم استرداد مبلغ العهدة من المندوب بنجاح',
-      );
+      _emitSuccess(isAdvanceToRunner ? 'تم تسليم العهدة' : 'تم استرداد العهدة');
       return true;
     } catch (e) {
       _emitError(e);
@@ -430,7 +436,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     String notes = '',
   }) async {
     _safeEmit(
-      state.copyWith(isBusy: true, busyMessage: 'جاري صرف أتعاب المندوب...'),
+      state.copyWith(isBusy: true, busyMessage: 'جاري صرف الأتعاب...'),
     );
     try {
       final payoutId = '${runnerId}_${DateTime.now().millisecondsSinceEpoch}';
@@ -441,7 +447,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         paymentMethod: paymentMethod,
         notes: notes,
       );
-      _emitSuccess('تم صرف أتعاب المندوب وتوثيق القيد بنجاح');
+      _emitSuccess('تم صرف الأتعاب');
       return true;
     } catch (e) {
       _emitError(e);
@@ -468,7 +474,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         supplierCustomPercent: supplierCustomPercent,
         supplierCustomFloorEgp: supplierCustomFloorEgp,
       );
-      _emitSuccess('تم حفظ المنتج وتحديث أفضل سعر ومورد تلقائياً');
+      _emitSuccess('تم حفظ المنتج');
       return true;
     } catch (e) {
       _emitError(e);
@@ -481,7 +487,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     required SupplierOfferModel offer,
   }) async {
     _safeEmit(
-      state.copyWith(isBusy: true, busyMessage: 'جاري ربط المورد بالمنتج...'),
+      state.copyWith(isBusy: true, busyMessage: 'جاري ربط المورد...'),
     );
     try {
       await coreRepo.mergeSupplierOfferIntoProduct(
@@ -489,7 +495,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         offer: offer,
         config: state.config,
       );
-      _emitSuccess('تمت إضافة / تحديث عرض المورد داخل بطاقة المنتج بنجاح');
+      _emitSuccess('تم الربط');
       return true;
     } catch (e) {
       _emitError(e);
@@ -505,7 +511,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     String? receiptPhotoUrl,
   }) async {
     _safeEmit(
-      state.copyWith(isBusy: true, busyMessage: 'جاري تحديث حالة الأمانة...'),
+      state.copyWith(isBusy: true, busyMessage: 'جاري تحديث الأمانة...'),
     );
     try {
       await coreRepo.updateConsignmentStatus(
@@ -516,9 +522,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         receiptPhotoUrl: receiptPhotoUrl,
       );
       _emitSuccess(
-        isConsignment
-            ? 'تم تسجيل بضاعة الأمانة وتفعيل الشحن الفوري بنجاح'
-            : 'تم إلغاء وضع الأمانة وإعادة المنتج للطلب من المورد',
+        isConsignment ? 'تم تسجيل الأمانة' : 'تم إلغاء الأمانة',
       );
       return true;
     } catch (e) {
@@ -530,9 +534,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
   Future<void> toggleProductFreeze(String productId, bool isFrozen) async {
     try {
       await coreRepo.toggleProductFreeze(productId, isFrozen);
-      _emitSuccess(
-        isFrozen ? 'تم تجميد المنتج مؤقتاً' : 'تم إعادة تنشيط المنتج في المتجر',
-      );
+      _emitSuccess(isFrozen ? 'تم التجميد' : 'تم التنشيط');
     } catch (e) {
       _emitError(e);
     }
@@ -541,7 +543,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
   Future<void> archiveProduct(String productId) async {
     try {
       await coreRepo.archiveProduct(productId);
-      _emitSuccess('تمت أرشفة المنتج بنجاح');
+      _emitSuccess('تمت الأرشفة');
     } catch (e) {
       _emitError(e);
     }
@@ -551,13 +553,13 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     _safeEmit(
       state.copyWith(
         isBusy: true,
-        busyMessage: 'جاري فحص صلاحية الكتالوجات المتدرجة (TTL)...',
+        busyMessage: 'جاري فحص الصلاحية (TTL)...',
       ),
     );
     try {
       final result = await coreRepo.runTtlSweep(config: state.config);
       _emitSuccess(
-        'تم فحص ${result.scannedProducts} منتج — تجميد ${result.newlyFrozenProducts} منتج منتهي الصلاحية',
+        'فحص ${result.scannedProducts} • تجميد ${result.newlyFrozenProducts}',
       );
     } catch (e) {
       _emitError(e);
@@ -568,24 +570,28 @@ class OnDemandCubit extends Cubit<OnDemandState> {
   // 6. خط إنتاج الكتالوجات بالذكاء الاصطناعي (Staging Inbox)
   // =======================================================
 
-  Future<void> uploadCatalogBatch({
+  Future<CatalogBatchSummary?> uploadCatalogBatch({
     required List<File> imageFiles,
     required OnDemandSupplierModel supplier,
     String rawCaption = '',
+    bool isMultiAngleSingleProduct = false,
   }) async {
-    if (imageFiles.isEmpty) return;
+    if (imageFiles.isEmpty) return null;
 
     _safeEmit(
       state.copyWith(
         isBusy: true,
-        busyMessage: 'جاري استخراج الأسماء والأسعار بالذكاء الاصطناعي...',
+        busyMessage: isMultiAngleSingleProduct
+            ? 'دمج وتحليل الزوايا بالـ AI...'
+            : 'ضغط وفحص الصور بالـ AI...',
         batchCurrent: 0,
         batchTotal: imageFiles.length,
       ),
     );
 
     try {
-      final created = await aiService.processCatalogImagesBatch(
+      final CatalogBatchSummary summary = isMultiAngleSingleProduct
+          ? await aiService.processMultiAngleSingleProduct(
         imageFiles: imageFiles,
         supplier: supplier,
         rawCaption: rawCaption,
@@ -593,25 +599,191 @@ class OnDemandCubit extends Cubit<OnDemandState> {
           _safeEmit(
             state.copyWith(
               isBusy: true,
-              busyMessage:
-              'جاري تحليل صورة $current من $total بالذكاء الاصطناعي...',
+              busyMessage: 'معالجة زاوية $current من $total...',
+              batchCurrent: current,
+              batchTotal: total,
+            ),
+          );
+        },
+      )
+          : await aiService.processCatalogImagesBatchDetailed(
+        imageFiles: imageFiles,
+        supplier: supplier,
+        rawCaption: rawCaption,
+        onProgress: (current, total) {
+          _safeEmit(
+            state.copyWith(
+              isBusy: true,
+              busyMessage: 'تحليل صورة $current من $total...',
               batchCurrent: current,
               batchTotal: total,
             ),
           );
         },
       );
-      _emitSuccess(
-        'تم تحليل وإضافة ${created.length} منتج لصندوق المراجعة السريعة',
-      );
+
+      final received = summary.totalReceived;
+      final added = summary.createdItems.length;
+      final skipped = summary.skippedDuplicatesCount;
+      final aiFailed = summary.aiFailedCount;
+      final uploadFailed = summary.uploadFailedCount;
+
+      if (added == 0 && uploadFailed > 0 && skipped == 0) {
+        _emitError(
+          summary.firstUploadError ?? 'تعذر رفع $uploadFailed من $received',
+          lastBatchSummary: summary,
+        );
+        return summary;
+      }
+
+      if (isMultiAngleSingleProduct && added > 0) {
+        final created = summary.createdItems.first;
+        final parts = <String>[
+          'دمج ${created.allSourceImages.length} زوايا: "${created.selectedName}"',
+        ];
+        if (skipped > 0) parts.add('مكرر: $skipped');
+        if (aiFailed > 0) parts.add('فشل AI');
+        if (uploadFailed > 0) parts.add('فشل رفع: $uploadFailed');
+        _emitSuccess(parts.join(' • '), lastBatchSummary: summary);
+        return summary;
+      }
+
+      if (added == 0 && skipped > 0 && uploadFailed == 0) {
+        _emitSuccess(
+          'تم تخطّي $skipped مكرر من $received',
+          lastBatchSummary: summary,
+        );
+        return summary;
+      }
+
+      final parts = <String>['أُضيف $added من $received'];
+      if (skipped > 0) parts.add('مكرر: $skipped');
+      if (aiFailed > 0) parts.add('فشل AI: $aiFailed');
+      if (uploadFailed > 0) parts.add('فشل رفع: $uploadFailed');
+      _emitSuccess(parts.join(' • '), lastBatchSummary: summary);
+      return summary;
     } catch (e) {
       _emitError(e);
+      return null;
+    }
+  }
+
+  Future<bool> forceImportSkippedDuplicate(SkippedDuplicateEntry entry) async {
+    final summary = state.lastBatchSummary;
+    if (summary == null) {
+      _emitError('لا يوجد تقرير دفعة');
+      return false;
+    }
+
+    final file = File(entry.localFilePath);
+    if (!file.existsSync()) {
+      _emitError('الملف غير متاح على الجهاز');
+      return false;
+    }
+
+    final supplier = state.suppliers
+        .where((s) => s.id == summary.supplierId)
+        .cast<OnDemandSupplierModel?>()
+        .firstWhere((_) => true, orElse: () => null);
+
+    if (supplier == null) {
+      _emitError('المورد غير موجود');
+      return false;
+    }
+
+    _safeEmit(
+      state.copyWith(
+        isBusy: true,
+        busyMessage: 'جاري استيراد الصورة...',
+      ),
+    );
+
+    try {
+      final result = await aiService.processCatalogImagesBatchDetailed(
+        imageFiles: [file],
+        supplier: supplier,
+        rawCaption: summary.rawCaption,
+        skipDuplicateCheck: true,
+      );
+
+      final updatedSummary = summary.withoutSkippedFile(entry.localFilePath);
+
+      if (result.createdItems.isNotEmpty) {
+        _emitSuccess(
+          'تمت الإضافة: "${result.createdItems.first.selectedName}"',
+          lastBatchSummary: updatedSummary,
+        );
+        return true;
+      }
+
+      _emitError(
+        result.firstUploadError ?? 'تعذر الاستيراد',
+        lastBatchSummary: updatedSummary,
+      );
+      return false;
+    } catch (e) {
+      _emitError(e);
+      return false;
+    }
+  }
+
+  Future<bool> mergeSelectedStagingItemsIntoOne({
+    required OnDemandStagingItemModel primaryItem,
+    required List<OnDemandStagingItemModel> secondaryItems,
+    bool reanalyzeWithAi = false,
+  }) async {
+    final others =
+    secondaryItems.where((i) => i.id != primaryItem.id).toList();
+    if (others.isEmpty) return false;
+
+    _safeEmit(
+      state.copyWith(
+        isBusy: true,
+        busyMessage: reanalyzeWithAi
+            ? 'دمج وإعادة تحليل الزوايا...'
+            : 'دمج الكروت في منتج واحد...',
+      ),
+    );
+
+    try {
+      await aiService.mergeStagingItemsIntoOne(
+        primaryItem: primaryItem,
+        secondaryItems: others,
+        config: state.config,
+        reanalyzeWithAi: reanalyzeWithAi,
+      );
+      _emitSuccess('تم دمج ${others.length + 1} زوايا في منتج واحد');
+      return true;
+    } catch (e) {
+      _emitError(e);
+      return false;
+    }
+  }
+
+  Future<bool> retryStagingAiAnalysis(OnDemandStagingItemModel item) async {
+    _safeEmit(
+      state.copyWith(
+        isBusy: true,
+        busyMessage: 'إعادة التحليل بالـ AI...',
+      ),
+    );
+    try {
+      await aiService.retryStagingAiAnalysis(
+        item: item,
+        config: state.config,
+      );
+      _emitSuccess('تم التحليل');
+      return true;
+    } catch (e) {
+      _emitError(e);
+      return false;
     }
   }
 
   Future<void> updateStagingDraft(OnDemandStagingItemModel item) async {
     try {
       await aiService.updateStagingDraft(item);
+      _emitSuccess('تم الحفظ');
     } catch (e) {
       _emitError(e);
     }
@@ -619,7 +791,10 @@ class OnDemandCubit extends Cubit<OnDemandState> {
 
   Future<String?> generateAiDescription(String productName) async {
     _safeEmit(
-      state.copyWith(isBusy: true, busyMessage: 'جاري كتابة الوصف بالذكاء الاصطناعي...'),
+      state.copyWith(
+        isBusy: true,
+        busyMessage: 'توليد الوصف بالـ AI...',
+      ),
     );
     try {
       final desc =
@@ -634,7 +809,10 @@ class OnDemandCubit extends Cubit<OnDemandState> {
 
   Future<List<GoogleImageCandidate>> searchGoogleImages(String query) async {
     _safeEmit(
-      state.copyWith(isBusy: true, busyMessage: 'جاري جلب الصور النظيفة من جوجل...'),
+      state.copyWith(
+        isBusy: true,
+        busyMessage: 'جلب صور جوجل...',
+      ),
     );
     try {
       final images =
@@ -650,11 +828,12 @@ class OnDemandCubit extends Cubit<OnDemandState> {
   Future<bool> approveStagingAsNew(
       OnDemandStagingItemModel item, {
         bool autoGenerateDescription = true,
+        bool lockManualPrice = false,
       }) async {
     _safeEmit(
       state.copyWith(
         isBusy: true,
-        busyMessage: 'جاري اعتماد ونشر المنتج في المتجر...',
+        busyMessage: 'جاري النشر...',
       ),
     );
     try {
@@ -662,8 +841,9 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         item: item,
         config: state.config,
         autoGenerateDescriptionIfEmpty: autoGenerateDescription,
+        lockManualPrice: lockManualPrice,
       );
-      _emitSuccess('تم نشر المنتج "${item.selectedName}" في المتجر بنجاح');
+      _emitSuccess('تم النشر');
       return true;
     } catch (e) {
       _emitError(e);
@@ -675,10 +855,11 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     required OnDemandStagingItemModel item,
     required String targetProductId,
   }) async {
+    final bool isSameSupplier = item.isSameSupplierUpdate;
     _safeEmit(
       state.copyWith(
         isBusy: true,
-        busyMessage: 'جاري دمج المورد داخل بطاقة المنتج...',
+        busyMessage: isSameSupplier ? 'تحديث السعر...' : 'دمج المورد...',
       ),
     );
     try {
@@ -687,7 +868,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         targetProductId: targetProductId,
         config: state.config,
       );
-      _emitSuccess('تم دمج العرض كمورد بديل وتحديث أفضل سعر تلقائياً');
+      _emitSuccess(isSameSupplier ? 'تم تحديث السعر' : 'تم الدمج كمورد بديل');
       return true;
     } catch (e) {
       _emitError(e);
@@ -697,8 +878,71 @@ class OnDemandCubit extends Cubit<OnDemandState> {
 
   Future<void> rejectStagingItem(String stagingId, {String? notes}) async {
     try {
-      await aiService.rejectStagingItem(stagingId, notes: notes);
-      _emitSuccess('تم رفض وحذف العنصر من طابور المراجعة');
+      await aiService.rejectStagingItem(
+        stagingId,
+        notes: notes,
+        deleteStagingImage: true,
+      );
+      _emitSuccess('تم الحذف');
+    } catch (e) {
+      _emitError(e);
+    }
+  }
+
+  Future<bool> batchApproveStagingItems(
+      List<OnDemandStagingItemModel> items, {
+        bool autoGenerateDescription = true,
+      }) async {
+    if (items.isEmpty) return false;
+
+    _safeEmit(
+      state.copyWith(
+        isBusy: true,
+        busyMessage: 'اعتماد ${items.length} عنصر...',
+      ),
+    );
+    try {
+      final result = await aiService.batchApproveStagingItems(
+        items: items,
+        config: state.config,
+        autoGenerateDescriptionIfEmpty: autoGenerateDescription,
+      );
+
+      if (result.succeededCount == 0) {
+        _emitError(
+          result.firstError ?? 'لم يتم اعتماد أي عنصر — راجع الاسم وسعر الجملة',
+        );
+        return false;
+      }
+
+      final parts = <String>['تم اعتماد ${result.succeededCount}'];
+      if (result.skippedCount > 0) parts.add('تخطّي ${result.skippedCount}');
+      _emitSuccess(parts.join(' • '));
+      return true;
+    } catch (e) {
+      _emitError(e);
+      return false;
+    }
+  }
+
+  Future<void> batchRejectStagingItems(
+      List<String> stagingIds, {
+        String? notes,
+      }) async {
+    if (stagingIds.isEmpty) return;
+
+    _safeEmit(
+      state.copyWith(
+        isBusy: true,
+        busyMessage: 'حذف ${stagingIds.length} عنصر...',
+      ),
+    );
+    try {
+      final count = await aiService.batchRejectStagingItems(
+        stagingIds,
+        notes: notes,
+      );
+      _emitSuccess('تم حذف $count عنصر');
     } catch (e) {
       _emitError(e);
     }
@@ -719,7 +963,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     String notes = '',
   }) async {
     _safeEmit(
-      state.copyWith(isBusy: true, busyMessage: 'جاري إنشاء أوردر التوريد...'),
+      state.copyWith(isBusy: true, busyMessage: 'جاري إنشاء الأوردر...'),
     );
     try {
       final order = await ordersRepo.placeOnDemandOrder(
@@ -733,7 +977,6 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         notes: notes,
       );
 
-      // إرسال تلقائي لبوت تيليجرام المورد لو ليس أمانة فورية
       bool botSent = false;
       if (!order.isConsignmentInstant) {
         botSent = await aiService.dispatchOrderToSupplierBot(order.id);
@@ -741,10 +984,10 @@ class OnDemandCubit extends Cubit<OnDemandState> {
 
       _emitSuccess(
         order.isConsignmentInstant
-            ? 'تم تأكيد أوردر الأمانة ${order.displayCode} فوراً للتجهيز'
+            ? 'تم تأكيد الأوردر ${order.displayCode}'
             : (botSent
-            ? 'تم إنشاء ${order.displayCode} وإرساله تلقائياً لبوت المورد'
-            : 'تم إنشاء ${order.displayCode} — جاهز للإرسال للمورد'),
+            ? 'تم إرسال ${order.displayCode} للمورد'
+            : 'تم إنشاء ${order.displayCode}'),
       );
       return order;
     } catch (e) {
@@ -760,7 +1003,10 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     String confirmedBy = 'admin',
   }) async {
     _safeEmit(
-      state.copyWith(isBusy: true, busyMessage: 'جاري تأكيد الحجز وإسناد المندوب...'),
+      state.copyWith(
+        isBusy: true,
+        busyMessage: 'جاري تأكيد الحجز...',
+      ),
     );
     try {
       await ordersRepo.confirmOrderBySupplier(
@@ -770,12 +1016,9 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         confirmedBy: confirmedBy,
       );
 
-      // إشعار تلقائي لبوت المندوب لو مُسند للأوردر
       final runnerNotified = await aiService.dispatchOrderToRunnerBot(orderId);
       _emitSuccess(
-        runnerNotified
-            ? 'تم تأكيد الحجز وإرسال مهمة الاستلام لبوت المندوب تلقائياً'
-            : 'تم تأكيد الحجز وتسجيل المستحق المعلق للمورد بنجاح',
+        runnerNotified ? 'تم التأكيد وإبلاغ المندوب' : 'تم تأكيد الحجز',
       );
     } catch (e) {
       _emitError(e);
@@ -790,7 +1033,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     _safeEmit(
       state.copyWith(
         isBusy: true,
-        busyMessage: 'جاري فحص الموردين البدلاء وصمام أمان الهامش...',
+        busyMessage: 'جاري فحص الموردين البدلاء...',
       ),
     );
     try {
@@ -801,19 +1044,13 @@ class OnDemandCubit extends Cubit<OnDemandState> {
       );
 
       if (outcome.escalatedToBackup) {
-        final botSent = await aiService.dispatchOrderToSupplierBot(orderId);
-        _emitSuccess(
-          botSent
-              ? 'تم التصعيد تلقائياً للمورد البديل (${outcome.newSupplierName}) وإبلاغه عبر البوت'
-              : 'تم التصعيد تلقائياً للمورد البديل (${outcome.newSupplierName})',
-        );
+        await aiService.dispatchOrderToSupplierBot(orderId);
+        _emitSuccess('تم التصعيد للمورد البديل (${outcome.newSupplierName})');
       } else if (outcome.marginGuardrailBlocked) {
-        _emitSuccess(
-          'أوقف صمام أمان الهامش التحويل التلقائي لأن سعر البديل يقلل الربح عن الحد الأدنى — يرجى المراجعة',
-        );
+        _emitSuccess('أوقف صمام الهامش التحويل — راجع السعر');
       } else {
         _emitSuccess(
-          'نفد المنتج لدى الموردين — تم تجهيز ${outcome.smartRescueSuggestions.length} بديل ذكي لعرضه على العميل',
+          'تم تجهيز ${outcome.smartRescueSuggestions.length} بديل ذكي',
         );
       }
       return outcome;
@@ -829,7 +1066,10 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     double? customRunnerFee,
   }) async {
     _safeEmit(
-      state.copyWith(isBusy: true, busyMessage: 'جاري إسناد المندوب وإرسال المهمة...'),
+      state.copyWith(
+        isBusy: true,
+        busyMessage: 'جاري إسناد المندوب...',
+      ),
     );
     try {
       await ordersRepo.assignRunnerToOrder(
@@ -841,9 +1081,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
           ? await aiService.dispatchOrderToRunnerBot(orderId)
           : false;
       _emitSuccess(
-        notified
-            ? 'تم إسناد ${runner.name} وإرسال المهمة له على تيليجرام تلقائياً'
-            : 'تم إسناد ${runner.name} للأوردر بنجاح',
+        notified ? 'تم إسناد ${runner.name} وإبلاغه' : 'تم إسناد ${runner.name}',
       );
     } catch (e) {
       _emitError(e);
@@ -855,7 +1093,10 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     required bool runnerPaidSupplierCash,
   }) async {
     _safeEmit(
-      state.copyWith(isBusy: true, busyMessage: 'جاري توثيق الاستلام وتسوية العهدة...'),
+      state.copyWith(
+        isBusy: true,
+        busyMessage: 'جاري توثيق الاستلام...',
+      ),
     );
     try {
       await ordersRepo.markPickedUpFromSupplier(
@@ -863,11 +1104,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         runnerPaidSupplierCash: runnerPaidSupplierCash,
         createdBy: 'admin',
       );
-      _emitSuccess(
-        runnerPaidSupplierCash
-            ? 'تم الاستلام وخصم الجملة من عهدة المندوب وتصفية مستحق المورد'
-            : 'تم تأكيد استلام المنتج من المورد — جاهز لصورة التوثيق والتغليف',
-      );
+      _emitSuccess('تم توثيق الاستلام');
     } catch (e) {
       _emitError(e);
     }
@@ -883,7 +1120,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     _safeEmit(
       state.copyWith(
         isBusy: true,
-        busyMessage: 'جاري رفع صورة توثيق الجودة (QC) وتأكيد الشحن...',
+        busyMessage: 'جاري رفع صورة QC والشحن...',
       ),
     );
     try {
@@ -899,7 +1136,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         shippingExpense: shippingExpense,
         createdBy: 'admin',
       );
-      _emitSuccess('تم توثيق صورة التغليف وشحن الأوردر وإثبات أتعاب المندوب');
+      _emitSuccess('تم التوثيق والشحن');
       return true;
     } catch (e) {
       _emitError(e);
@@ -911,14 +1148,12 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     _safeEmit(
       state.copyWith(
         isBusy: true,
-        busyMessage: 'جاري إتمام التسليم وإثبات صافي الربح...',
+        busyMessage: 'جاري إتمام التسليم...',
       ),
     );
     try {
       await ordersRepo.markOrderDelivered(orderId: orderId, createdBy: 'admin');
-      _emitSuccess(
-        'تم التسليم بنجاح — تم تحويل مستحق المورد وإثبات الربح وتحديث مختبر 80/20',
-      );
+      _emitSuccess('تم التسليم');
     } catch (e) {
       _emitError(e);
     }
@@ -933,9 +1168,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     _safeEmit(
       state.copyWith(
         isBusy: true,
-        busyMessage: isReturn
-            ? 'جاري تسجيل المرتجع والقيود العكسية...'
-            : 'جاري إلغاء الأوردر والقيود العكسية...',
+        busyMessage: isReturn ? 'جاري تسجيل المرتجع...' : 'جاري الإلغاء...',
       ),
     );
     try {
@@ -946,11 +1179,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         refundCashToRunnerCustody: refundCashToRunnerCustody,
         createdBy: 'admin',
       );
-      _emitSuccess(
-        isReturn
-            ? 'تم تسجيل المرتجع وعكس جميع القيود المحاسبية بدقة'
-            : 'تم إلغاء الأوردر وعكس القيود المعلقة بنجاح',
-      );
+      _emitSuccess(isReturn ? 'تم تسجيل المرتجع' : 'تم الإلغاء');
     } catch (e) {
       _emitError(e);
     }
@@ -958,14 +1187,17 @@ class OnDemandCubit extends Cubit<OnDemandState> {
 
   Future<void> sendSupplierBotPing(String orderId) async {
     _safeEmit(
-      state.copyWith(isBusy: true, busyMessage: 'جاري إرسال التنبيه لبوت المورد...'),
+      state.copyWith(
+        isBusy: true,
+        busyMessage: 'جاري الإرسال للمورد...',
+      ),
     );
     try {
       final sent = await aiService.dispatchOrderToSupplierBot(orderId);
       if (sent) {
-        _emitSuccess('تم إرسال طلب الحجز لبوت المورد على تيليجرام بنجاح');
+        _emitSuccess('تم الإرسال للمورد');
       } else {
-        _emitError('المورد غير مربوط بتيليجرام — استخدم زر واتساب والرابط السحري');
+        _emitError('المورد غير مربوط بتيليجرام');
       }
     } catch (e) {
       _emitError(e);
@@ -974,14 +1206,17 @@ class OnDemandCubit extends Cubit<OnDemandState> {
 
   Future<void> sendRunnerBotPing(String orderId) async {
     _safeEmit(
-      state.copyWith(isBusy: true, busyMessage: 'جاري إرسال المهمة لبوت المندوب...'),
+      state.copyWith(
+        isBusy: true,
+        busyMessage: 'جاري الإرسال للمندوب...',
+      ),
     );
     try {
       final sent = await aiService.dispatchOrderToRunnerBot(orderId);
       if (sent) {
-        _emitSuccess('تم إرسال مهمة الاستلام والتغليف لبوت المندوب بنجاح');
+        _emitSuccess('تم الإرسال للمندوب');
       } else {
-        _emitError('المندوب غير مربوط بتيليجرام حالياً');
+        _emitError('المندوب غير مربوط بتيليجرام');
       }
     } catch (e) {
       _emitError(e);

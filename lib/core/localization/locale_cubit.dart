@@ -96,18 +96,24 @@ extension LocalizationContextExt on BuildContext {
   /// للاستخدام داخل دالة build (يعيد بناء الواجهة تلقائياً عند تغيير اللغة)
   bool get isArabic => watch<LocaleCubit>().isArabic;
 
-  /// للاستخدام داخل onTap / onPressed / initState
+  /// للاستخدام داخل onTap / onPressed / initState / النوافذ المنبثقة
   bool get isArabicRead => read<LocaleCubit>().isArabic;
 
   TextDirection get appDirection =>
       isArabic ? TextDirection.rtl : TextDirection.ltr;
 
+  TextDirection get appDirectionRead =>
+      isArabicRead ? TextDirection.rtl : TextDirection.ltr;
+
   String tr(String ar, String en) => isArabic ? ar : en;
 
   String trRead(String ar, String en) => isArabicRead ? ar : en;
 
+  /// آمنة للاستخدام داخل build وكذلك داخل الأزرار والـ async والنوافذ بدون أخطاء Provider
   String fmtNum(Object input) =>
-      AppLanguageHelper.formatNumbers(input.toString(), isArabic);
+      AppLanguageHelper.formatNumbers(input.toString(), isArabicRead);
 
   String get currency => isArabic ? 'ج.م' : 'EGP';
+
+  String get currencyRead => isArabicRead ? 'ج.م' : 'EGP';
 }

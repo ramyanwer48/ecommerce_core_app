@@ -70,7 +70,7 @@ enum StagingStatus {
       case StagingStatus.approved:
         return isArabic ? 'تم النشر' : 'Published';
       case StagingStatus.merged:
-        return isArabic ? 'تم الدمج كمورد بديل' : 'Merged as Backup Supplier';
+        return isArabic ? 'تم الدمج / التحديث' : 'Merged / Updated';
       case StagingStatus.rejected:
         return isArabic ? 'مرفوض' : 'Rejected';
       case StagingStatus.autoApplied:
@@ -89,12 +89,14 @@ class OnDemandStagingItemModel extends Equatable {
   final String supplierName;
   final CatalogSourceType sourceType;
 
-  /// النص الأصلي وبصمة الرسالة لمنع تكرار المعالجة
+  /// النص الأصلي وبصمة الملف والبصمة البصرية لمنع تكرار المعالجة
   final String rawCaption;
   final String messageHash;
+  final String visualHash;
 
-  /// الصورة الأصلية من كتالوج المورد + الصور النظيفة المولدة من جوجل
+  /// الصورة الأصلية + صور الزوايا الإضافية من كتالوج المورد + الصور النظيفة المعتمدة للمتجر
   final String sourceImageUrl;
+  final List<String> extraSourceImages;
   final List<String> cleanImages;
 
   /// الـ 3 اقتراحات الذكية لاسم المنتج من الصورة
@@ -120,10 +122,11 @@ class OnDemandStagingItemModel extends Equatable {
   /// مؤشر ثقة الـ AI (0.0 إلى 1.0)
   final double aiConfidenceScore;
 
-  /// نتيجة كاشف التكرار الذكي (لو المنتج موجود مسبقاً عند مورد آخر)
+  /// نتيجة كاشف التكرار الذكي + التمييز بين نفس المورد ومورد بديل
   final String matchedExistingProductId;
   final String matchedExistingProductName;
   final double matchedExistingBestWholesale;
+  final bool isSameSupplierMatch;
 
   final String notes;
   final DateTime createdAt;
@@ -139,7 +142,9 @@ class OnDemandStagingItemModel extends Equatable {
     this.sourceType = CatalogSourceType.manualBatch,
     this.rawCaption = '',
     this.messageHash = '',
+    this.visualHash = '',
     this.sourceImageUrl = '',
+    this.extraSourceImages = const [],
     this.cleanImages = const [],
     this.aiNameSuggestions = const [],
     this.selectedName = '',
@@ -158,6 +163,7 @@ class OnDemandStagingItemModel extends Equatable {
     this.matchedExistingProductId = '',
     this.matchedExistingProductName = '',
     this.matchedExistingBestWholesale = 0.0,
+    this.isSameSupplierMatch = false,
     this.notes = '',
     required this.createdAt,
     required this.updatedAt,
@@ -177,8 +183,59 @@ class OnDemandStagingItemModel extends Equatable {
   double get expectedGrossMargin =>
       odRoundMoney(calculatedSellingPrice - extractedWholesalePrice);
 
-  /// هل تم اكتشاف منتج مطابق بالفعل لدمجه كمورد بديل؟
+  /// جميع صور المورد المرتبطة بهذا الكارت (الصورة الأساسية + الزوايا الإضافية بدون تكرار)
+  List<String> get allSourceImages {
+    final result = <String>[];
+    final seen = <String>{};
+    void addIfValid(String url) {
+      final clean = url.trim();
+      if (clean.isNotEmpty && seen.add(clean)) {
+        result.add(clean);
+      }
+    }
+
+    addIfValid(sourceImageUrl);
+    for (final u in extraSourceImages) {
+      addIfValid(u);
+    }
+    return result;
+  }
+
+  /// هل يطابق منتجاً منشوراً بالفعل في الكتالوج؟
   bool get hasDuplicateMatch => matchedExistingProductId.trim().isNotEmpty;
+
+  /// هل المطابقة مع نفس المورد الحالي (تحديث عرض/سعر وليس مورداً بديلاً)؟
+  bool get isSameSupplierUpdate =>
+      hasDuplicateMatch &&
+          (isSameSupplierMatch ||
+              type == StagingItemType.priceUpdate ||
+              type == StagingItemType.quarantinePriceAnomaly ||
+              previousWholesalePrice > 0);
+
+  /// هل المطابقة مع منتج منشور عند مورد آخر (مورد بديل فعلاً)؟
+  bool get isBackupSupplierCandidate =>
+      hasDuplicateMatch && !isSameSupplierUpdate;
+
+  /// هل هو تكرار مع عنصر آخر معلّق داخل صندوق الاستيراد نفسه؟
+  bool get isInboxDuplicate =>
+      !hasDuplicateMatch && type == StagingItemType.duplicateCandidate;
+
+  /// شارة ذكية دقيقة حسب نوع المطابقة الفعلي
+  String contextualBadgeLabel(bool isArabic) {
+    if (type == StagingItemType.quarantinePriceAnomaly) {
+      return isArabic ? 'حجر صحي (سعر شاذ)' : 'Quarantine (Price Anomaly)';
+    }
+    if (isSameSupplierUpdate) {
+      return isArabic ? 'تحديث لنفس المورد' : 'Same Supplier Update';
+    }
+    if (isBackupSupplierCandidate) {
+      return isArabic ? 'مورد بديل لمنتج قائم' : 'Backup Supplier Match';
+    }
+    if (isInboxDuplicate) {
+      return isArabic ? 'مكرر داخل الصندوق' : 'Inbox Duplicate';
+    }
+    return type.label(isArabic);
+  }
 
   /// هل يحتاج انتباه إضافي (شارة صفراء أو حمراء) قبل الاعتماد؟
   bool requiresAttention(double confidenceThreshold) {
@@ -193,18 +250,31 @@ class OnDemandStagingItemModel extends Equatable {
       ) {
     final suggestions = odParseStringList(json['aiNameSuggestions']);
     final rawSelected = (json['selectedName'] ?? '').toString().trim();
+    final parsedType = StagingItemType.fromString(json['type']?.toString());
+    final matchedId = (json['matchedExistingProductId'] ?? '').toString().trim();
+    final prevWholesale = odParseDouble(json['previousWholesalePrice']);
+
+    final bool inferredSameSup = matchedId.isNotEmpty &&
+        (parsedType == StagingItemType.priceUpdate ||
+            parsedType == StagingItemType.quarantinePriceAnomaly ||
+            prevWholesale > 0);
+    final bool isSameSup = json['isSameSupplierMatch'] is bool
+        ? json['isSameSupplierMatch'] as bool
+        : inferredSameSup;
 
     return OnDemandStagingItemModel(
       id: documentId.isNotEmpty ? documentId : (json['id'] ?? '').toString(),
       batchId: (json['batchId'] ?? '').toString().trim(),
-      type: StagingItemType.fromString(json['type']?.toString()),
+      type: parsedType,
       status: StagingStatus.fromString(json['status']?.toString()),
       supplierId: (json['supplierId'] ?? '').toString().trim(),
       supplierName: (json['supplierName'] ?? '').toString().trim(),
       sourceType: CatalogSourceType.fromString(json['sourceType']?.toString()),
       rawCaption: (json['rawCaption'] ?? '').toString().trim(),
       messageHash: (json['messageHash'] ?? '').toString().trim(),
+      visualHash: (json['visualHash'] ?? '').toString().trim(),
       sourceImageUrl: (json['sourceImageUrl'] ?? '').toString().trim(),
+      extraSourceImages: odParseStringList(json['extraSourceImages']),
       cleanImages: odParseStringList(json['cleanImages']),
       aiNameSuggestions: suggestions,
       selectedName: rawSelected.isNotEmpty
@@ -222,18 +292,18 @@ class OnDemandStagingItemModel extends Equatable {
       aiGeneratedDescription:
       (json['aiGeneratedDescription'] ?? '').toString().trim(),
       extractedWholesalePrice: odParseDouble(json['extractedWholesalePrice']),
-      previousWholesalePrice: odParseDouble(json['previousWholesalePrice']),
+      previousWholesalePrice: prevWholesale,
       calculatedSellingPrice: odParseDouble(json['calculatedSellingPrice']),
       aiConfidenceScore: odParseDouble(
         json['aiConfidenceScore'],
         defaultValue: 0.9,
       ),
-      matchedExistingProductId:
-      (json['matchedExistingProductId'] ?? '').toString().trim(),
+      matchedExistingProductId: matchedId,
       matchedExistingProductName:
       (json['matchedExistingProductName'] ?? '').toString().trim(),
       matchedExistingBestWholesale:
       odParseDouble(json['matchedExistingBestWholesale']),
+      isSameSupplierMatch: isSameSup,
       notes: (json['notes'] ?? '').toString().trim(),
       createdAt: odParseDate(json['createdAt']),
       updatedAt: odParseDate(json['updatedAt']),
@@ -251,7 +321,9 @@ class OnDemandStagingItemModel extends Equatable {
       'sourceType': sourceType.name,
       'rawCaption': rawCaption,
       'messageHash': messageHash,
+      'visualHash': visualHash,
       'sourceImageUrl': sourceImageUrl,
+      'extraSourceImages': extraSourceImages,
       'cleanImages': cleanImages,
       'aiNameSuggestions': aiNameSuggestions,
       'selectedName': selectedName,
@@ -271,6 +343,7 @@ class OnDemandStagingItemModel extends Equatable {
       'matchedExistingProductName': matchedExistingProductName,
       'matchedExistingBestWholesale':
       odRoundMoney(matchedExistingBestWholesale),
+      'isSameSupplierMatch': isSameSupplierMatch,
       'notes': notes,
       'createdAt': Timestamp.fromDate(createdAt),
       'updatedAt': Timestamp.fromDate(updatedAt),
@@ -287,7 +360,9 @@ class OnDemandStagingItemModel extends Equatable {
     CatalogSourceType? sourceType,
     String? rawCaption,
     String? messageHash,
+    String? visualHash,
     String? sourceImageUrl,
+    List<String>? extraSourceImages,
     List<String>? cleanImages,
     List<String>? aiNameSuggestions,
     String? selectedName,
@@ -306,6 +381,7 @@ class OnDemandStagingItemModel extends Equatable {
     String? matchedExistingProductId,
     String? matchedExistingProductName,
     double? matchedExistingBestWholesale,
+    bool? isSameSupplierMatch,
     String? notes,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -320,7 +396,9 @@ class OnDemandStagingItemModel extends Equatable {
       sourceType: sourceType ?? this.sourceType,
       rawCaption: rawCaption ?? this.rawCaption,
       messageHash: messageHash ?? this.messageHash,
+      visualHash: visualHash ?? this.visualHash,
       sourceImageUrl: sourceImageUrl ?? this.sourceImageUrl,
+      extraSourceImages: extraSourceImages ?? this.extraSourceImages,
       cleanImages: cleanImages ?? this.cleanImages,
       aiNameSuggestions: aiNameSuggestions ?? this.aiNameSuggestions,
       selectedName: selectedName ?? this.selectedName,
@@ -346,6 +424,7 @@ class OnDemandStagingItemModel extends Equatable {
       matchedExistingProductName ?? this.matchedExistingProductName,
       matchedExistingBestWholesale:
       matchedExistingBestWholesale ?? this.matchedExistingBestWholesale,
+      isSameSupplierMatch: isSameSupplierMatch ?? this.isSameSupplierMatch,
       notes: notes ?? this.notes,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -363,7 +442,9 @@ class OnDemandStagingItemModel extends Equatable {
     sourceType,
     rawCaption,
     messageHash,
+    visualHash,
     sourceImageUrl,
+    extraSourceImages,
     cleanImages,
     aiNameSuggestions,
     selectedName,
@@ -382,6 +463,7 @@ class OnDemandStagingItemModel extends Equatable {
     matchedExistingProductId,
     matchedExistingProductName,
     matchedExistingBestWholesale,
+    isSameSupplierMatch,
     notes,
     createdAt,
     updatedAt,

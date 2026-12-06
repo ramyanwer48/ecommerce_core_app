@@ -423,12 +423,27 @@ class OnDemandProductModel extends Equatable {
   }
 
   /// تحويل المنتج لشكل ProductModel ليعرض في واجهة المتجر بدون لمس المخزون
+  /// تحويل المنتج لشكل ProductModel ليعرض في واجهة المتجر بدون لمس المخزون
   ProductModel toStoreProductModel(OnDemandConfigModel config) {
     final status = availabilityStatus(config);
     final bool availableToBuy =
         status == OnDemandAvailabilityStatus.consignmentInstant ||
             status == OnDemandAvailabilityStatus.available;
     final double resolvedPrice = effectiveSellingPrice(config);
+
+    int resolvedStockQty = 0;
+    if (availableToBuy) {
+      if (hasInstantConsignment) {
+        final int totalConsign = supplierOffers
+            .where((o) => o.isConsignment && o.consignmentQty > 0)
+            .fold<int>(0, (sum, o) => sum + o.consignmentQty);
+        resolvedStockQty = totalConsign > 0 ? totalConsign : 1;
+      } else {
+        resolvedStockQty = config.defaultOnDemandOrderLimit > 0
+            ? config.defaultOnDemandOrderLimit
+            : 5;
+      }
+    }
 
     return ProductModel(
       id: id,
@@ -461,6 +476,20 @@ class OnDemandProductModel extends Equatable {
       inStock: availableToBuy,
       isActive: isActive && !isArchived && !isFrozen,
       batches: const [],
+      dbStockQuantity: resolvedStockQty,
+      isOnDemand: true,
+      isConsignment: hasInstantConsignment,
+      showAvailabilityBadge: config.showOnDemandBadgeOnHomeCard,
+      availabilityBadgeAr: hasInstantConsignment
+          ? config.consignmentBadgeAr
+          : config.onDemandBadgeAr,
+      availabilityBadgeEn: hasInstantConsignment
+          ? config.consignmentBadgeEn
+          : config.onDemandBadgeEn,
+      availabilityBadgeColorHex: hasInstantConsignment
+          ? config.consignmentBadgeColorHex
+          : config.onDemandBadgeColorHex,
+      updatedAt: updatedAt,
     );
   }
 

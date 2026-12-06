@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:ecommerce_core_app/core/localization/locale_cubit.dart';
@@ -146,13 +147,23 @@ class OnDemandTaxonomy {
 // =======================================================
 
 class OnDemandUI {
-  // لوحة الألوان الرسمية (مطابقة لـ AppUpdateAdminScreen)
+  // لوحة الألوان الرسمية (كحلي وبرتقالي + خلفية أبيض فاتح نظيفة)
+  static const Color brandNavy = Color(0xFF0B1E3F);
   static const Color navyBg = Color(0xFF0A1422);
   static const Color cardPetrol = Color(0xFF13283F);
   static const Color petrolMid = Color(0xFF173652);
   static const Color petrolLight = Color(0xFF214A6E);
   static const Color borderPetrol = Color(0xFF2B5278);
   static const Color brandOrange = Color(0xFFFF9F0A);
+
+  // ألوان الخلفية الفاتحة الجديدة (الأساس لجميع الشاشات المحدثة)
+  static const Color lightBg = Color(0xFFF4F6F9);
+  static const Color lightCard = Color(0xFFFFFFFF);
+  static const Color lightFieldBg = Color(0xFFF8FAFC);
+  static const Color lightBorder = Color(0xFFD5DFEC);
+  static const Color lightMutedText = Color(0xFF5A6B80);
+
+  // ألوان محفوظة للتوافق مع باقي الشاشات القديمة
   static const Color successGreen = Color(0xFF22C55E);
   static const Color dangerRed = Color(0xFFEF4444);
   static const Color warningAmber = Color(0xFFF59E0B);
@@ -160,14 +171,45 @@ class OnDemandUI {
 
   static const String fontFamily = 'Cairo';
 
+  /// فحص فوري وسريع لتوفر الاتصال بالإنترنت قبل أي عملية AI أو بحث
+  static Future<bool> hasInternetConnection({
+    Duration timeout = const Duration(seconds: 2),
+  }) async {
+    for (final host in const ['google.com', 'cloudflare.com']) {
+      try {
+        final result = await InternetAddress.lookup(host).timeout(timeout);
+        if (result.isNotEmpty && result.first.rawAddress.isNotEmpty) {
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  /// رسالة مختصرة وأنيقة عند انقطاع الإنترنت
+  static Future<void> showOfflineDialog(BuildContext context) {
+    final bool isArabic = context.isArabicRead;
+    return showStatusDialog(
+      context: context,
+      title: isArabic ? 'لا يوجد اتصال بالإنترنت' : 'No Internet Connection',
+      message: isArabic
+          ? 'الشبكة غير متاحة حالياً — أعد المحاولة فور عودة الإنترنت.'
+          : 'You are offline — please retry when your connection is back.',
+      isError: true,
+      iconOverride: Icons.wifi_off_rounded,
+    );
+  }
+
   /// تنسيق المبالغ المالية مع إزالة .00
-  static String formatMoney(BuildContext context, double amount,
-      {bool shortCurrency = false}) {
+  static String formatMoney(
+      BuildContext context,
+      double amount, {
+        bool shortCurrency = false,
+      }) {
     final rounded = odRoundMoney(amount);
     final raw = rounded.toStringAsFixed(2).replaceAll(RegExp(r'\.00$'), '');
     final isArabic = context.isArabicRead;
-    final currency =
-    isArabic ? (shortCurrency ? 'ج' : 'ج.م') : 'EGP';
+    final currency = isArabic ? (shortCurrency ? 'ج' : 'ج.م') : 'EGP';
     return '${context.fmtNum(raw)} $currency';
   }
 
@@ -189,7 +231,8 @@ class OnDemandUI {
         .toString()
         .padLeft(2, '0');
     final minute = date.minute.toString().padLeft(2, '0');
-    final period = context.isArabicRead ? (isPm ? 'م' : 'ص') : (isPm ? 'PM' : 'AM');
+    final period =
+    context.isArabicRead ? (isPm ? 'م' : 'ص') : (isPm ? 'PM' : 'AM');
     return '$datePart - ${context.fmtNum('$hour12:$minute')} $period';
   }
 
@@ -278,7 +321,7 @@ class OnDemandUI {
     );
   }
 
-  /// AppBar موحد لجميع شاشات الموديول
+  /// AppBar موحد لجميع شاشات الموديول (كحلي + برتقالي)
   static PreferredSizeWidget buildAppBar(
       BuildContext context, {
         required String title,
@@ -296,7 +339,7 @@ class OnDemandUI {
     }
 
     return AppBar(
-      backgroundColor: navyBg,
+      backgroundColor: brandNavy,
       elevation: 0,
       scrolledUnderElevation: 0,
       automaticallyImplyLeading: false,
@@ -310,28 +353,78 @@ class OnDemandUI {
         style: const TextStyle(
           fontFamily: fontFamily,
           color: Colors.white,
-          fontSize: 17,
+          fontSize: 16.5,
           fontWeight: FontWeight.bold,
         ),
       ),
       actions: actions.isEmpty ? null : actions,
       bottom: PreferredSize(
-        preferredSize: const Size.fromHeight(1),
+        preferredSize: const Size.fromHeight(1.5),
         child: Container(
-          height: 1,
-          color: brandOrange.withValues(alpha: 0.25),
+          height: 1.5,
+          color: brandOrange.withValues(alpha: 0.45),
         ),
       ),
     );
   }
 
-  /// ستايل حقول الإدخال الموحّد
+  /// ستايل حقول الإدخال الموحّد (يدعم الوضع الفاتح الجديد والداكن القديم)
   static InputDecoration fieldDecoration(
       String label, {
         String? hint,
         Widget? suffixIcon,
         IconData? prefixIcon,
+        bool isLight = false,
       }) {
+    if (isLight) {
+      return InputDecoration(
+        labelText: label,
+        hintText: hint,
+        labelStyle: const TextStyle(
+          fontFamily: fontFamily,
+          color: lightMutedText,
+          fontSize: 13,
+        ),
+        hintStyle: TextStyle(
+          fontFamily: fontFamily,
+          color: lightMutedText.withValues(alpha: 0.65),
+          fontSize: 12,
+        ),
+        floatingLabelStyle: const TextStyle(
+          fontFamily: fontFamily,
+          color: brandNavy,
+          fontSize: 13,
+          fontWeight: FontWeight.bold,
+        ),
+        filled: true,
+        fillColor: lightCard,
+        prefixIcon: prefixIcon != null
+            ? Icon(
+          prefixIcon,
+          color: brandOrange,
+          size: 20,
+        )
+            : null,
+        suffixIcon: suffixIcon,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 12,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: lightBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: lightBorder),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: brandOrange, width: 1.6),
+        ),
+      );
+    }
+
     return InputDecoration(
       labelText: label,
       hintText: hint,
@@ -384,6 +477,7 @@ class OnDemandUI {
     required IconData icon,
     required VoidCallback onTap,
     String? subtitle,
+    bool isLight = false,
   }) {
     return InkWell(
       onTap: onTap,
@@ -391,9 +485,9 @@ class OnDemandUI {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
-          color: cardPetrol,
+          color: isLight ? lightCard : cardPetrol,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: borderPetrol),
+          border: Border.all(color: isLight ? lightBorder : borderPetrol),
         ),
         child: Row(
           children: [
@@ -405,9 +499,9 @@ class OnDemandUI {
                 children: [
                   Text(
                     label,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: fontFamily,
-                      color: Colors.white60,
+                      color: isLight ? lightMutedText : Colors.white60,
                       fontSize: 11,
                     ),
                   ),
@@ -416,9 +510,9 @@ class OnDemandUI {
                     valueText,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontFamily: fontFamily,
-                      color: Colors.white,
+                      color: isLight ? brandNavy : Colors.white,
                       fontSize: 14,
                       fontWeight: FontWeight.bold,
                     ),
@@ -433,15 +527,16 @@ class OnDemandUI {
                         fontFamily: fontFamily,
                         color: brandOrange,
                         fontSize: 11,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],
                 ],
               ),
             ),
-            const Icon(
+            Icon(
               Icons.keyboard_arrow_down_rounded,
-              color: brandOrange,
+              color: isLight ? brandNavy : brandOrange,
               size: 22,
             ),
           ],
@@ -450,12 +545,13 @@ class OnDemandUI {
     );
   }
 
-  /// نافذة منبثقة موحدة (ثيم كحلي/بترولي + زر X المربع + حماية الكيبورد)
+  /// نافذة منبثقة موحدة (تدعم الخلفية البيضاء الفاتحة والداكنة + زر X المربع + حماية الكيبورد)
   static Future<T?> showDarkModal<T>({
     required BuildContext context,
     required String title,
     required WidgetBuilder builder,
     double? maxHeightFactor,
+    bool isLight = false,
   }) {
     final bool isArabic = context.isArabicRead;
     return showModalBottomSheet<T>(
@@ -478,13 +574,13 @@ class OnDemandUI {
               top: 14,
             ),
             decoration: BoxDecoration(
-              color: navyBg,
+              color: isLight ? lightBg : navyBg,
               borderRadius:
               const BorderRadius.vertical(top: Radius.circular(24)),
               border: Border(
                 top: BorderSide(
-                  color: brandOrange.withValues(alpha: 0.65),
-                  width: 1.6,
+                  color: brandOrange.withValues(alpha: isLight ? 0.9 : 0.65),
+                  width: 1.8,
                 ),
               ),
             ),
@@ -496,7 +592,7 @@ class OnDemandUI {
                   height: 4,
                   margin: const EdgeInsets.only(bottom: 14),
                   decoration: BoxDecoration(
-                    color: borderPetrol,
+                    color: isLight ? lightBorder : borderPetrol,
                     borderRadius: BorderRadius.circular(10),
                   ),
                 ),
@@ -507,22 +603,29 @@ class OnDemandUI {
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: fontFamily,
-                          color: Colors.white,
+                          color: isLight ? brandNavy : Colors.white,
                           fontSize: 17,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
                     ),
                     const SizedBox(width: 10),
-                    buildCloseButton(sheetContext),
+                    buildCloseButton(
+                      sheetContext,
+                      bgColor: isLight ? brandNavy : petrolMid,
+                      iconColor: isLight ? brandOrange : Colors.white,
+                      borderColor: brandOrange,
+                    ),
                   ],
                 ),
                 const SizedBox(height: 12),
                 Container(
                   height: 1,
-                  color: borderPetrol.withValues(alpha: 0.6),
+                  color: isLight
+                      ? lightBorder
+                      : borderPetrol.withValues(alpha: 0.6),
                 ),
                 const SizedBox(height: 14),
                 Flexible(
@@ -544,11 +647,13 @@ class OnDemandUI {
     required String title,
     required List<OnDemandPickerOption<T>> options,
     T? selectedValue,
+    bool isLight = false,
   }) {
     return showDarkModal<T>(
       context: context,
       title: title,
       maxHeightFactor: 0.72,
+      isLight: isLight,
       builder: (sheetContext) {
         return Column(
           mainAxisSize: MainAxisSize.min,
@@ -560,16 +665,24 @@ class OnDemandUI {
                 onTap: () => Navigator.of(sheetContext).pop(opt.value),
                 borderRadius: BorderRadius.circular(14),
                 child: Container(
-                  padding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
                   decoration: BoxDecoration(
-                    color: isSelected
+                    color: isLight
+                        ? (isSelected
+                        ? brandOrange.withValues(alpha: 0.12)
+                        : lightCard)
+                        : (isSelected
                         ? brandOrange.withValues(alpha: 0.14)
-                        : cardPetrol,
+                        : cardPetrol),
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
-                      color: isSelected ? brandOrange : borderPetrol,
-                      width: isSelected ? 1.5 : 1,
+                      color: isSelected
+                          ? brandOrange
+                          : (isLight ? lightBorder : borderPetrol),
+                      width: isSelected ? 1.6 : 1,
                     ),
                   ),
                   child: Row(
@@ -577,7 +690,9 @@ class OnDemandUI {
                       if (opt.icon != null) ...[
                         Icon(
                           opt.icon,
-                          color: isSelected ? brandOrange : Colors.white70,
+                          color: isSelected
+                              ? brandOrange
+                              : (isLight ? brandNavy : Colors.white70),
                           size: 20,
                         ),
                         const SizedBox(width: 12),
@@ -590,7 +705,9 @@ class OnDemandUI {
                               opt.label,
                               style: TextStyle(
                                 fontFamily: fontFamily,
-                                color: isSelected ? brandOrange : Colors.white,
+                                color: isLight
+                                    ? brandNavy
+                                    : (isSelected ? brandOrange : Colors.white),
                                 fontSize: 14,
                                 fontWeight: FontWeight.bold,
                               ),
@@ -600,9 +717,10 @@ class OnDemandUI {
                               const SizedBox(height: 2),
                               Text(
                                 opt.subtitle!,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontFamily: fontFamily,
-                                  color: Colors.white60,
+                                  color:
+                                  isLight ? lightMutedText : Colors.white60,
                                   fontSize: 11,
                                 ),
                               ),
@@ -627,27 +745,24 @@ class OnDemandUI {
     );
   }
 
-  /// رسالة الحالة الفخمة (مطابقة تماماً لـ AppUpdateAdminScreen)
+  /// رسالة الحالة الموحّدة بالهوية (أبيض فاتح + كحلي وبرتقالي فقط)
   static Future<void> showStatusDialog({
     required BuildContext context,
     required String title,
     String? message,
     bool isError = false,
+    IconData? iconOverride,
   }) async {
     final bool isArabic = context.isArabicRead;
     final hasMessage = message != null && message.trim().isNotEmpty;
 
-    const brandNavy = Color(0xFF0B1E3F);
-    final bgColors = isError
-        ? const [Color(0xFFFFFAFA), Color(0xFFFFECEC)]
-        : const [Color(0xFFFFFFFF), Color(0xFFEEF3F9)];
-    final accentColor = isError ? const Color(0xFFD32F2F) : brandOrange;
-    final titleColor = isError ? const Color(0xFFB71C1C) : brandNavy;
+    final IconData iconData = iconOverride ??
+        (isError ? Icons.info_outline_rounded : Icons.check_circle_rounded);
 
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      barrierColor: Colors.black.withValues(alpha: 0.72),
+      barrierColor: Colors.black.withValues(alpha: 0.65),
       builder: (dialogContext) {
         return Directionality(
           textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
@@ -656,20 +771,16 @@ class OnDemandUI {
             elevation: 0,
             insetPadding: const EdgeInsets.symmetric(horizontal: 28),
             child: Container(
-              padding: const EdgeInsets.fromLTRB(22, 26, 22, 20),
+              padding: const EdgeInsets.fromLTRB(22, 24, 22, 18),
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: bgColors,
-                ),
+                color: lightCard,
                 borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: accentColor, width: 1.8),
+                border: Border.all(color: brandOrange, width: 1.8),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.45),
-                    blurRadius: 24,
-                    offset: const Offset(0, 10),
+                    color: Colors.black.withValues(alpha: 0.30),
+                    blurRadius: 22,
+                    offset: const Offset(0, 8),
                   ),
                 ],
               ),
@@ -677,69 +788,65 @@ class OnDemandUI {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Container(
-                    width: 64,
-                    height: 64,
+                    width: 60,
+                    height: 60,
                     decoration: BoxDecoration(
-                      color: accentColor.withValues(alpha: 0.14),
+                      color: brandOrange.withValues(alpha: 0.14),
                       shape: BoxShape.circle,
-                      border: Border.all(color: accentColor, width: 1.8),
+                      border: Border.all(color: brandOrange, width: 1.8),
                     ),
                     child: Icon(
-                      isError
-                          ? Icons.error_outline_rounded
-                          : Icons.check_circle_rounded,
-                      color: accentColor,
-                      size: 38,
+                      iconData,
+                      color: isError ? brandNavy : brandOrange,
+                      size: 34,
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
                   Text(
                     title,
                     textAlign: TextAlign.center,
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontFamily: fontFamily,
-                      color: titleColor,
-                      fontSize: 18,
+                      color: brandNavy,
+                      fontSize: 17.5,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
                   if (hasMessage) ...[
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
-                        vertical: 12,
+                        vertical: 11,
                       ),
                       decoration: BoxDecoration(
-                        color: titleColor.withValues(alpha: 0.06),
+                        color: lightBg,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: titleColor.withValues(alpha: 0.15),
-                        ),
+                        border: Border.all(color: lightBorder),
                       ),
                       child: Text(
                         message,
                         textAlign: TextAlign.center,
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontFamily: fontFamily,
-                          color: titleColor,
+                          color: brandNavy,
                           fontSize: 13.5,
                           fontWeight: FontWeight.w600,
-                          height: 1.55,
+                          height: 1.5,
                         ),
                       ),
                     ),
                   ],
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 20),
                   SizedBox(
                     width: double.infinity,
-                    height: 46,
+                    height: 44,
                     child: ElevatedButton(
                       onPressed: () => Navigator.of(dialogContext).pop(),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: isError ? accentColor : brandNavy,
-                        foregroundColor: isError ? Colors.white : brandOrange,
+                        backgroundColor: brandNavy,
+                        foregroundColor: brandOrange,
                         elevation: 0,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
@@ -749,7 +856,7 @@ class OnDemandUI {
                         isArabic ? 'حسناً' : 'OK',
                         style: const TextStyle(
                           fontFamily: fontFamily,
-                          fontSize: 15,
+                          fontSize: 14.5,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
