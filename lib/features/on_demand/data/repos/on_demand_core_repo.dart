@@ -11,6 +11,8 @@ typedef OnDemandJsonMap = Map<String, dynamic>;
 class OnDemandCollections {
   static const String settings = 'on_demand_settings';
   static const String mainConfigDoc = 'main_config';
+  static const String publicSettingsCol = 'settings';
+  static const String publicStoreConfigDoc = 'store_public_config';
   static const String suppliers = 'on_demand_suppliers';
   static const String runners = 'on_demand_runners';
   static const String products = 'on_demand_products';
@@ -40,12 +42,16 @@ class OnDemandCoreRepo {
       : _firestore = firestore ?? FirebaseFirestore.instance;
 
   // =======================================================
-  // 1. الإعدادات الديناميكية (محرك صفر ثوابت)
+  // 1. الإعدادات الديناميكية (محرك صفر ثوابت + مزامنة عامة للزوار)
   // =======================================================
 
   DocumentReference<OnDemandJsonMap> get _configRef => _firestore
       .collection(OnDemandCollections.settings)
       .doc(OnDemandCollections.mainConfigDoc);
+
+  DocumentReference<OnDemandJsonMap> get _publicConfigRef => _firestore
+      .collection(OnDemandCollections.publicSettingsCol)
+      .doc(OnDemandCollections.publicStoreConfigDoc);
 
   Stream<OnDemandConfigModel> watchConfig() {
     return _configRef.snapshots().map((snap) {
@@ -56,6 +62,24 @@ class OnDemandCoreRepo {
     });
   }
 
+  /// قراءة آمنة للزوار والعملاء (تعمل حتى قبل تسجيل الدخول بدون تعديل Firestore Rules)
+  Stream<OnDemandConfigModel> watchPublicConfig() {
+    return _publicConfigRef.snapshots().map((snap) {
+      if (!snap.exists || snap.data() == null) {
+        return OnDemandConfigModel.defaults();
+      }
+      return OnDemandConfigModel.fromJson(snap.data()!);
+    });
+  }
+
+  Future<OnDemandConfigModel> getPublicConfig() async {
+    final snap = await _publicConfigRef.get();
+    if (!snap.exists || snap.data() == null) {
+      return OnDemandConfigModel.defaults();
+    }
+    return OnDemandConfigModel.fromJson(snap.data()!);
+  }
+
   Future<OnDemandConfigModel> getConfig() async {
     final snap = await _configRef.get();
     if (!snap.exists || snap.data() == null) {
@@ -64,13 +88,17 @@ class OnDemandCoreRepo {
     return OnDemandConfigModel.fromJson(snap.data()!);
   }
 
+  /// حفظ الإعدادات الكاملة + نسخ الإعدادات العامة للواجهة في WriteBatch واحد
   Future<void> saveConfig(OnDemandConfigModel config) async {
     final updated = config.copyWith(updatedAt: DateTime.now());
-    await _configRef.set(updated.toJson(), SetOptions(merge: true));
+    final batch = _firestore.batch();
+    batch.set(_configRef, updated.toJson(), SetOptions(merge: true));
+    batch.set(_publicConfigRef, updated.toPublicJson(), SetOptions(merge: true));
+    await batch.commit();
   }
 
   // =======================================================
-  // 2. إدارة موردين التوريد عند الطلب (معزول عن جدول suppliers)
+  // 2. إدارة موردين التوريد عند الطلب (مع قابلية الربط بدفتر الموردين الرئيسي)
   // =======================================================
 
   Stream<List<OnDemandSupplierModel>> watchSuppliers({
@@ -110,6 +138,19 @@ class OnDemandCoreRepo {
     );
     await docRef.set(toSave.toJson(), SetOptions(merge: true));
     return docRef.id;
+  }
+
+  Future<void> linkSupplierToPartner({
+    required String supplierId,
+    required String linkedPartnerId,
+  }) async {
+    await _firestore
+        .collection(OnDemandCollections.suppliers)
+        .doc(supplierId)
+        .update({
+      'linkedPartnerId': linkedPartnerId.trim(),
+      'updatedAt': Timestamp.fromDate(DateTime.now()),
+    });
   }
 
   /// مفتاح الإيقاف الفوري للمورد (Kill Switch) + تحديث جميع عروضه في المنتجات تلقائياً

@@ -1,579 +1,1053 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:ecommerce_core_app/core/localization/locale_cubit.dart';
 import 'package:ecommerce_core_app/features/on_demand/core/on_demand_ui.dart';
+import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_config_model.dart';
 import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_ledger_model.dart';
 import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_runner_model.dart';
 import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_supplier_model.dart';
 import 'package:ecommerce_core_app/features/on_demand/logic/on_demand_cubit.dart';
 import 'package:ecommerce_core_app/features/on_demand/logic/on_demand_state.dart';
 
+class _MainPartnerOption {
+  final String id;
+  final String name;
+  final String phone;
+  final String sourceCollection;
+
+  const _MainPartnerOption({
+    required this.id,
+    required this.name,
+    required this.phone,
+    required this.sourceCollection,
+  });
+}
+
 class OnDemandSuppliersScreen extends StatefulWidget {
   const OnDemandSuppliersScreen({super.key});
 
   @override
-  State<OnDemandSuppliersScreen> createState() => _OnDemandSuppliersScreenState();
+  State<OnDemandSuppliersScreen> createState() =>
+      _OnDemandSuppliersScreenState();
 }
 
 class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
-  final TextEditingController _searchController = TextEditingController();
-  String _searchQuery = '';
-  bool _onlyActiveFilter = false;
-  int _lastHandledNonce = -1;
+final TextEditingController _searchController = TextEditingController();
+String _searchQuery = '';
+bool _onlyActiveFilter = false;
+int _lastHandledNonce = -1;
 
-  static final TextInputFormatter _decimalFormatter =
-  FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'));
+static final TextInputFormatter _decimalFormatter =
+FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'));
 
-  @override
-  void initState() {
-    super.initState();
-    _lastHandledNonce = context.read<OnDemandCubit>().state.feedbackNonce;
-  }
+@override
+void initState() {
+super.initState();
+_lastHandledNonce = context.read<OnDemandCubit>().state.feedbackNonce;
+}
 
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
+@override
+void dispose() {
+_searchController.dispose();
+super.dispose();
+}
 
-  String _cleanNum(double value) {
-    return odRoundMoney(value)
-        .toStringAsFixed(2)
-        .replaceAll(RegExp(r'\.00$'), '');
-  }
+String _cleanNum(double value) {
+return odRoundMoney(value)
+.toStringAsFixed(2)
+.replaceAll(RegExp(r'\.00$'), '');
+}
 
-  String _runnerSubtitle(OnDemandRunnerModel r, bool isArabic) {
-    final parts = <String>[
-      if (r.phone.isNotEmpty) r.phone,
-      if (r.assignedAreas.isNotEmpty) r.assignedAreas.join('، '),
-      isArabic
-          ? 'عهدة: ${context.fmtNum(_cleanNum(r.custodyBalance))} ج'
-          : 'Custody: ${r.custodyBalance} EGP',
-    ];
-    return parts.join(' • ');
-  }
+void _disposeControllersSafe(List<TextEditingController> ctrls) {
+WidgetsBinding.instance.addPostFrameCallback((_) {
+for (final c in ctrls) {
+c.dispose();
+}
+});
+}
 
-  /// نافذة إضافة أو تعديل مورد توريد عند الطلب (بدون أي Dropdowns)
-  Future<void> _openSupplierFormModal({OnDemandSupplierModel? existing}) async {
-    final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
-    final runners = cubit.state.runners
-        .where((r) => r.isActive && !r.isArchived)
-        .toList();
+String _runnerSubtitle(OnDemandRunnerModel r, bool isArabic) {
+final parts = <String>[
+if (r.phone.isNotEmpty) r.phone,
+if (r.assignedAreas.isNotEmpty) r.assignedAreas.join('، '),
+isArabic
+? 'عهدة: ${context.fmtNum(_cleanNum(r.custodyBalance))} ج'
+: 'Custody: ${r.custodyBalance} EGP',
+];
+return parts.join(' • ');
+}
 
-    final nameCtrl = TextEditingController(text: existing?.name ?? '');
-    final phoneCtrl = TextEditingController(text: existing?.phone ?? '');
-    final whatsappCtrl =
-    TextEditingController(text: existing?.whatsappNumber ?? '');
-    final pickupAreaCtrl = TextEditingController(text: existing?.pickupArea ?? '');
-    final addressCtrl = TextEditingController(text: existing?.address ?? '');
-    final tgChatCtrl =
-    TextEditingController(text: existing?.telegramChatId ?? '');
-    final tgChannelCtrl =
-    TextEditingController(text: existing?.telegramSourceChannelId ?? '');
-    final sheetUrlCtrl =
-    TextEditingController(text: existing?.googleSheetUrl ?? '');
-    final customPercentCtrl = TextEditingController(
-      text: existing?.customProfitPercent != null
-          ? _cleanNum(existing!.customProfitPercent!)
-          : '',
-    );
-    final customFloorCtrl = TextEditingController(
-      text: existing?.customMinProfitFloorEgp != null
-          ? _cleanNum(existing!.customMinProfitFloorEgp!)
-          : '',
-    );
-    final notesCtrl = TextEditingController(text: existing?.notes ?? '');
+/// جلب الموردين المسجلين في الدفتر الرئيسي (suppliers / partners) للربط المالي الموحد
+Future<List<_MainPartnerOption>> _loadMainPartnerOptions() async {
+final db = FirebaseFirestore.instance;
+final Map<String, _MainPartnerOption> merged = {};
 
-    CatalogSourceType sourceType =
-        existing?.catalogSourceType ?? CatalogSourceType.telegramForward;
-    SupplierContactChannel contactChannel =
-        existing?.contactChannel ?? SupplierContactChannel.both;
-    String selectedRunnerId = existing?.assignedRunnerId ?? '';
-    String selectedRunnerName = existing?.assignedRunnerName ?? '';
-    bool isActive = existing?.isActive ?? true;
-    bool autoSyncEnabled = existing?.autoSyncEnabled ?? true;
+try {
+final supSnap = await db.collection('suppliers').get();
+for (final doc in supSnap.docs) {
+final data = doc.data();
+final name = (data['name'] ?? data['companyName'] ?? '').toString().trim();
+if (name.isEmpty) continue;
+merged[doc.id] = _MainPartnerOption(
+id: doc.id,
+name: name,
+phone: (data['phone'] ?? '').toString().trim(),
+sourceCollection: 'suppliers',
+);
+}
+} catch (_) {}
 
-    await OnDemandUI.showDarkModal<void>(
-      context: context,
-      title: existing == null
-          ? (isArabic ? 'إضافة مورد توريد جديد' : 'Add On-Demand Supplier')
-          : (isArabic ? 'تعديل بيانات المورد' : 'Edit Supplier'),
-      maxHeightFactor: 0.92,
-      builder: (sheetCtx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  style: const TextStyle(
-                    fontFamily: OnDemandUI.fontFamily,
-                    color: Colors.white,
-                  ),
-                  decoration: OnDemandUI.fieldDecoration(
-                    isArabic ? 'اسم المورد *' : 'Supplier Name *',
-                    prefixIcon: Icons.storefront_rounded,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: phoneCtrl,
-                        keyboardType: TextInputType.phone,
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: Colors.white,
-                        ),
-                        decoration: OnDemandUI.fieldDecoration(
-                          isArabic ? 'رقم الهاتف' : 'Phone',
-                          prefixIcon: Icons.phone_rounded,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: whatsappCtrl,
-                        keyboardType: TextInputType.phone,
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: Colors.white,
-                        ),
-                        decoration: OnDemandUI.fieldDecoration(
-                          isArabic ? 'واتساب الحجز' : 'WhatsApp',
-                          prefixIcon: Icons.chat_rounded,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: pickupAreaCtrl,
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: Colors.white,
-                        ),
-                        decoration: OnDemandUI.fieldDecoration(
-                          isArabic ? 'منطقة الاستلام' : 'Pickup Area',
-                          prefixIcon: Icons.location_on_outlined,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: addressCtrl,
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: Colors.white,
-                        ),
-                        decoration: OnDemandUI.fieldDecoration(
-                          isArabic ? 'العنوان التفصيلي' : 'Address',
-                          prefixIcon: Icons.home_work_outlined,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
+try {
+final partnerSnap = await db.collection('partners').get();
+for (final doc in partnerSnap.docs) {
+if (merged.containsKey(doc.id)) continue;
+final data = doc.data();
+final name = (data['name'] ?? data['companyName'] ?? '').toString().trim();
+if (name.isEmpty) continue;
+merged[doc.id] = _MainPartnerOption(
+id: doc.id,
+name: name,
+phone: (data['phone'] ?? '').toString().trim(),
+sourceCollection: 'partners',
+);
+}
+} catch (_) {}
 
-                OnDemandUI.buildModalSelectorField(
-                  label: isArabic
-                      ? 'مصدر تحديث الكتالوج (أتمتة)'
-                      : 'Catalog Sync Source',
-                  valueText: sourceType.label(isArabic),
-                  icon: Icons.sync_alt_rounded,
-                  onTap: () async {
-                    final picked =
-                    await OnDemandUI.showOptionPickerModal<CatalogSourceType>(
-                      context: sheetCtx,
-                      title: isArabic
-                          ? 'اختر مصدر الكتالوج'
-                          : 'Select Catalog Source',
-                      selectedValue: sourceType,
-                      options: CatalogSourceType.values
-                          .map(
-                            (s) => OnDemandPickerOption(
-                          value: s,
-                          label: s.label(isArabic),
-                          icon: Icons.cloud_sync_rounded,
-                        ),
-                      )
-                          .toList(),
-                    );
-                    if (picked != null) {
-                      setModalState(() => sourceType = picked);
-                    }
-                  },
-                ),
-                const SizedBox(height: 10),
+final list = merged.values.toList()
+..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+return list;
+}
 
-                OnDemandUI.buildModalSelectorField(
-                  label: isArabic
-                      ? 'قناة تأكيد الأوردرات مع المورد'
-                      : 'Order Confirmation Channel',
-                  valueText: contactChannel.label(isArabic),
-                  icon: Icons.smart_toy_rounded,
-                  onTap: () async {
-                    final picked = await OnDemandUI.showOptionPickerModal<
-                        SupplierContactChannel>(
-                      context: sheetCtx,
-                      title: isArabic
-                          ? 'اختر قناة التأكيد'
-                          : 'Select Confirmation Channel',
-                      selectedValue: contactChannel,
-                      options: SupplierContactChannel.values
-                          .map(
-                            (c) => OnDemandPickerOption(
-                          value: c,
-                          label: c.label(isArabic),
-                          icon: Icons.bolt_rounded,
-                        ),
-                      )
-                          .toList(),
-                    );
-                    if (picked != null) {
-                      setModalState(() => contactChannel = picked);
-                    }
-                  },
-                ),
-                const SizedBox(height: 10),
+/// نافذة Modal لاختيار المورد الرئيسي المربوط محاسبياً (بدون Dropdowns)
+Future<String?> _openPartnerLinkPickerModal({
+required BuildContext parentCtx,
+required String currentLinkedId,
+required bool isArabic,
+}) async {
+final options = await _loadMainPartnerOptions();
+if (!parentCtx.mounted) return null;
 
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: tgChatCtrl,
-                        textDirection: TextDirection.ltr,
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: OnDemandUI.infoCyan,
-                          fontSize: 13,
-                        ),
-                        decoration: OnDemandUI.fieldDecoration(
-                          isArabic
-                              ? 'Telegram Chat ID (للبوت)'
-                              : 'Telegram Chat ID',
-                          prefixIcon: Icons.telegram,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: tgChannelCtrl,
-                        textDirection: TextDirection.ltr,
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: Colors.white,
-                          fontSize: 13,
-                        ),
-                        decoration: OnDemandUI.fieldDecoration(
-                          isArabic ? 'معرف القناة / الشات' : 'Channel ID',
-                          prefixIcon: Icons.tag_rounded,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
+return OnDemandUI.showDarkModal<String>(
+context: parentCtx,
+title: isArabic
+? 'ربط بدفتر الموردين الرئيسي'
+: 'Link to Main Supplier Ledger',
+maxHeightFactor: 0.72,
+builder: (modalCtx) {
+return Column(
+mainAxisSize: MainAxisSize.min,
+crossAxisAlignment: CrossAxisAlignment.stretch,
+children: [
+Text(
+isArabic
+? 'اربط مورد التوريد بسجله في دفتر الموردين الرئيسي لتوحيد الذمة المالية ومنع تكرار الحسابات.'
+: 'Link this on-demand supplier to their main supplier ledger to unify balances.',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white60,
+fontSize: 12,
+height: 1.45,
+),
+),
+const SizedBox(height: 12),
+InkWell(
+onTap: () => Navigator.of(modalCtx).pop(''),
+borderRadius: BorderRadius.circular(12),
+child: Container(
+margin: const EdgeInsets.only(bottom: 10),
+padding: const EdgeInsets.all(12),
+decoration: BoxDecoration(
+color: currentLinkedId.isEmpty
+? OnDemandUI.brandOrange.withValues(alpha: 0.14)
+: OnDemandUI.navyBg,
+borderRadius: BorderRadius.circular(12),
+border: Border.all(
+color: currentLinkedId.isEmpty
+? OnDemandUI.brandOrange
+: OnDemandUI.borderPetrol,
+),
+),
+child: Row(
+children: [
+Icon(
+Icons.link_off_rounded,
+color: currentLinkedId.isEmpty
+? OnDemandUI.brandOrange
+: Colors.white54,
+size: 20,
+),
+const SizedBox(width: 10),
+Expanded(
+child: Text(
+isArabic
+? 'بدون ربط (حساب توريد مستقل)'
+: 'Not linked (Standalone On-Demand account)',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontSize: 13,
+fontWeight: FontWeight.bold,
+),
+),
+),
+],
+),
+),
+),
+if (options.isEmpty)
+Padding(
+padding: const EdgeInsets.symmetric(vertical: 18),
+child: Text(
+isArabic
+? 'لا يوجد موردون مسجلون في دفتر الموردين الرئيسي حالياً.'
+: 'No main suppliers found in Firestore yet.',
+textAlign: TextAlign.center,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white54,
+fontSize: 12.5,
+),
+),
+)
+else
+...options.map((opt) {
+final isSelected = currentLinkedId == opt.id;
+return InkWell(
+onTap: () => Navigator.of(modalCtx).pop(opt.id),
+borderRadius: BorderRadius.circular(12),
+child: Container(
+margin: const EdgeInsets.only(bottom: 8),
+padding: const EdgeInsets.all(12),
+decoration: BoxDecoration(
+color: isSelected
+? OnDemandUI.successGreen.withValues(alpha: 0.14)
+: OnDemandUI.navyBg,
+borderRadius: BorderRadius.circular(12),
+border: Border.all(
+color: isSelected
+? OnDemandUI.successGreen
+: OnDemandUI.borderPetrol,
+),
+),
+child: Row(
+children: [
+Icon(
+isSelected
+? Icons.check_circle_rounded
+: Icons.store_mall_directory_rounded,
+color: isSelected
+? OnDemandUI.successGreen
+: OnDemandUI.brandOrange,
+size: 20,
+),
+const SizedBox(width: 10),
+Expanded(
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+Text(
+opt.name,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontSize: 13.5,
+fontWeight: FontWeight.bold,
+),
+),
+if (opt.phone.isNotEmpty)
+Text(
+opt.phone,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white60,
+fontSize: 11.5,
+),
+),
+],
+),
+),
+],
+),
+),
+);
+}),
+],
+);
+},
+);
+}
 
-                if (sourceType == CatalogSourceType.googleSheet ||
-                    sheetUrlCtrl.text.trim().isNotEmpty) ...[
-                  TextField(
-                    controller: sheetUrlCtrl,
-                    textDirection: TextDirection.ltr,
-                    style: const TextStyle(
-                      fontFamily: OnDemandUI.fontFamily,
-                      color: Colors.white,
-                      fontSize: 12.5,
-                    ),
-                    decoration: OnDemandUI.fieldDecoration(
-                      isArabic
-                          ? 'رابط ملف Google Sheet'
-                          : 'Google Sheet CSV/Published URL',
-                      prefixIcon: Icons.table_chart_rounded,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
+/// نافذة إضافة أو تعديل مورد توريد عند الطلب (بدون أي Dropdowns)
+Future<void> _openSupplierFormModal({OnDemandSupplierModel? existing}) async {
+final bool isArabic = context.isArabicRead;
+final cubit = context.read<OnDemandCubit>();
+final globalConfig = cubit.state.config;
+final runners = cubit.state.runners
+.where((r) => r.isActive && !r.isArchived)
+.toList();
 
-                OnDemandUI.buildModalSelectorField(
-                  label: isArabic
-                      ? 'مندوب التجميع الافتراضي للمورد'
-                      : 'Default Pickup Runner',
-                  valueText: selectedRunnerName.isNotEmpty
-                      ? selectedRunnerName
-                      : (isArabic ? 'غير محدد بعد' : 'Not assigned yet'),
-                  icon: Icons.delivery_dining_rounded,
-                  onTap: () async {
-                    final options = <OnDemandPickerOption<OnDemandRunnerModel?>>[
-                      OnDemandPickerOption<OnDemandRunnerModel?>(
-                        value: null,
-                        label: isArabic ? 'بدون مندوب ثابت' : 'No fixed runner',
-                        icon: Icons.remove_circle_outline_rounded,
-                      ),
-                      ...runners.map(
-                            (r) => OnDemandPickerOption<OnDemandRunnerModel?>(
-                          value: r,
-                          label: r.name,
-                          subtitle: _runnerSubtitle(r, isArabic),
-                          icon: Icons.person_pin_circle_rounded,
-                        ),
-                      ),
-                    ];
-                    final picked = await OnDemandUI.showOptionPickerModal<
-                        OnDemandRunnerModel?>(
-                      context: sheetCtx,
-                      title: isArabic
-                          ? 'اختر مندوب التجميع'
-                          : 'Select Pickup Runner',
-                      options: options,
-                    );
-                    if (picked != null ||
-                        options.any((o) => o.value == null && picked == null)) {
-                      setModalState(() {
-                        selectedRunnerId = picked?.id ?? '';
-                        selectedRunnerName = picked?.name ?? '';
-                      });
-                    }
-                  },
-                ),
-                const SizedBox(height: 10),
+final nameCtrl = TextEditingController(text: existing?.name ?? '');
+final phoneCtrl = TextEditingController(text: existing?.phone ?? '');
+final whatsappCtrl =
+TextEditingController(text: existing?.whatsappNumber ?? '');
+final pickupAreaCtrl =
+TextEditingController(text: existing?.pickupArea ?? '');
+final addressCtrl = TextEditingController(text: existing?.address ?? '');
+final tgChatCtrl =
+TextEditingController(text: existing?.telegramChatId ?? '');
+final tgChannelCtrl =
+TextEditingController(text: existing?.telegramSourceChannelId ?? '');
+final sheetUrlCtrl =
+TextEditingController(text: existing?.googleSheetUrl ?? '');
+final customPercentCtrl = TextEditingController(
+text: existing?.customProfitPercent != null
+? _cleanNum(existing!.customProfitPercent!)
+: '',
+);
+final customFloorCtrl = TextEditingController(
+text: existing?.customMinProfitFloorEgp != null
+? _cleanNum(existing!.customMinProfitFloorEgp!)
+: '',
+);
+final urgentThresholdCtrl = TextEditingController(
+text: existing?.urgentThresholdEgp != null
+? _cleanNum(existing!.urgentThresholdEgp!)
+: '',
+);
+final notesCtrl = TextEditingController(text: existing?.notes ?? '');
 
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: customPercentCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        inputFormatters: [_decimalFormatter],
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: OnDemandUI.brandOrange,
-                        ),
-                        decoration: OnDemandUI.fieldDecoration(
-                          isArabic
-                              ? 'نسبة ربح خاصة % (اختياري)'
-                              : 'Custom Profit %',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: customFloorCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        inputFormatters: [_decimalFormatter],
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: OnDemandUI.successGreen,
-                        ),
-                        decoration: OnDemandUI.fieldDecoration(
-                          isArabic
-                              ? 'حد أدنى خاص (ج) (اختياري)'
-                              : 'Custom Floor (EGP)',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
+CatalogSourceType sourceType =
+existing?.catalogSourceType ?? CatalogSourceType.telegramForward;
+SupplierContactChannel contactChannel =
+existing?.contactChannel ?? SupplierContactChannel.both;
+String selectedRunnerId = existing?.assignedRunnerId ?? '';
+String selectedRunnerName = existing?.assignedRunnerName ?? '';
+String linkedPartnerId = existing?.linkedPartnerId ?? '';
+bool useBatchInquiry = existing?.useBatchInquiry ?? true;
+List<String> batchSlots =
+List<String>.from(existing?.batchScheduleSlots ?? const []);
+bool isActive = existing?.isActive ?? true;
+bool autoSyncEnabled = existing?.autoSyncEnabled ?? true;
 
-                TextField(
-                  controller: notesCtrl,
-                  maxLines: 2,
-                  style: const TextStyle(
-                    fontFamily: OnDemandUI.fontFamily,
-                    color: Colors.white,
-                  ),
-                  decoration: OnDemandUI.fieldDecoration(
-                    isArabic
-                        ? 'ملاحظات المورد / مواعيد العمل'
-                        : 'Supplier Notes & Hours',
-                    prefixIcon: Icons.notes_rounded,
-                  ),
-                ),
-                const SizedBox(height: 10),
+await OnDemandUI.showDarkModal<void>(
+context: context,
+title: existing == null
+? (isArabic ? 'إضافة مورد توريد جديد' : 'Add On-Demand Supplier')
+: (isArabic ? 'تعديل بيانات المورد' : 'Edit Supplier'),
+maxHeightFactor: 0.92,
+builder: (sheetCtx) {
+return StatefulBuilder(
+builder: (ctx, setModalState) {
+final inheritedSlotsLabel = globalConfig.defaultBatchSlots
+.map((s) =>
+OnDemandConfigModel.formatSlot12Hour(s, isArabic: isArabic))
+.join(' • ');
 
-                Container(
-                  decoration: BoxDecoration(
-                    color: OnDemandUI.cardPetrol,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: OnDemandUI.borderPetrol),
-                  ),
-                  child: Column(
-                    children: [
-                      SwitchListTile(
-                        dense: true,
-                        title: Text(
-                          isArabic
-                              ? 'تفعيل المزامنة التلقائية مع البوت / الشيت'
-                              : 'Enable Auto-Sync via Bot / Sheet',
-                          style: const TextStyle(
-                            fontFamily: OnDemandUI.fontFamily,
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        value: autoSyncEnabled,
-                        activeThumbColor: OnDemandUI.brandOrange,
-                        activeTrackColor:
-                        OnDemandUI.brandOrange.withValues(alpha: 0.35),
-                        onChanged: (v) =>
-                            setModalState(() => autoSyncEnabled = v),
-                      ),
-                      const Divider(
-                        color: OnDemandUI.borderPetrol,
-                        height: 1,
-                      ),
-                      SwitchListTile(
-                        dense: true,
-                        title: Text(
-                          isArabic
-                              ? 'المورد نشط ومسموح له باستقبال الأوردرات'
-                              : 'Supplier Active (Kill Switch)',
-                          style: const TextStyle(
-                            fontFamily: OnDemandUI.fontFamily,
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        value: isActive,
-                        activeThumbColor: OnDemandUI.successGreen,
-                        activeTrackColor:
-                        OnDemandUI.successGreen.withValues(alpha: 0.35),
-                        onChanged: (v) => setModalState(() => isActive = v),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
+return Column(
+mainAxisSize: MainAxisSize.min,
+crossAxisAlignment: CrossAxisAlignment.stretch,
+children: [
+TextField(
+controller: nameCtrl,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic ? 'اسم المورد *' : 'Supplier Name *',
+prefixIcon: Icons.storefront_rounded,
+),
+),
+const SizedBox(height: 10),
+Row(
+children: [
+Expanded(
+child: TextField(
+controller: phoneCtrl,
+keyboardType: TextInputType.phone,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic ? 'رقم الهاتف' : 'Phone',
+prefixIcon: Icons.phone_rounded,
+),
+),
+),
+const SizedBox(width: 10),
+Expanded(
+child: TextField(
+controller: whatsappCtrl,
+keyboardType: TextInputType.phone,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic ? 'واتساب الحجز' : 'WhatsApp',
+prefixIcon: Icons.chat_rounded,
+),
+),
+),
+],
+),
+const SizedBox(height: 10),
+Row(
+children: [
+Expanded(
+child: TextField(
+controller: pickupAreaCtrl,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic ? 'منطقة الاستلام' : 'Pickup Area',
+prefixIcon: Icons.location_on_outlined,
+),
+),
+),
+const SizedBox(width: 10),
+Expanded(
+child: TextField(
+controller: addressCtrl,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic ? 'العنوان التفصيلي' : 'Address',
+prefixIcon: Icons.home_work_outlined,
+),
+),
+),
+],
+),
+const SizedBox(height: 12),
 
-                SizedBox(
-                  height: 48,
-                  child: ElevatedButton.icon(
-                    onPressed: () async {
-                      if (nameCtrl.text.trim().isEmpty) {
-                        await OnDemandUI.showStatusDialog(
-                          context: sheetCtx,
-                          title: isArabic ? 'تنبيه' : 'Notice',
-                          message: isArabic
-                              ? 'برجاء إدخال اسم المورد أولاً'
-                              : 'Please enter supplier name',
-                          isError: true,
-                        );
-                        return;
-                      }
+// ربط المورد بدفتر الموردين الرئيسي لتوحيد الذمة المالية
+OnDemandUI.buildModalSelectorField(
+label: isArabic
+? 'الربط بدفتر الموردين الرئيسي (توحيد الحساب)'
+: 'Main Supplier Ledger Link',
+valueText: linkedPartnerId.isNotEmpty
+? (isArabic
+? 'مربوط بنجاح ✅ ($linkedPartnerId)'
+: 'Linked ✅ ($linkedPartnerId)')
+: (isArabic
+? 'غير مربوط (حساب توريد مستقل)'
+: 'Not linked (Standalone)'),
+icon: Icons.account_balance_rounded,
+onTap: () async {
+final pickedId = await _openPartnerLinkPickerModal(
+parentCtx: sheetCtx,
+currentLinkedId: linkedPartnerId,
+isArabic: isArabic,
+);
+if (pickedId != null) {
+setModalState(() => linkedPartnerId = pickedId);
+}
+},
+),
+const SizedBox(height: 10),
 
-                      final double? customPct =
-                      customPercentCtrl.text.trim().isEmpty
-                          ? null
-                          : odParseDouble(customPercentCtrl.text);
-                      final double? customFlr =
-                      customFloorCtrl.text.trim().isEmpty
-                          ? null
-                          : odParseDouble(customFloorCtrl.text);
+OnDemandUI.buildModalSelectorField(
+label: isArabic
+? 'مصدر تحديث الكتالوج (أتمتة)'
+: 'Catalog Sync Source',
+valueText: sourceType.label(isArabic),
+icon: Icons.sync_alt_rounded,
+onTap: () async {
+final picked = await OnDemandUI
+.showOptionPickerModal<CatalogSourceType>(
+context: sheetCtx,
+title: isArabic
+? 'اختر مصدر الكتالوج'
+: 'Select Catalog Source',
+selectedValue: sourceType,
+options: CatalogSourceType.values
+.map(
+(s) => OnDemandPickerOption(
+value: s,
+label: s.label(isArabic),
+icon: Icons.cloud_sync_rounded,
+),
+)
+.toList(),
+);
+if (picked != null) {
+setModalState(() => sourceType = picked);
+}
+},
+),
+const SizedBox(height: 10),
 
-                      final now = DateTime.now();
-                      final model = OnDemandSupplierModel(
-                        id: existing?.id ?? '',
-                        name: nameCtrl.text.trim(),
-                        phone: phoneCtrl.text.trim(),
-                        whatsappNumber: whatsappCtrl.text.trim().isNotEmpty
-                            ? whatsappCtrl.text.trim()
-                            : phoneCtrl.text.trim(),
-                        pickupArea: pickupAreaCtrl.text.trim(),
-                        address: addressCtrl.text.trim(),
-                        notes: notesCtrl.text.trim(),
-                        catalogSourceType: sourceType,
-                        contactChannel: contactChannel,
-                        telegramChatId: tgChatCtrl.text.trim(),
-                        telegramSourceChannelId: tgChannelCtrl.text.trim(),
-                        googleSheetUrl: sheetUrlCtrl.text.trim(),
-                        autoSyncEnabled: autoSyncEnabled,
-                        lastSyncAt: existing?.lastSyncAt,
-                        lastMessageHash: existing?.lastMessageHash ?? '',
-                        assignedRunnerId: selectedRunnerId,
-                        assignedRunnerName: selectedRunnerName,
-                        customProfitPercent: customPct,
-                        customMinProfitFloorEgp: customFlr,
-                        totalOrdersAssigned:
-                        existing?.totalOrdersAssigned ?? 0,
-                        totalOrdersConfirmed:
-                        existing?.totalOrdersConfirmed ?? 0,
-                        totalOrdersRejected:
-                        existing?.totalOrdersRejected ?? 0,
-                        totalOrdersTimedOut:
-                        existing?.totalOrdersTimedOut ?? 0,
-                        pendingBalance: existing?.pendingBalance ?? 0.0,
-                        payableBalance: existing?.payableBalance ?? 0.0,
-                        totalPaidHistorically:
-                        existing?.totalPaidHistorically ?? 0.0,
-                        isActive: isActive,
-                        isArchived: existing?.isArchived ?? false,
-                        createdAt: existing?.createdAt ?? now,
-                        updatedAt: now,
-                      );
+OnDemandUI.buildModalSelectorField(
+label: isArabic
+? 'قناة تأكيد الأوردرات مع المورد'
+: 'Order Confirmation Channel',
+valueText: contactChannel.label(isArabic),
+icon: Icons.smart_toy_rounded,
+onTap: () async {
+final picked = await OnDemandUI
+.showOptionPickerModal<SupplierContactChannel>(
+context: sheetCtx,
+title: isArabic
+? 'اختر قناة التأكيد'
+: 'Select Confirmation Channel',
+selectedValue: contactChannel,
+options: SupplierContactChannel.values
+.map(
+(c) => OnDemandPickerOption(
+value: c,
+label: c.label(isArabic),
+icon: c == SupplierContactChannel.whatsappDirect
+? Icons.chat_rounded
+: Icons.bolt_rounded,
+),
+)
+.toList(),
+);
+if (picked != null) {
+setModalState(() => contactChannel = picked);
+}
+},
+),
+const SizedBox(height: 10),
 
-                      final ok = await cubit.saveSupplier(model);
-                      if (ok && sheetCtx.mounted) {
-                        Navigator.of(sheetCtx).pop();
-                      }
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: OnDemandUI.brandOrange,
-                      foregroundColor: OnDemandUI.navyBg,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    icon: const Icon(Icons.save_rounded),
-                    label: Text(
-                      isArabic ? 'حفظ بيانات المورد' : 'Save Supplier',
-                      style: const TextStyle(
-                        fontFamily: OnDemandUI.fontFamily,
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
+// قسم نظام الدفعات المجمّعة للمورد (بدون إزعاج)
+Container(
+padding: const EdgeInsets.all(12),
+decoration: BoxDecoration(
+color: OnDemandUI.cardPetrol,
+borderRadius: BorderRadius.circular(12),
+border: Border.all(
+color: useBatchInquiry
+? OnDemandUI.brandOrange.withValues(alpha: 0.65)
+: OnDemandUI.borderPetrol,
+),
+),
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.stretch,
+children: [
+SwitchListTile(
+contentPadding: EdgeInsets.zero,
+dense: true,
+title: Text(
+isArabic
+? 'تجميع الاستعلام في دفعات يومية (بدون إزعاج)'
+: 'Group Inquiries into Daily Batches',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontSize: 12.5,
+fontWeight: FontWeight.bold,
+),
+),
+subtitle: Text(
+useBatchInquiry
+? (isArabic
+? 'المواعيد الموروثة عند الترك فارغاً: $inheritedSlotsLabel'
+: 'Default slots if empty: $inheritedSlotsLabel')
+: (isArabic
+? 'إرسال فوري مع كل طلب بدون انتظار الدفعة'
+: 'Instant inquiry on every order'),
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white60,
+fontSize: 11,
+),
+),
+value: useBatchInquiry,
+activeThumbColor: OnDemandUI.brandOrange,
+activeTrackColor:
+OnDemandUI.brandOrange.withValues(alpha: 0.35),
+onChanged: (v) =>
+setModalState(() => useBatchInquiry = v),
+),
+if (useBatchInquiry) ...[
+const SizedBox(height: 8),
+Row(
+mainAxisAlignment: MainAxisAlignment.spaceBetween,
+children: [
+Text(
+isArabic
+? 'مواعيد خاصة لهذا المورد (اختياري):'
+: 'Custom Batch Slots (Optional):',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white70,
+fontSize: 11.5,
+fontWeight: FontWeight.bold,
+),
+),
+InkWell(
+onTap: () async {
+final picked = await showTimePicker(
+context: sheetCtx,
+initialTime:
+const TimeOfDay(hour: 13, minute: 0),
+);
+if (picked == null) return;
+final formatted =
+'${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
+if (!batchSlots.contains(formatted)) {
+setModalState(() {
+batchSlots.add(formatted);
+batchSlots.sort();
+});
+}
+},
+borderRadius: BorderRadius.circular(8),
+child: Container(
+padding: const EdgeInsets.symmetric(
+horizontal: 8,
+vertical: 4,
+),
+decoration: BoxDecoration(
+color: OnDemandUI.brandOrange
+.withValues(alpha: 0.16),
+borderRadius: BorderRadius.circular(8),
+border: Border.all(
+color: OnDemandUI.brandOrange,
+),
+),
+child: Row(
+mainAxisSize: MainAxisSize.min,
+children: [
+const Icon(
+Icons.add_alarm_rounded,
+size: 14,
+color: OnDemandUI.brandOrange,
+),
+const SizedBox(width: 4),
+Text(
+isArabic ? 'إضافة ميعاد' : 'Add Slot',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: OnDemandUI.brandOrange,
+fontSize: 11,
+fontWeight: FontWeight.bold,
+),
+),
+],
+),
+),
+),
+],
+),
+const SizedBox(height: 6),
+if (batchSlots.isEmpty)
+Text(
+isArabic
+? 'يستخدم المواعيد العامة للإعدادات تلقائياً ($inheritedSlotsLabel)'
+: 'Inheriting global slots ($inheritedSlotsLabel)',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: OnDemandUI.infoCyan,
+fontSize: 11,
+),
+)
+else
+Wrap(
+spacing: 6,
+runSpacing: 6,
+children: batchSlots.map((slot) {
+return Chip(
+backgroundColor: OnDemandUI.navyBg,
+side: const BorderSide(
+color: OnDemandUI.brandOrange,
+),
+label: Text(
+OnDemandConfigModel.formatSlot12Hour(
+slot,
+isArabic: isArabic,
+),
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontSize: 11.5,
+fontWeight: FontWeight.bold,
+),
+),
+deleteIcon: const Icon(
+Icons.close_rounded,
+size: 14,
+color: OnDemandUI.dangerRed,
+),
+onDeleted: () => setModalState(
+() => batchSlots.remove(slot),
+),
+);
+}).toList(),
+),
+const SizedBox(height: 10),
+TextField(
+controller: urgentThresholdCtrl,
+keyboardType: const TextInputType.numberWithOptions(
+decimal: true,
+),
+inputFormatters: [_decimalFormatter],
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: OnDemandUI.brandOrange,
+fontSize: 13,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic
+? 'حد الاستعلام الفوري الخاص (ج) — اتركه فارغاً للعام (${_cleanNum(globalConfig.urgentInquiryThresholdEgp)})'
+: 'Custom Urgent Limit (EGP) — Optional',
+prefixIcon: Icons.flash_on_rounded,
+),
+),
+],
+],
+),
+),
+const SizedBox(height: 10),
 
-    nameCtrl.dispose();
-    phoneCtrl.dispose();
-    whatsappCtrl.dispose();
-    pickupAreaCtrl.dispose();
-    addressCtrl.dispose();
-    tgChatCtrl.dispose();
-    tgChannelCtrl.dispose();
-    sheetUrlCtrl.dispose();
-    customPercentCtrl.dispose();
-    customFloorCtrl.dispose();
-    notesCtrl.dispose();
-  }
+if (contactChannel != SupplierContactChannel.whatsappDirect) ...[
+Row(
+children: [
+Expanded(
+child: TextField(
+controller: tgChatCtrl,
+textDirection: TextDirection.ltr,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: OnDemandUI.infoCyan,
+fontSize: 13,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic
+? 'Telegram Chat ID (للبوت)'
+: 'Telegram Chat ID',
+prefixIcon: Icons.telegram,
+),
+),
+),
+const SizedBox(width: 10),
+Expanded(
+child: TextField(
+controller: tgChannelCtrl,
+textDirection: TextDirection.ltr,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontSize: 13,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic ? 'معرف القناة / الشات' : 'Channel ID',
+prefixIcon: Icons.tag_rounded,
+),
+),
+),
+],
+),
+const SizedBox(height: 10),
+],
+
+if (sourceType == CatalogSourceType.googleSheet ||
+sheetUrlCtrl.text.trim().isNotEmpty) ...[
+TextField(
+controller: sheetUrlCtrl,
+textDirection: TextDirection.ltr,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontSize: 12.5,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic
+? 'رابط ملف Google Sheet'
+: 'Google Sheet CSV/Published URL',
+prefixIcon: Icons.table_chart_rounded,
+),
+),
+const SizedBox(height: 10),
+],
+
+OnDemandUI.buildModalSelectorField(
+label: isArabic
+? 'مندوب التجميع الافتراضي للمورد'
+: 'Default Pickup Runner',
+valueText: selectedRunnerName.isNotEmpty
+? selectedRunnerName
+: (isArabic ? 'غير محدد بعد' : 'Not assigned yet'),
+icon: Icons.delivery_dining_rounded,
+onTap: () async {
+final options = <OnDemandPickerOption<OnDemandRunnerModel?>>[
+OnDemandPickerOption<OnDemandRunnerModel?>(
+value: null,
+label: isArabic ? 'بدون مندوب ثابت' : 'No fixed runner',
+icon: Icons.remove_circle_outline_rounded,
+),
+...runners.map(
+(r) => OnDemandPickerOption<OnDemandRunnerModel?>(
+value: r,
+label: r.name,
+subtitle: _runnerSubtitle(r, isArabic),
+icon: Icons.person_pin_circle_rounded,
+),
+),
+];
+final picked = await OnDemandUI
+.showOptionPickerModal<OnDemandRunnerModel?>(
+context: sheetCtx,
+title: isArabic
+? 'اختر مندوب التجميع'
+: 'Select Pickup Runner',
+options: options,
+);
+if (picked != null ||
+options.any((o) => o.value == null && picked == null)) {
+setModalState(() {
+selectedRunnerId = picked?.id ?? '';
+selectedRunnerName = picked?.name ?? '';
+});
+}
+},
+),
+const SizedBox(height: 10),
+
+Row(
+children: [
+Expanded(
+child: TextField(
+controller: customPercentCtrl,
+keyboardType: const TextInputType.numberWithOptions(
+decimal: true,
+),
+inputFormatters: [_decimalFormatter],
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: OnDemandUI.brandOrange,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic
+? 'نسبة ربح خاصة % (اختياري)'
+: 'Custom Profit %',
+),
+),
+),
+const SizedBox(width: 10),
+Expanded(
+child: TextField(
+controller: customFloorCtrl,
+keyboardType: const TextInputType.numberWithOptions(
+decimal: true,
+),
+inputFormatters: [_decimalFormatter],
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: OnDemandUI.successGreen,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic
+? 'حد أدنى خاص (ج) (اختياري)'
+: 'Custom Floor (EGP)',
+),
+),
+),
+],
+),
+const SizedBox(height: 10),
+
+TextField(
+controller: notesCtrl,
+maxLines: 2,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic
+? 'ملاحظات المورد / مواعيد العمل'
+: 'Supplier Notes & Hours',
+prefixIcon: Icons.notes_rounded,
+),
+),
+const SizedBox(height: 10),
+
+Container(
+decoration: BoxDecoration(
+color: OnDemandUI.cardPetrol,
+borderRadius: BorderRadius.circular(12),
+border: Border.all(color: OnDemandUI.borderPetrol),
+),
+child: Column(
+children: [
+SwitchListTile(
+dense: true,
+title: Text(
+isArabic
+? 'تفعيل المزامنة التلقائية مع البوت / الشيت'
+: 'Enable Auto-Sync via Bot / Sheet',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontSize: 13,
+fontWeight: FontWeight.bold,
+),
+),
+value: autoSyncEnabled,
+activeThumbColor: OnDemandUI.brandOrange,
+activeTrackColor:
+OnDemandUI.brandOrange.withValues(alpha: 0.35),
+onChanged: (v) =>
+setModalState(() => autoSyncEnabled = v),
+),
+const Divider(
+color: OnDemandUI.borderPetrol,
+height: 1,
+),
+SwitchListTile(
+dense: true,
+title: Text(
+isArabic
+? 'المورد نشط ومسموح له باستقبال الأوردرات'
+: 'Supplier Active (Kill Switch)',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontSize: 13,
+fontWeight: FontWeight.bold,
+),
+),
+value: isActive,
+activeThumbColor: OnDemandUI.successGreen,
+activeTrackColor:
+OnDemandUI.successGreen.withValues(alpha: 0.35),
+onChanged: (v) => setModalState(() => isActive = v),
+),
+],
+),
+),
+const SizedBox(height: 16),
+
+SizedBox(
+height: 48,
+child: ElevatedButton.icon(
+onPressed: () async {
+if (nameCtrl.text.trim().isEmpty) {
+await OnDemandUI.showStatusDialog(
+context: sheetCtx,
+title: isArabic ? 'تنبيه' : 'Notice',
+message: isArabic
+? 'برجاء إدخال اسم المورد أولاً'
+: 'Please enter supplier name',
+isError: true,
+);
+return;
+}
+
+final double? customPct =
+customPercentCtrl.text.trim().isEmpty
+? null
+: odParseDouble(customPercentCtrl.text);
+final double? customFlr =
+customFloorCtrl.text.trim().isEmpty
+? null
+: odParseDouble(customFloorCtrl.text);
+final double? customUrgent =
+urgentThresholdCtrl.text.trim().isEmpty
+? null
+: odParseDouble(urgentThresholdCtrl.text);
+
+final now = DateTime.now();
+final model = OnDemandSupplierModel(
+id: existing?.id ?? '',
+name: nameCtrl.text.trim(),
+phone: phoneCtrl.text.trim(),
+whatsappNumber: whatsappCtrl.text.trim().isNotEmpty
+? whatsappCtrl.text.trim()
+: phoneCtrl.text.trim(),
+pickupArea: pickupAreaCtrl.text.trim(),
+address: addressCtrl.text.trim(),
+notes: notesCtrl.text.trim(),
+linkedPartnerId: linkedPartnerId,
+useBatchInquiry: useBatchInquiry,
+batchScheduleSlots: batchSlots,
+urgentThresholdEgp: customUrgent,
+catalogSourceType: sourceType,
+contactChannel: contactChannel,
+telegramChatId: tgChatCtrl.text.trim(),
+telegramSourceChannelId: tgChannelCtrl.text.trim(),
+googleSheetUrl: sheetUrlCtrl.text.trim(),
+autoSyncEnabled: autoSyncEnabled,
+lastSyncAt: existing?.lastSyncAt,
+lastMessageHash: existing?.lastMessageHash ?? '',
+assignedRunnerId: selectedRunnerId,
+assignedRunnerName: selectedRunnerName,
+customProfitPercent: customPct,
+customMinProfitFloorEgp: customFlr,
+totalOrdersAssigned:
+existing?.totalOrdersAssigned ?? 0,
+totalOrdersConfirmed:
+existing?.totalOrdersConfirmed ?? 0,
+totalOrdersRejected:
+existing?.totalOrdersRejected ?? 0,
+totalOrdersTimedOut:
+existing?.totalOrdersTimedOut ?? 0,
+pendingBalance: existing?.pendingBalance ?? 0.0,
+payableBalance: existing?.payableBalance ?? 0.0,
+totalPaidHistorically:
+existing?.totalPaidHistorically ?? 0.0,
+isActive: isActive,
+isArchived: existing?.isArchived ?? false,
+createdAt: existing?.createdAt ?? now,
+updatedAt: now,
+);
+
+final ok = await cubit.saveSupplier(model);
+if (ok && sheetCtx.mounted) {
+Navigator.of(sheetCtx).pop();
+}
+},
+style: ElevatedButton.styleFrom(
+backgroundColor: OnDemandUI.brandOrange,
+foregroundColor: OnDemandUI.navyBg,
+shape: RoundedRectangleBorder(
+borderRadius: BorderRadius.circular(12),
+),
+),
+icon: const Icon(Icons.save_rounded),
+label: Text(
+isArabic ? 'حفظ بيانات المورد' : 'Save Supplier',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+fontSize: 15,
+fontWeight: FontWeight.bold,
+),
+),
+),
+),
+],
+);
+},
+);
+},
+);
+
+_disposeControllersSafe([
+nameCtrl,
+phoneCtrl,
+whatsappCtrl,
+pickupAreaCtrl,
+addressCtrl,
+tgChatCtrl,
+tgChannelCtrl,
+sheetUrlCtrl,
+customPercentCtrl,
+customFloorCtrl,
+urgentThresholdCtrl,
+notesCtrl,
+]);
+}
+// ================== بداية الجزء الثاني (2 من 2) ==================
 
   /// نافذة تسوية / سداد رصيد مورد بقيد محاسبي مقاوم للتكرار
   Future<void> _openSettlementModal(OnDemandSupplierModel supplier) async {
@@ -672,7 +1146,8 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
                       'Bank Transfer',
                       'E-Wallet',
                     ];
-                    final picked = await OnDemandUI.showOptionPickerModal<String>(
+                    final picked =
+                    await OnDemandUI.showOptionPickerModal<String>(
                       context: sheetCtx,
                       title: isArabic ? 'اختر طريقة السداد' : 'Payment Method',
                       selectedValue: paymentMethod,
@@ -794,8 +1269,7 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
       },
     );
 
-    amountCtrl.dispose();
-    notesCtrl.dispose();
+    _disposeControllersSafe([amountCtrl, notesCtrl]);
   }
 
   /// نافذة كشف حساب المورد من الدفتر المحاسبي المستقل مع فلتر تاريخ (يوم/شهر/سنة)
@@ -1313,7 +1787,12 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
                     itemCount: filtered.length,
                     itemBuilder: (context, index) {
                       final sup = filtered[index];
-                      return _buildSupplierCard(context, sup, state.isBusy);
+                      return _buildSupplierCard(
+                        context,
+                        sup,
+                        state.isBusy,
+                        state.config,
+                      );
                     },
                   ),
                 ),
@@ -1342,9 +1821,14 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
       BuildContext context,
       OnDemandSupplierModel sup,
       bool isBusy,
+      OnDemandConfigModel config,
       ) {
     final bool isArabic = context.isArabicRead;
     final cubit = context.read<OnDemandCubit>();
+    final effectiveSlots = sup.effectiveBatchSlots(config.defaultBatchSlots);
+    final slotsText = effectiveSlots
+        .map((s) => OnDemandConfigModel.formatSlot12Hour(s, isArabic: isArabic))
+        .join(' • ');
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -1446,10 +1930,30 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
                     ? OnDemandUI.successGreen
                     : OnDemandUI.dangerRed,
               ),
-              if (sup.telegramChatId.isNotEmpty)
+              if (sup.useBatchInquiry && slotsText.isNotEmpty)
+                _statusChip(
+                  text: isArabic ? 'دفعات: $slotsText' : 'Batches: $slotsText',
+                  color: OnDemandUI.brandOrange,
+                )
+              else
+                _statusChip(
+                  text: isArabic ? 'استعلام فوري' : 'Instant Inquiry',
+                  color: OnDemandUI.warningAmber,
+                ),
+              if (sup.contactChannel == SupplierContactChannel.whatsappDirect)
+                _statusChip(
+                  text: isArabic ? 'واتساب مباشر' : 'Direct WhatsApp',
+                  color: OnDemandUI.successGreen,
+                )
+              else if (sup.telegramChatId.isNotEmpty)
                 _statusChip(
                   text: isArabic ? 'مربوط ببوت تيليجرام' : 'Telegram Linked',
                   color: OnDemandUI.infoCyan,
+                ),
+              if (sup.linkedPartnerId.isNotEmpty)
+                _statusChip(
+                  text: isArabic ? 'مربوط بدفتر الموردين' : 'Ledger Linked',
+                  color: OnDemandUI.successGreen,
                 ),
               if (sup.googleSheetUrl.isNotEmpty)
                 _statusChip(

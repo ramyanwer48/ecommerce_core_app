@@ -1457,7 +1457,6 @@ class _OnDemandProductsScreenState extends State<OnDemandProductsScreen> {
           ),
           const SizedBox(height: 10),
 
-          // صف السعر وأفضل مورد (محمي تماماً ضد Overflow مهما طال اسم المورد أو السعر)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
@@ -1516,7 +1515,6 @@ class _OnDemandProductsScreenState extends State<OnDemandProductsScreen> {
           ],
           const SizedBox(height: 10),
 
-          // صف الأزرار السفلية (بدون التفاف النص على سطرين وبألوان الهوية فقط)
           Row(
             children: [
               Expanded(

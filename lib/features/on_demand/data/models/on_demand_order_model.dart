@@ -3,6 +3,7 @@ import 'package:equatable/equatable.dart';
 import 'package:ecommerce_core_app/features/on_demand/core/on_demand_ui.dart';
 
 enum OnDemandOrderStatus {
+  pending, // في طابور دفعة المورد القادمة (مسموح بها في firestore.rules)
   awaitingSupplier,
   supplierConfirmed,
   escalatedToBackup,
@@ -17,6 +18,8 @@ enum OnDemandOrderStatus {
 
   static OnDemandOrderStatus fromString(String? raw) {
     switch ((raw ?? '').trim()) {
+      case 'pending':
+        return OnDemandOrderStatus.pending;
       case 'supplierConfirmed':
         return OnDemandOrderStatus.supplierConfirmed;
       case 'escalatedToBackup':
@@ -45,16 +48,22 @@ enum OnDemandOrderStatus {
   /// نص الحالة الداخلي للأدمن والمناديب
   String adminLabel(bool isArabic) {
     switch (this) {
+      case OnDemandOrderStatus.pending:
+        return isArabic
+            ? 'في طابور دفعة المورد'
+            : 'Queued for Supplier Batch';
       case OnDemandOrderStatus.awaitingSupplier:
-        return isArabic ? 'بانتظار تأكيد المورد' : 'Awaiting Supplier';
+        return isArabic ? 'بانتظار رد المورد' : 'Awaiting Supplier';
       case OnDemandOrderStatus.supplierConfirmed:
-        return isArabic ? 'تم الحجز عند المورد' : 'Supplier Confirmed';
+        return isArabic
+            ? 'أكد المورد — بانتظار تأكيد العميل'
+            : 'Supplier Confirmed — Awaiting Client';
       case OnDemandOrderStatus.escalatedToBackup:
         return isArabic ? 'تم التصعيد لمورد بديل' : 'Escalated to Backup';
       case OnDemandOrderStatus.rescueNeeded:
-        return isArabic ? 'يحتاج بديل ذكي' : 'Smart Rescue Needed';
+        return isArabic ? 'يحتاج قرار / بديل ذكي' : 'Smart Rescue Needed';
       case OnDemandOrderStatus.runnerAssigned:
-        return isArabic ? 'مُسنَد لمندوب التجميع' : 'Runner Assigned';
+        return isArabic ? 'مؤكد — مُسنَد لمندوب التجميع' : 'Runner Assigned';
       case OnDemandOrderStatus.pickedUpFromSupplier:
         return isArabic ? 'تم الاستلام من المورد' : 'Picked Up';
       case OnDemandOrderStatus.qcVerified:
@@ -70,21 +79,28 @@ enum OnDemandOrderStatus {
     }
   }
 
-  /// نص الحالة الاحترافي الذي يراه العميل (التأكيد على مرحلتين لحماية المصداقية)
+  /// نص الحالة الاحترافي الذي يراه العميل (لغة المصداقية والشفافية)
   String customerLabel(bool isArabic) {
     switch (this) {
+      case OnDemandOrderStatus.pending:
+        return isArabic
+            ? 'تم استلام طلبك — في انتظار أقرب جولة تأكيد يومية'
+            : 'Order received — queued for next daily check';
       case OnDemandOrderStatus.awaitingSupplier:
       case OnDemandOrderStatus.escalatedToBackup:
       case OnDemandOrderStatus.rescueNeeded:
         return isArabic
-            ? 'تم استلام طلبك — جاري المراجعة والتأكيد من المستودع'
-            : 'Order received — verifying warehouse availability';
+            ? 'جاري تأكيد التوفر والسعر النهائي — سنتواصل معك عبر واتساب'
+            : 'Verifying availability & final price — WhatsApp confirmation soon';
       case OnDemandOrderStatus.supplierConfirmed:
+        return isArabic
+            ? 'تم تأكيد التوفر — بانتظار موافقتك النهائية عبر واتساب'
+            : 'Availability confirmed — awaiting your WhatsApp confirmation';
       case OnDemandOrderStatus.runnerAssigned:
       case OnDemandOrderStatus.pickedUpFromSupplier:
       case OnDemandOrderStatus.qcVerified:
         return isArabic
-            ? 'تم تأكيد طلبك وجاري الفحص والتغليف'
+            ? 'تم تأكيد طلبك وجاري الفحص والتغليف للشحن'
             : 'Order confirmed — quality check & packaging';
       case OnDemandOrderStatus.shipped:
         return isArabic
@@ -111,7 +127,7 @@ class OnDemandOrderItemModel extends Equatable {
   final double unitSellingPrice;
   final double unitWholesaleCost;
 
-  /// السعر الفعلي لو عدله المورد وقت التأكيد داخل الرابط السحري أو البوت
+  /// السعر الفعلي لو عدله المورد وقت التأكيد
   final double? actualUnitWholesaleCost;
 
   final String supplierId;
@@ -269,6 +285,15 @@ class OnDemandOrderModel extends Equatable {
   final OnDemandOrderStatus status;
   final bool isConsignmentInstant;
 
+  /// نظام الدفعات المجمعة للموردين (batch | urgent | consignment)
+  final String inquiryMode;
+  final String batchId;
+  final String scheduledBatchSlot;
+
+  /// خيار تجميع أو فصل الشحن في السلة المختلطة
+  final bool combineWithStockShipment;
+  final double extraSplitShippingFee;
+
   /// الحساب المالي المقفول للأوردر (دقة 100%)
   final double subtotalSelling;
   final double discountAmount;
@@ -278,12 +303,22 @@ class OnDemandOrderModel extends Equatable {
   final double shippingExpense;
   final double otherExpenses;
 
+  /// تأكيد العميل والعربون الذكي (مبالغ مقدمة — التزام حتى التنفيذ)
+  final bool customerConfirmed;
+  final DateTime? customerConfirmedAt;
+  final double depositRequiredAmount;
+  final double depositPaidAmount;
+  final String depositReceiptUrl;
+  final String depositReference;
+  final bool depositVerified;
+
   /// بيانات المورد النشط والرابط السحري ومؤقت التصعيد SLA
   final String activeSupplierId;
   final String activeSupplierName;
   final String magicLinkToken;
   final DateTime? slaExpiresAt;
   final int escalationCount;
+  final String supplierChangeReason;
 
   /// بيانات مندوب التجميع والتغليف وبوابة التوثيق الإجبارية QC
   final String assignedRunnerId;
@@ -292,11 +327,15 @@ class OnDemandOrderModel extends Equatable {
   final String qcPhotoUrl;
   final DateTime? qcPhotoCapturedAt;
 
-  /// بيانات شركة الشحن
+  /// بيانات شركة الشحن وحالة Outbox للبوليصة
   final String waybillNumber;
   final String shippingCompanyName;
+  final String waybillOutboxStatus; // none | pending | processing | success | failed
 
-  /// أعلام منع التكرار المحاسبي (Idempotency Guards)
+  /// أعلام منع التكرار المحاسبي (Idempotency Guards) + لقطة مالية مقفولة
+  final String executionIdempotencyKey;
+  final bool executionLocked;
+  final Map<String, dynamic> financialSnapshot;
   final bool supplierPendingPosted;
   final bool supplierPayableReleased;
   final bool runnerFeePosted;
@@ -321,8 +360,13 @@ class OnDemandOrderModel extends Equatable {
     this.shippingAddress = const {},
     this.paymentMethod = 'Cash on Delivery',
     required this.items,
-    this.status = OnDemandOrderStatus.awaitingSupplier,
+    this.status = OnDemandOrderStatus.pending,
     this.isConsignmentInstant = false,
+    this.inquiryMode = 'batch',
+    this.batchId = '',
+    this.scheduledBatchSlot = '',
+    this.combineWithStockShipment = true,
+    this.extraSplitShippingFee = 0.0,
     required this.subtotalSelling,
     this.discountAmount = 0.0,
     required this.totalSellingAmount,
@@ -330,11 +374,19 @@ class OnDemandOrderModel extends Equatable {
     this.runnerExpense = 0.0,
     this.shippingExpense = 0.0,
     this.otherExpenses = 0.0,
+    this.customerConfirmed = false,
+    this.customerConfirmedAt,
+    this.depositRequiredAmount = 0.0,
+    this.depositPaidAmount = 0.0,
+    this.depositReceiptUrl = '',
+    this.depositReference = '',
+    this.depositVerified = false,
     this.activeSupplierId = '',
     this.activeSupplierName = '',
     this.magicLinkToken = '',
     this.slaExpiresAt,
     this.escalationCount = 0,
+    this.supplierChangeReason = '',
     this.assignedRunnerId = '',
     this.assignedRunnerName = '',
     this.runnerPaidSupplierCash = false,
@@ -342,6 +394,10 @@ class OnDemandOrderModel extends Equatable {
     this.qcPhotoCapturedAt,
     this.waybillNumber = '',
     this.shippingCompanyName = '',
+    this.waybillOutboxStatus = 'none',
+    this.executionIdempotencyKey = '',
+    this.executionLocked = false,
+    this.financialSnapshot = const {},
     this.supplierPendingPosted = false,
     this.supplierPayableReleased = false,
     this.runnerFeePosted = false,
@@ -362,8 +418,32 @@ class OnDemandOrderModel extends Equatable {
         otherExpenses,
   );
 
+  /// المتبقي للتحصيل عند الاستلام بعد خصم العربون المدفوع والموثق
+  double get remainingCodAmount => odRoundMoney(
+    (totalSellingAmount - (depositVerified ? depositPaidAmount : 0.0))
+        .clamp(0.0, double.infinity)
+        .toDouble(),
+  );
+
   /// كود الأوردر المنسق (OD-1001)
   String get displayCode => 'OD-$orderNumber';
+
+  /// هل الأوردر منتظر في طابور دفعة المورد القادمة؟
+  bool get isQueuedForBatch => status == OnDemandOrderStatus.pending;
+
+  /// هل أكد المورد وما زال الأوردر بانتظار موافقة العميل قبل التنفيذ المالي؟
+  bool get isWaitingCustomerConfirmation =>
+      status == OnDemandOrderStatus.supplierConfirmed && !customerConfirmed;
+
+  /// هل يتطلب عربوناً لم يُوثّق بعد قبل التنفيذ؟
+  bool get needsDepositBeforeExecution =>
+      depositRequiredAmount > 0 && !depositVerified;
+
+  /// هل الأوردر جاهز لضغطة «العميل أكد — تنفيذ»؟
+  bool get isReadyForExecution =>
+      status == OnDemandOrderStatus.supplierConfirmed &&
+          !needsDepositBeforeExecution &&
+          !executionLocked;
 
   /// هل انتهت مهلة رد المورد SLA ويستحق التصعيد التلقائي؟
   bool get isSlaExpired {
@@ -397,6 +477,10 @@ class OnDemandOrderModel extends Equatable {
         ? Map<String, dynamic>.from(json['shippingAddress'] as Map)
         : const {};
 
+    final Map<String, dynamic> parsedSnapshot = json['financialSnapshot'] is Map
+        ? Map<String, dynamic>.from(json['financialSnapshot'] as Map)
+        : const {};
+
     return OnDemandOrderModel(
       id: documentId.isNotEmpty ? documentId : (json['id'] ?? '').toString(),
       orderNumber: odParseInt(json['orderNumber'], defaultValue: 1000),
@@ -412,6 +496,13 @@ class OnDemandOrderModel extends Equatable {
       status: OnDemandOrderStatus.fromString(json['status']?.toString()),
       isConsignmentInstant:
       odParseBool(json['isConsignmentInstant'], defaultValue: false),
+      inquiryMode: (json['inquiryMode'] ?? 'batch').toString().trim(),
+      batchId: (json['batchId'] ?? '').toString().trim(),
+      scheduledBatchSlot:
+      (json['scheduledBatchSlot'] ?? '').toString().trim(),
+      combineWithStockShipment:
+      odParseBool(json['combineWithStockShipment'], defaultValue: true),
+      extraSplitShippingFee: odParseDouble(json['extraSplitShippingFee']),
       subtotalSelling: odParseDouble(json['subtotalSelling']),
       discountAmount: odParseDouble(json['discountAmount']),
       totalSellingAmount: odParseDouble(json['totalSellingAmount']),
@@ -419,11 +510,22 @@ class OnDemandOrderModel extends Equatable {
       runnerExpense: odParseDouble(json['runnerExpense']),
       shippingExpense: odParseDouble(json['shippingExpense']),
       otherExpenses: odParseDouble(json['otherExpenses']),
+      customerConfirmed:
+      odParseBool(json['customerConfirmed'], defaultValue: false),
+      customerConfirmedAt: odParseNullableDate(json['customerConfirmedAt']),
+      depositRequiredAmount: odParseDouble(json['depositRequiredAmount']),
+      depositPaidAmount: odParseDouble(json['depositPaidAmount']),
+      depositReceiptUrl: (json['depositReceiptUrl'] ?? '').toString().trim(),
+      depositReference: (json['depositReference'] ?? '').toString().trim(),
+      depositVerified:
+      odParseBool(json['depositVerified'], defaultValue: false),
       activeSupplierId: (json['activeSupplierId'] ?? '').toString().trim(),
       activeSupplierName: (json['activeSupplierName'] ?? '').toString().trim(),
       magicLinkToken: (json['magicLinkToken'] ?? '').toString().trim(),
       slaExpiresAt: odParseNullableDate(json['slaExpiresAt']),
       escalationCount: odParseInt(json['escalationCount']),
+      supplierChangeReason:
+      (json['supplierChangeReason'] ?? '').toString().trim(),
       assignedRunnerId: (json['assignedRunnerId'] ?? '').toString().trim(),
       assignedRunnerName: (json['assignedRunnerName'] ?? '').toString().trim(),
       runnerPaidSupplierCash:
@@ -433,6 +535,13 @@ class OnDemandOrderModel extends Equatable {
       waybillNumber: (json['waybillNumber'] ?? '').toString().trim(),
       shippingCompanyName:
       (json['shippingCompanyName'] ?? '').toString().trim(),
+      waybillOutboxStatus:
+      (json['waybillOutboxStatus'] ?? 'none').toString().trim(),
+      executionIdempotencyKey:
+      (json['executionIdempotencyKey'] ?? '').toString().trim(),
+      executionLocked:
+      odParseBool(json['executionLocked'], defaultValue: false),
+      financialSnapshot: parsedSnapshot,
       supplierPendingPosted:
       odParseBool(json['supplierPendingPosted'], defaultValue: false),
       supplierPayableReleased:
@@ -464,6 +573,11 @@ class OnDemandOrderModel extends Equatable {
       'items': items.map((i) => i.toJson()).toList(),
       'status': status.name,
       'isConsignmentInstant': isConsignmentInstant,
+      'inquiryMode': inquiryMode,
+      'batchId': batchId,
+      'scheduledBatchSlot': scheduledBatchSlot,
+      'combineWithStockShipment': combineWithStockShipment,
+      'extraSplitShippingFee': odRoundMoney(extraSplitShippingFee),
       'subtotalSelling': odRoundMoney(subtotalSelling),
       'discountAmount': odRoundMoney(discountAmount),
       'totalSellingAmount': odRoundMoney(totalSellingAmount),
@@ -472,12 +586,22 @@ class OnDemandOrderModel extends Equatable {
       'shippingExpense': odRoundMoney(shippingExpense),
       'otherExpenses': odRoundMoney(otherExpenses),
       'netProfit': netProfit,
+      'customerConfirmed': customerConfirmed,
+      'customerConfirmedAt': customerConfirmedAt == null
+          ? null
+          : Timestamp.fromDate(customerConfirmedAt!),
+      'depositRequiredAmount': odRoundMoney(depositRequiredAmount),
+      'depositPaidAmount': odRoundMoney(depositPaidAmount),
+      'depositReceiptUrl': depositReceiptUrl,
+      'depositReference': depositReference,
+      'depositVerified': depositVerified,
       'activeSupplierId': activeSupplierId,
       'activeSupplierName': activeSupplierName,
       'magicLinkToken': magicLinkToken,
       'slaExpiresAt':
       slaExpiresAt == null ? null : Timestamp.fromDate(slaExpiresAt!),
       'escalationCount': escalationCount,
+      'supplierChangeReason': supplierChangeReason,
       'assignedRunnerId': assignedRunnerId,
       'assignedRunnerName': assignedRunnerName,
       'runnerPaidSupplierCash': runnerPaidSupplierCash,
@@ -487,6 +611,10 @@ class OnDemandOrderModel extends Equatable {
           : Timestamp.fromDate(qcPhotoCapturedAt!),
       'waybillNumber': waybillNumber,
       'shippingCompanyName': shippingCompanyName,
+      'waybillOutboxStatus': waybillOutboxStatus,
+      'executionIdempotencyKey': executionIdempotencyKey,
+      'executionLocked': executionLocked,
+      'financialSnapshot': financialSnapshot,
       'supplierPendingPosted': supplierPendingPosted,
       'supplierPayableReleased': supplierPayableReleased,
       'runnerFeePosted': runnerFeePosted,
@@ -513,6 +641,11 @@ class OnDemandOrderModel extends Equatable {
     List<OnDemandOrderItemModel>? items,
     OnDemandOrderStatus? status,
     bool? isConsignmentInstant,
+    String? inquiryMode,
+    String? batchId,
+    String? scheduledBatchSlot,
+    bool? combineWithStockShipment,
+    double? extraSplitShippingFee,
     double? subtotalSelling,
     double? discountAmount,
     double? totalSellingAmount,
@@ -520,11 +653,19 @@ class OnDemandOrderModel extends Equatable {
     double? runnerExpense,
     double? shippingExpense,
     double? otherExpenses,
+    bool? customerConfirmed,
+    DateTime? customerConfirmedAt,
+    double? depositRequiredAmount,
+    double? depositPaidAmount,
+    String? depositReceiptUrl,
+    String? depositReference,
+    bool? depositVerified,
     String? activeSupplierId,
     String? activeSupplierName,
     String? magicLinkToken,
     DateTime? slaExpiresAt,
     int? escalationCount,
+    String? supplierChangeReason,
     String? assignedRunnerId,
     String? assignedRunnerName,
     bool? runnerPaidSupplierCash,
@@ -532,6 +673,10 @@ class OnDemandOrderModel extends Equatable {
     DateTime? qcPhotoCapturedAt,
     String? waybillNumber,
     String? shippingCompanyName,
+    String? waybillOutboxStatus,
+    String? executionIdempotencyKey,
+    bool? executionLocked,
+    Map<String, dynamic>? financialSnapshot,
     bool? supplierPendingPosted,
     bool? supplierPayableReleased,
     bool? runnerFeePosted,
@@ -555,6 +700,13 @@ class OnDemandOrderModel extends Equatable {
       items: items ?? this.items,
       status: status ?? this.status,
       isConsignmentInstant: isConsignmentInstant ?? this.isConsignmentInstant,
+      inquiryMode: inquiryMode ?? this.inquiryMode,
+      batchId: batchId ?? this.batchId,
+      scheduledBatchSlot: scheduledBatchSlot ?? this.scheduledBatchSlot,
+      combineWithStockShipment:
+      combineWithStockShipment ?? this.combineWithStockShipment,
+      extraSplitShippingFee:
+      extraSplitShippingFee ?? this.extraSplitShippingFee,
       subtotalSelling: subtotalSelling ?? this.subtotalSelling,
       discountAmount: discountAmount ?? this.discountAmount,
       totalSellingAmount: totalSellingAmount ?? this.totalSellingAmount,
@@ -562,11 +714,20 @@ class OnDemandOrderModel extends Equatable {
       runnerExpense: runnerExpense ?? this.runnerExpense,
       shippingExpense: shippingExpense ?? this.shippingExpense,
       otherExpenses: otherExpenses ?? this.otherExpenses,
+      customerConfirmed: customerConfirmed ?? this.customerConfirmed,
+      customerConfirmedAt: customerConfirmedAt ?? this.customerConfirmedAt,
+      depositRequiredAmount:
+      depositRequiredAmount ?? this.depositRequiredAmount,
+      depositPaidAmount: depositPaidAmount ?? this.depositPaidAmount,
+      depositReceiptUrl: depositReceiptUrl ?? this.depositReceiptUrl,
+      depositReference: depositReference ?? this.depositReference,
+      depositVerified: depositVerified ?? this.depositVerified,
       activeSupplierId: activeSupplierId ?? this.activeSupplierId,
       activeSupplierName: activeSupplierName ?? this.activeSupplierName,
       magicLinkToken: magicLinkToken ?? this.magicLinkToken,
       slaExpiresAt: slaExpiresAt ?? this.slaExpiresAt,
       escalationCount: escalationCount ?? this.escalationCount,
+      supplierChangeReason: supplierChangeReason ?? this.supplierChangeReason,
       assignedRunnerId: assignedRunnerId ?? this.assignedRunnerId,
       assignedRunnerName: assignedRunnerName ?? this.assignedRunnerName,
       runnerPaidSupplierCash:
@@ -575,6 +736,11 @@ class OnDemandOrderModel extends Equatable {
       qcPhotoCapturedAt: qcPhotoCapturedAt ?? this.qcPhotoCapturedAt,
       waybillNumber: waybillNumber ?? this.waybillNumber,
       shippingCompanyName: shippingCompanyName ?? this.shippingCompanyName,
+      waybillOutboxStatus: waybillOutboxStatus ?? this.waybillOutboxStatus,
+      executionIdempotencyKey:
+      executionIdempotencyKey ?? this.executionIdempotencyKey,
+      executionLocked: executionLocked ?? this.executionLocked,
+      financialSnapshot: financialSnapshot ?? this.financialSnapshot,
       supplierPendingPosted:
       supplierPendingPosted ?? this.supplierPendingPosted,
       supplierPayableReleased:
@@ -604,6 +770,11 @@ class OnDemandOrderModel extends Equatable {
     items,
     status,
     isConsignmentInstant,
+    inquiryMode,
+    batchId,
+    scheduledBatchSlot,
+    combineWithStockShipment,
+    extraSplitShippingFee,
     subtotalSelling,
     discountAmount,
     totalSellingAmount,
@@ -611,11 +782,19 @@ class OnDemandOrderModel extends Equatable {
     runnerExpense,
     shippingExpense,
     otherExpenses,
+    customerConfirmed,
+    customerConfirmedAt,
+    depositRequiredAmount,
+    depositPaidAmount,
+    depositReceiptUrl,
+    depositReference,
+    depositVerified,
     activeSupplierId,
     activeSupplierName,
     magicLinkToken,
     slaExpiresAt,
     escalationCount,
+    supplierChangeReason,
     assignedRunnerId,
     assignedRunnerName,
     runnerPaidSupplierCash,
@@ -623,6 +802,10 @@ class OnDemandOrderModel extends Equatable {
     qcPhotoCapturedAt,
     waybillNumber,
     shippingCompanyName,
+    waybillOutboxStatus,
+    executionIdempotencyKey,
+    executionLocked,
+    financialSnapshot,
     supplierPendingPosted,
     supplierPayableReleased,
     runnerFeePosted,

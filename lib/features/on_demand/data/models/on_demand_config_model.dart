@@ -95,7 +95,7 @@ class OnDemandConfigModel extends Equatable {
   final Map<String, int> categoryTtlHours;
   final int defaultTtlHours;
 
-  /// مؤقت التصعيد التلقائي لرد المورد بالدقائق (SLA)
+  /// مؤقت التصعيد التلقائي لرد المورد بالدقائق (يبدأ بعد إرسال الدفعة)
   final int supplierSlaMinutes;
 
   /// نسبة التغير القصوى المسموحة في السعر قبل الحجر الصحي (%)
@@ -128,11 +128,14 @@ class OnDemandConfigModel extends Equatable {
   final String magicLinkBaseUrl;
   final bool whatsappFallbackEnabled;
 
-  /// إعدادات الظهور الديناميكي على الهوم والشارات والألوان (صفر ثوابت)
+  /// إعدادات الظهور الديناميكي على الهوم والشارات الثلاث والألوان (صفر ثوابت)
   final bool showOnDemandInHome;
   final bool mergeOnDemandCategoriesInHome;
   final int defaultOnDemandOrderLimit;
   final bool showOnDemandBadgeOnHomeCard;
+  final String ownedStockBadgeAr;
+  final String ownedStockBadgeEn;
+  final String ownedStockBadgeColorHex;
   final String consignmentBadgeAr;
   final String consignmentBadgeEn;
   final String onDemandBadgeAr;
@@ -140,7 +143,46 @@ class OnDemandConfigModel extends Equatable {
   final String consignmentBadgeColorHex;
   final String onDemandBadgeColorHex;
 
+  /// نصوص المصداقية وصفحة "كيف نعمل" (ديناميكية 100%)
+  final String productTrustNoteAr;
+  final String productTrustNoteEn;
+  final String howWeWorkPolicyAr;
+  final String howWeWorkPolicyEn;
+
+  /// إعدادات نظام الدفعات المجمّعة للموردين (Supplier Inquiry Batching)
+  final bool enableSupplierBatching;
+  final List<String> defaultBatchSlots; // صيغة 24 ساعة مثل ['13:00', '17:00']
+  final double urgentInquiryThresholdEgp;
+  final String batchOrderPendingNoteAr;
+  final String batchOrderPendingNoteEn;
+
+  /// إعدادات سياسة العربون الذكي والدفع
+  final bool enableSmartDeposit;
+  final double depositThresholdEgp;
+  final String depositType; // 'percent' | 'fixed' | 'shipping'
+  final double depositValue;
+  final String depositTransferInstructionsAr;
+  final bool enablePaymobCheckout;
+
+  /// إعدادات السلة المختلطة (Split Cart)
+  final bool defaultCombineMixedCartShipment;
+  final bool allowSplitShipmentChoice;
+  final double extraSplitShipmentFeeEgp;
+
+  /// قوالب رسائل واتساب الديناميكية
+  final String whatsappCustomerConfirmTemplateAr;
+  final String whatsappSupplierBatchTemplateAr;
+
   final DateTime updatedAt;
+
+  static const String defaultOwnedBadgeAr = 'متوفر - شحن فوري';
+  static const String defaultOwnedBadgeEn = 'In Stock - Fast Ship';
+  static const String defaultConsignmentBadgeAr = 'متوفر - جاهز للتجهيز';
+  static const String defaultConsignmentBadgeEn = 'Available - Ready to Pack';
+  static const String defaultOnDemandBadgeAr =
+      'متاح عند الطلب - تأكيد التوفر قبل الشحن';
+  static const String defaultOnDemandBadgeEn =
+      'On-Demand - Confirm Before Ship';
 
   const OnDemandConfigModel({
     required this.isModuleEnabled,
@@ -166,12 +208,50 @@ class OnDemandConfigModel extends Equatable {
     this.mergeOnDemandCategoriesInHome = true,
     this.defaultOnDemandOrderLimit = 5,
     this.showOnDemandBadgeOnHomeCard = true,
-    this.consignmentBadgeAr = 'شحن فوري',
-    this.consignmentBadgeEn = 'Instant Ship',
-    this.onDemandBadgeAr = 'توفير ٢٤-٤٨ ساعة',
-    this.onDemandBadgeEn = 'Ships in 24-48h',
+    this.ownedStockBadgeAr = defaultOwnedBadgeAr,
+    this.ownedStockBadgeEn = defaultOwnedBadgeEn,
+    this.ownedStockBadgeColorHex = '#15803D',
+    this.consignmentBadgeAr = defaultConsignmentBadgeAr,
+    this.consignmentBadgeEn = defaultConsignmentBadgeEn,
+    this.onDemandBadgeAr = defaultOnDemandBadgeAr,
+    this.onDemandBadgeEn = defaultOnDemandBadgeEn,
     this.consignmentBadgeColorHex = '#0B1E3F',
     this.onDemandBadgeColorHex = '#FF9F0A',
+    this.productTrustNoteAr =
+    'لا يتم تحصيل أي مبلغ قبل تأكيد توفر المنتج والسعر النهائي معك.',
+    this.productTrustNoteEn =
+    'No payment is collected before confirming availability and final price with you.',
+    this.howWeWorkPolicyAr =
+    '• نؤكد توفر المنتج وسعره النهائي معك عبر واتساب قبل أي دفع أو شحن.\n'
+        '• لا يوجد أي التزام مالي قبل موافقتك الواضحة على السعر النهائي.\n'
+        '• فواتير واضحة تشمل السعر والشحن بدون أي رسوم مخفية.\n'
+        '• الاستبدال والاسترجاع متاح خلال 14 يوماً وفق سياسة حماية المستهلك.',
+    this.howWeWorkPolicyEn =
+    '• We confirm product availability & final price via WhatsApp before payment.\n'
+        '• Zero financial commitment prior to your confirmation.\n'
+        '• Clear invoices with no hidden fees.\n'
+        '• 14-day return & exchange policy.',
+    this.enableSupplierBatching = true,
+    this.defaultBatchSlots = const ['13:00', '17:00'],
+    this.urgentInquiryThresholdEgp = 5000.0,
+    this.batchOrderPendingNoteAr =
+    'تم استلام طلبك بنجاح ✅ — يتم مراجعة التوفر والسعر النهائي في أقرب جولة تأكيد يومية ({next_batch_time})، وسنتواصل معك فوراً عبر واتساب قبل أي دفع أو شحن.',
+    this.batchOrderPendingNoteEn =
+    'Order received ✅ — Availability & final price will be checked in our next daily round ({next_batch_time}) and confirmed via WhatsApp before payment.',
+    this.enableSmartDeposit = true,
+    this.depositThresholdEgp = 2000.0,
+    this.depositType = 'percent',
+    this.depositValue = 10.0,
+    this.depositTransferInstructionsAr =
+    'يُطلب عربون جدية فقط بعد تأكيد التوفر الفعلي (عبر إنستا باي أو فودافون كاش)، ويُخصم بالكامل من إجمالي الفاتورة ويُرد وفق سياسة الاسترجاع المعلنة.',
+    this.enablePaymobCheckout = false,
+    this.defaultCombineMixedCartShipment = true,
+    this.allowSplitShipmentChoice = true,
+    this.extraSplitShipmentFeeEgp = 65.0,
+    this.whatsappCustomerConfirmTemplateAr =
+    'أهلاً {customer_name} 👋\nبخصوص طلبك رقم {order_code} من RAMY STORE:\n{items_list}\n✅ تم تأكيد التوفر.\nالسعر النهائي: {total_amount} ج.م (شامل الشحن).\n{deposit_line}\nيرجى الرد بـ "نعم" لتأكيد التنفيذ والشحن.',
+    this.whatsappSupplierBatchTemplateAr =
+    'السلام عليكم أستاذ {supplier_name}،\nكشف استعلام دفعة ({batch_slot}) — RAMY STORE:\n{items_list}\nيرجى تأكيد المتاح وأي تحديث سعر لنؤكد مع العملاء.',
     required this.updatedAt,
   });
 
@@ -237,10 +317,13 @@ class OnDemandConfigModel extends Equatable {
       mergeOnDemandCategoriesInHome: true,
       defaultOnDemandOrderLimit: 5,
       showOnDemandBadgeOnHomeCard: true,
-      consignmentBadgeAr: 'شحن فوري',
-      consignmentBadgeEn: 'Instant Ship',
-      onDemandBadgeAr: 'توفير ٢٤-٤٨ ساعة',
-      onDemandBadgeEn: 'Ships in 24-48h',
+      ownedStockBadgeAr: defaultOwnedBadgeAr,
+      ownedStockBadgeEn: defaultOwnedBadgeEn,
+      ownedStockBadgeColorHex: '#15803D',
+      consignmentBadgeAr: defaultConsignmentBadgeAr,
+      consignmentBadgeEn: defaultConsignmentBadgeEn,
+      onDemandBadgeAr: defaultOnDemandBadgeAr,
+      onDemandBadgeEn: defaultOnDemandBadgeEn,
       consignmentBadgeColorHex: '#0B1E3F',
       onDemandBadgeColorHex: '#FF9F0A',
       updatedAt: DateTime.now(),
@@ -303,15 +386,142 @@ class OnDemandConfigModel extends Equatable {
     required double customerSellingPrice,
     required double backupWholesalePrice,
     double runnerFee = 0.0,
+    double shippingFee = 0.0,
+    double otherFees = 0.0,
   }) {
-    final double netMargin =
-    odRoundMoney(customerSellingPrice - backupWholesalePrice - runnerFee);
+    final double netMargin = odRoundMoney(
+      customerSellingPrice -
+          backupWholesalePrice -
+          runnerFee -
+          shippingFee -
+          otherFees,
+    );
     return netMargin >= minMarginGuardrailEgp;
   }
 
   /// جلب مدة الصلاحية بالساعات حسب القسم
   int getTtlHoursForCategory(String category) {
     return categoryTtlHours[category] ?? defaultTtlHours;
+  }
+
+  /// حساب قيمة العربون الذكي المطلوب (إن انطبقت الشروط)
+  double calculateRequiredDeposit({
+    required double onDemandTotalEgp,
+    double shippingFeeEgp = 0.0,
+    bool forceRequired = false,
+    bool forceExempt = false,
+  }) {
+    if (!enableSmartDeposit || forceExempt) return 0.0;
+    final bool qualifies =
+        forceRequired || onDemandTotalEgp >= depositThresholdEgp;
+    if (!qualifies || onDemandTotalEgp <= 0) return 0.0;
+
+    switch (depositType) {
+      case 'fixed':
+        return odRoundMoney(math.min(depositValue, onDemandTotalEgp));
+      case 'shipping':
+        final double fee = shippingFeeEgp > 0 ? shippingFeeEgp : depositValue;
+        return odRoundMoney(math.min(fee, onDemandTotalEgp));
+      case 'percent':
+      default:
+        final double pct = (onDemandTotalEgp * (depositValue / 100.0));
+        final double rounded = (pct / 5.0).ceil() * 5.0;
+        return odRoundMoney(math.min(rounded, onDemandTotalEgp));
+    }
+  }
+
+  /// استخراج أقرب ميعاد جولة تأكيد يومية للعميل بصيغة واضحة
+  String getNextBatchSlotLabel({
+    List<String>? customSlots,
+    DateTime? now,
+    bool isArabic = true,
+  }) {
+    final slots = (customSlots != null && customSlots.isNotEmpty)
+        ? List<String>.from(customSlots)
+        : List<String>.from(defaultBatchSlots);
+    if (slots.isEmpty) {
+      return isArabic ? 'أقرب جولة عمل' : 'Next business check';
+    }
+    slots.sort();
+    final current = now ?? DateTime.now();
+    final nowMinutes = current.hour * 60 + current.minute;
+
+    String? picked;
+    for (final slot in slots) {
+      final parts = slot.split(':');
+      if (parts.length != 2) continue;
+      final h = int.tryParse(parts[0]) ?? 0;
+      final m = int.tryParse(parts[1]) ?? 0;
+      if ((h * 60 + m) > nowMinutes) {
+        picked = slot;
+        break;
+      }
+    }
+
+    final bool isTomorrow = picked == null;
+    final String finalSlot = picked ?? slots.first;
+    final formatted = formatSlot12Hour(finalSlot, isArabic: isArabic);
+    if (isTomorrow) {
+      return isArabic ? 'غداً الساعة $formatted' : 'Tomorrow at $formatted';
+    }
+    return isArabic ? 'اليوم الساعة $formatted' : 'Today at $formatted';
+  }
+
+  static String formatSlot12Hour(String slot24, {bool isArabic = true}) {
+    final parts = slot24.split(':');
+    if (parts.length != 2) return slot24;
+    final h = (int.tryParse(parts[0]) ?? 13).clamp(0, 23);
+    final m = (int.tryParse(parts[1]) ?? 0).clamp(0, 59);
+    final isPm = h >= 12;
+    final h12 = h % 12 == 0 ? 12 : h % 12;
+    final mStr = m.toString().padLeft(2, '0');
+    final suffix = isArabic ? (isPm ? 'م' : 'ص') : (isPm ? 'PM' : 'AM');
+    return '$h12:$mStr $suffix';
+  }
+
+  /// توليد رسالة تأكيد العميل من القالب الديناميكي
+  String buildCustomerConfirmWhatsApp({
+    required String customerName,
+    required String orderCode,
+    required String itemsList,
+    required double totalAmount,
+    double depositRequired = 0.0,
+  }) {
+    final depositLine = depositRequired > 0
+        ? '💳 مطلوب عربون جدية: ${odRoundMoney(depositRequired).toStringAsFixed(0)} ج.م ($depositTransferInstructionsAr)'
+        : '💵 الدفع عند الاستلام (لا يوجد عربون مطلوب).';
+    return whatsappCustomerConfirmTemplateAr
+        .replaceAll('{customer_name}', customerName)
+        .replaceAll('{order_code}', orderCode)
+        .replaceAll('{items_list}', itemsList)
+        .replaceAll(
+        '{total_amount}', odRoundMoney(totalAmount).toStringAsFixed(0))
+        .replaceAll('{deposit_line}', depositLine);
+  }
+
+  /// توليد رسالة الدفعة المجمعة للمورد من القالب الديناميكي
+  String buildSupplierBatchWhatsApp({
+    required String supplierName,
+    required String batchSlot,
+    required String itemsList,
+  }) {
+    return whatsappSupplierBatchTemplateAr
+        .replaceAll('{supplier_name}', supplierName)
+        .replaceAll('{batch_slot}', batchSlot)
+        .replaceAll('{items_list}', itemsList);
+  }
+
+  static bool _isBannedLegacyOnDemandBadge(String raw) {
+    final s = raw.toLowerCase();
+    return s.contains('24-48') ||
+        s.contains('٢٤-٤٨') ||
+        s.contains('24 - 48') ||
+        s.contains('٢٤ - ٤٨');
+  }
+
+  static bool _isBannedLegacyConsignmentBadge(String raw) {
+    final s = raw.trim().toLowerCase();
+    return s == 'شحن فوري' || s == 'instant ship';
   }
 
   factory OnDemandConfigModel.fromJson(Map<String, dynamic> json) {
@@ -341,15 +551,53 @@ class OnDemandConfigModel extends Equatable {
       });
     }
 
+    final List<String> parsedSlots = [];
+    if (json['defaultBatchSlots'] is List) {
+      for (final s in (json['defaultBatchSlots'] as List)) {
+        final str = s.toString().trim();
+        if (RegExp(r'^\d{2}:\d{2}$').hasMatch(str)) {
+          parsedSlots.add(str);
+        }
+      }
+    }
+
     String readStr(String key, String fallback) {
       final raw = (json[key] ?? '').toString().trim();
       return raw.isNotEmpty ? raw : fallback;
     }
 
+    final rawConsignAr =
+    readStr('consignmentBadgeAr', defaults.consignmentBadgeAr);
+    final rawConsignEn =
+    readStr('consignmentBadgeEn', defaults.consignmentBadgeEn);
+    final rawOnDemandAr =
+    readStr('onDemandBadgeAr', defaults.onDemandBadgeAr);
+    final rawOnDemandEn =
+    readStr('onDemandBadgeEn', defaults.onDemandBadgeEn);
+
+    final String safeConsignAr = _isBannedLegacyConsignmentBadge(rawConsignAr)
+        ? defaults.consignmentBadgeAr
+        : rawConsignAr;
+    final String safeConsignEn = _isBannedLegacyConsignmentBadge(rawConsignEn)
+        ? defaults.consignmentBadgeEn
+        : rawConsignEn;
+    final String safeOnDemandAr = _isBannedLegacyOnDemandBadge(rawOnDemandAr)
+        ? defaults.onDemandBadgeAr
+        : rawOnDemandAr;
+    final String safeOnDemandEn = _isBannedLegacyOnDemandBadge(rawOnDemandEn)
+        ? defaults.onDemandBadgeEn
+        : rawOnDemandEn;
+
     final int orderLimit = odParseInt(
       json['defaultOnDemandOrderLimit'],
       defaultValue: defaults.defaultOnDemandOrderLimit,
     );
+
+    final rawDepositType = (json['depositType'] ?? 'percent').toString().trim();
+    final safeDepositType =
+    ['percent', 'fixed', 'shipping'].contains(rawDepositType)
+        ? rawDepositType
+        : 'percent';
 
     return OnDemandConfigModel(
       isModuleEnabled: odParseBool(
@@ -427,12 +675,18 @@ class OnDemandConfigModel extends Equatable {
         json['showOnDemandBadgeOnHomeCard'],
         defaultValue: defaults.showOnDemandBadgeOnHomeCard,
       ),
-      consignmentBadgeAr:
-      readStr('consignmentBadgeAr', defaults.consignmentBadgeAr),
-      consignmentBadgeEn:
-      readStr('consignmentBadgeEn', defaults.consignmentBadgeEn),
-      onDemandBadgeAr: readStr('onDemandBadgeAr', defaults.onDemandBadgeAr),
-      onDemandBadgeEn: readStr('onDemandBadgeEn', defaults.onDemandBadgeEn),
+      ownedStockBadgeAr:
+      readStr('ownedStockBadgeAr', defaults.ownedStockBadgeAr),
+      ownedStockBadgeEn:
+      readStr('ownedStockBadgeEn', defaults.ownedStockBadgeEn),
+      ownedStockBadgeColorHex: readStr(
+        'ownedStockBadgeColorHex',
+        defaults.ownedStockBadgeColorHex,
+      ),
+      consignmentBadgeAr: safeConsignAr,
+      consignmentBadgeEn: safeConsignEn,
+      onDemandBadgeAr: safeOnDemandAr,
+      onDemandBadgeEn: safeOnDemandEn,
       consignmentBadgeColorHex: readStr(
         'consignmentBadgeColorHex',
         defaults.consignmentBadgeColorHex,
@@ -441,8 +695,113 @@ class OnDemandConfigModel extends Equatable {
         'onDemandBadgeColorHex',
         defaults.onDemandBadgeColorHex,
       ),
+      productTrustNoteAr:
+      readStr('productTrustNoteAr', defaults.productTrustNoteAr),
+      productTrustNoteEn:
+      readStr('productTrustNoteEn', defaults.productTrustNoteEn),
+      howWeWorkPolicyAr:
+      readStr('howWeWorkPolicyAr', defaults.howWeWorkPolicyAr),
+      howWeWorkPolicyEn:
+      readStr('howWeWorkPolicyEn', defaults.howWeWorkPolicyEn),
+      enableSupplierBatching: odParseBool(
+        json['enableSupplierBatching'],
+        defaultValue: defaults.enableSupplierBatching,
+      ),
+      defaultBatchSlots:
+      parsedSlots.isNotEmpty ? parsedSlots : defaults.defaultBatchSlots,
+      urgentInquiryThresholdEgp: odParseDouble(
+        json['urgentInquiryThresholdEgp'],
+        defaultValue: defaults.urgentInquiryThresholdEgp,
+      ),
+      batchOrderPendingNoteAr: readStr(
+        'batchOrderPendingNoteAr',
+        defaults.batchOrderPendingNoteAr,
+      ),
+      batchOrderPendingNoteEn: readStr(
+        'batchOrderPendingNoteEn',
+        defaults.batchOrderPendingNoteEn,
+      ),
+      enableSmartDeposit: odParseBool(
+        json['enableSmartDeposit'],
+        defaultValue: defaults.enableSmartDeposit,
+      ),
+      depositThresholdEgp: odParseDouble(
+        json['depositThresholdEgp'],
+        defaultValue: defaults.depositThresholdEgp,
+      ),
+      depositType: safeDepositType,
+      depositValue: odParseDouble(
+        json['depositValue'],
+        defaultValue: defaults.depositValue,
+      ),
+      depositTransferInstructionsAr: readStr(
+        'depositTransferInstructionsAr',
+        defaults.depositTransferInstructionsAr,
+      ),
+      enablePaymobCheckout: odParseBool(
+        json['enablePaymobCheckout'],
+        defaultValue: defaults.enablePaymobCheckout,
+      ),
+      defaultCombineMixedCartShipment: odParseBool(
+        json['defaultCombineMixedCartShipment'],
+        defaultValue: defaults.defaultCombineMixedCartShipment,
+      ),
+      allowSplitShipmentChoice: odParseBool(
+        json['allowSplitShipmentChoice'],
+        defaultValue: defaults.allowSplitShipmentChoice,
+      ),
+      extraSplitShipmentFeeEgp: odParseDouble(
+        json['extraSplitShipmentFeeEgp'],
+        defaultValue: defaults.extraSplitShipmentFeeEgp,
+      ),
+      whatsappCustomerConfirmTemplateAr: readStr(
+        'whatsappCustomerConfirmTemplateAr',
+        defaults.whatsappCustomerConfirmTemplateAr,
+      ),
+      whatsappSupplierBatchTemplateAr: readStr(
+        'whatsappSupplierBatchTemplateAr',
+        defaults.whatsappSupplierBatchTemplateAr,
+      ),
       updatedAt: odParseDate(json['updatedAt']),
     );
+  }
+
+  /// نسخة عامة آمنة تُنسخ تلقائياً إلى settings/store_public_config لقراءة الزوار بدون كشف الأسرار الداخلية
+  Map<String, dynamic> toPublicJson() {
+    return {
+      'isModuleEnabled': isModuleEnabled,
+      'showOnDemandInHome': showOnDemandInHome,
+      'mergeOnDemandCategoriesInHome': mergeOnDemandCategoriesInHome,
+      'defaultOnDemandOrderLimit': defaultOnDemandOrderLimit,
+      'showOnDemandBadgeOnHomeCard': showOnDemandBadgeOnHomeCard,
+      'ownedStockBadgeAr': ownedStockBadgeAr,
+      'ownedStockBadgeEn': ownedStockBadgeEn,
+      'ownedStockBadgeColorHex': ownedStockBadgeColorHex,
+      'consignmentBadgeAr': consignmentBadgeAr,
+      'consignmentBadgeEn': consignmentBadgeEn,
+      'onDemandBadgeAr': onDemandBadgeAr,
+      'onDemandBadgeEn': onDemandBadgeEn,
+      'consignmentBadgeColorHex': consignmentBadgeColorHex,
+      'onDemandBadgeColorHex': onDemandBadgeColorHex,
+      'productTrustNoteAr': productTrustNoteAr,
+      'productTrustNoteEn': productTrustNoteEn,
+      'howWeWorkPolicyAr': howWeWorkPolicyAr,
+      'howWeWorkPolicyEn': howWeWorkPolicyEn,
+      'enableSupplierBatching': enableSupplierBatching,
+      'defaultBatchSlots': defaultBatchSlots,
+      'batchOrderPendingNoteAr': batchOrderPendingNoteAr,
+      'batchOrderPendingNoteEn': batchOrderPendingNoteEn,
+      'enableSmartDeposit': enableSmartDeposit,
+      'depositThresholdEgp': odRoundMoney(depositThresholdEgp),
+      'depositType': depositType,
+      'depositValue': odRoundMoney(depositValue),
+      'depositTransferInstructionsAr': depositTransferInstructionsAr,
+      'enablePaymobCheckout': enablePaymobCheckout,
+      'defaultCombineMixedCartShipment': defaultCombineMixedCartShipment,
+      'allowSplitShipmentChoice': allowSplitShipmentChoice,
+      'extraSplitShipmentFeeEgp': odRoundMoney(extraSplitShipmentFeeEgp),
+      'updatedAt': Timestamp.fromDate(updatedAt),
+    };
   }
 
   Map<String, dynamic> toJson() {
@@ -471,12 +830,35 @@ class OnDemandConfigModel extends Equatable {
       'mergeOnDemandCategoriesInHome': mergeOnDemandCategoriesInHome,
       'defaultOnDemandOrderLimit': defaultOnDemandOrderLimit,
       'showOnDemandBadgeOnHomeCard': showOnDemandBadgeOnHomeCard,
+      'ownedStockBadgeAr': ownedStockBadgeAr,
+      'ownedStockBadgeEn': ownedStockBadgeEn,
+      'ownedStockBadgeColorHex': ownedStockBadgeColorHex,
       'consignmentBadgeAr': consignmentBadgeAr,
       'consignmentBadgeEn': consignmentBadgeEn,
       'onDemandBadgeAr': onDemandBadgeAr,
       'onDemandBadgeEn': onDemandBadgeEn,
       'consignmentBadgeColorHex': consignmentBadgeColorHex,
       'onDemandBadgeColorHex': onDemandBadgeColorHex,
+      'productTrustNoteAr': productTrustNoteAr,
+      'productTrustNoteEn': productTrustNoteEn,
+      'howWeWorkPolicyAr': howWeWorkPolicyAr,
+      'howWeWorkPolicyEn': howWeWorkPolicyEn,
+      'enableSupplierBatching': enableSupplierBatching,
+      'defaultBatchSlots': defaultBatchSlots,
+      'urgentInquiryThresholdEgp': odRoundMoney(urgentInquiryThresholdEgp),
+      'batchOrderPendingNoteAr': batchOrderPendingNoteAr,
+      'batchOrderPendingNoteEn': batchOrderPendingNoteEn,
+      'enableSmartDeposit': enableSmartDeposit,
+      'depositThresholdEgp': odRoundMoney(depositThresholdEgp),
+      'depositType': depositType,
+      'depositValue': odRoundMoney(depositValue),
+      'depositTransferInstructionsAr': depositTransferInstructionsAr,
+      'enablePaymobCheckout': enablePaymobCheckout,
+      'defaultCombineMixedCartShipment': defaultCombineMixedCartShipment,
+      'allowSplitShipmentChoice': allowSplitShipmentChoice,
+      'extraSplitShipmentFeeEgp': odRoundMoney(extraSplitShipmentFeeEgp),
+      'whatsappCustomerConfirmTemplateAr': whatsappCustomerConfirmTemplateAr,
+      'whatsappSupplierBatchTemplateAr': whatsappSupplierBatchTemplateAr,
       'updatedAt': Timestamp.fromDate(updatedAt),
     };
   }
@@ -505,12 +887,35 @@ class OnDemandConfigModel extends Equatable {
     bool? mergeOnDemandCategoriesInHome,
     int? defaultOnDemandOrderLimit,
     bool? showOnDemandBadgeOnHomeCard,
+    String? ownedStockBadgeAr,
+    String? ownedStockBadgeEn,
+    String? ownedStockBadgeColorHex,
     String? consignmentBadgeAr,
     String? consignmentBadgeEn,
     String? onDemandBadgeAr,
     String? onDemandBadgeEn,
     String? consignmentBadgeColorHex,
     String? onDemandBadgeColorHex,
+    String? productTrustNoteAr,
+    String? productTrustNoteEn,
+    String? howWeWorkPolicyAr,
+    String? howWeWorkPolicyEn,
+    bool? enableSupplierBatching,
+    List<String>? defaultBatchSlots,
+    double? urgentInquiryThresholdEgp,
+    String? batchOrderPendingNoteAr,
+    String? batchOrderPendingNoteEn,
+    bool? enableSmartDeposit,
+    double? depositThresholdEgp,
+    String? depositType,
+    double? depositValue,
+    String? depositTransferInstructionsAr,
+    bool? enablePaymobCheckout,
+    bool? defaultCombineMixedCartShipment,
+    bool? allowSplitShipmentChoice,
+    double? extraSplitShipmentFeeEgp,
+    String? whatsappCustomerConfirmTemplateAr,
+    String? whatsappSupplierBatchTemplateAr,
     DateTime? updatedAt,
   }) {
     return OnDemandConfigModel(
@@ -549,6 +954,10 @@ class OnDemandConfigModel extends Equatable {
       defaultOnDemandOrderLimit ?? this.defaultOnDemandOrderLimit,
       showOnDemandBadgeOnHomeCard:
       showOnDemandBadgeOnHomeCard ?? this.showOnDemandBadgeOnHomeCard,
+      ownedStockBadgeAr: ownedStockBadgeAr ?? this.ownedStockBadgeAr,
+      ownedStockBadgeEn: ownedStockBadgeEn ?? this.ownedStockBadgeEn,
+      ownedStockBadgeColorHex:
+      ownedStockBadgeColorHex ?? this.ownedStockBadgeColorHex,
       consignmentBadgeAr: consignmentBadgeAr ?? this.consignmentBadgeAr,
       consignmentBadgeEn: consignmentBadgeEn ?? this.consignmentBadgeEn,
       onDemandBadgeAr: onDemandBadgeAr ?? this.onDemandBadgeAr,
@@ -557,6 +966,36 @@ class OnDemandConfigModel extends Equatable {
       consignmentBadgeColorHex ?? this.consignmentBadgeColorHex,
       onDemandBadgeColorHex:
       onDemandBadgeColorHex ?? this.onDemandBadgeColorHex,
+      productTrustNoteAr: productTrustNoteAr ?? this.productTrustNoteAr,
+      productTrustNoteEn: productTrustNoteEn ?? this.productTrustNoteEn,
+      howWeWorkPolicyAr: howWeWorkPolicyAr ?? this.howWeWorkPolicyAr,
+      howWeWorkPolicyEn: howWeWorkPolicyEn ?? this.howWeWorkPolicyEn,
+      enableSupplierBatching:
+      enableSupplierBatching ?? this.enableSupplierBatching,
+      defaultBatchSlots: defaultBatchSlots ?? this.defaultBatchSlots,
+      urgentInquiryThresholdEgp:
+      urgentInquiryThresholdEgp ?? this.urgentInquiryThresholdEgp,
+      batchOrderPendingNoteAr:
+      batchOrderPendingNoteAr ?? this.batchOrderPendingNoteAr,
+      batchOrderPendingNoteEn:
+      batchOrderPendingNoteEn ?? this.batchOrderPendingNoteEn,
+      enableSmartDeposit: enableSmartDeposit ?? this.enableSmartDeposit,
+      depositThresholdEgp: depositThresholdEgp ?? this.depositThresholdEgp,
+      depositType: depositType ?? this.depositType,
+      depositValue: depositValue ?? this.depositValue,
+      depositTransferInstructionsAr:
+      depositTransferInstructionsAr ?? this.depositTransferInstructionsAr,
+      enablePaymobCheckout: enablePaymobCheckout ?? this.enablePaymobCheckout,
+      defaultCombineMixedCartShipment: defaultCombineMixedCartShipment ??
+          this.defaultCombineMixedCartShipment,
+      allowSplitShipmentChoice:
+      allowSplitShipmentChoice ?? this.allowSplitShipmentChoice,
+      extraSplitShipmentFeeEgp:
+      extraSplitShipmentFeeEgp ?? this.extraSplitShipmentFeeEgp,
+      whatsappCustomerConfirmTemplateAr: whatsappCustomerConfirmTemplateAr ??
+          this.whatsappCustomerConfirmTemplateAr,
+      whatsappSupplierBatchTemplateAr: whatsappSupplierBatchTemplateAr ??
+          this.whatsappSupplierBatchTemplateAr,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
@@ -586,12 +1025,35 @@ class OnDemandConfigModel extends Equatable {
     mergeOnDemandCategoriesInHome,
     defaultOnDemandOrderLimit,
     showOnDemandBadgeOnHomeCard,
+    ownedStockBadgeAr,
+    ownedStockBadgeEn,
+    ownedStockBadgeColorHex,
     consignmentBadgeAr,
     consignmentBadgeEn,
     onDemandBadgeAr,
     onDemandBadgeEn,
     consignmentBadgeColorHex,
     onDemandBadgeColorHex,
+    productTrustNoteAr,
+    productTrustNoteEn,
+    howWeWorkPolicyAr,
+    howWeWorkPolicyEn,
+    enableSupplierBatching,
+    defaultBatchSlots,
+    urgentInquiryThresholdEgp,
+    batchOrderPendingNoteAr,
+    batchOrderPendingNoteEn,
+    enableSmartDeposit,
+    depositThresholdEgp,
+    depositType,
+    depositValue,
+    depositTransferInstructionsAr,
+    enablePaymobCheckout,
+    defaultCombineMixedCartShipment,
+    allowSplitShipmentChoice,
+    extraSplitShipmentFeeEgp,
+    whatsappCustomerConfirmTemplateAr,
+    whatsappSupplierBatchTemplateAr,
     updatedAt,
   ];
 }

@@ -6,6 +6,8 @@ import '../../profile/data/models/order_model.dart';
 import '../logic/admin_orders_cubit.dart';
 import '../logic/admin_orders_state.dart';
 import 'orders_archive_screen.dart';
+import 'package:ecommerce_core_app/features/on_demand/logic/on_demand_cubit.dart';
+import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_orders_screen.dart';
 
 class AdminOrdersScreen extends StatefulWidget {
   const AdminOrdersScreen({super.key});
@@ -50,6 +52,18 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
       return isArabic ? 'إنستا باي' : 'InstaPay';
     }
     return rawMethod;
+  }
+
+  void _openOnDemandOrdersHub() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BlocProvider<OnDemandCubit>(
+          create: (_) => OnDemandCubit()..startWatching(),
+          child: const OnDemandOrdersScreen(),
+        ),
+      ),
+    );
   }
 
   void _showArchiveConfirmationDialog(String actionType) {
@@ -146,9 +160,42 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
     }
   }
 
+  Widget _buildOnDemandBatchesButton() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: _openOnDemandOrdersHub,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          decoration: BoxDecoration(
+            color: const Color(0xFF1B263B),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: brandOrange, width: 1.2),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.schedule_send_rounded, color: brandOrange, size: 17),
+              const SizedBox(width: 4),
+              Text(
+                context.tr('دفعات التوريد', 'Batches'),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                  fontSize: 11.5,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildArchiveButton() {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
         onTap: () async {
@@ -208,9 +255,10 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
           )
               : null,
           actions: [
+            _buildOnDemandBatchesButton(),
             _buildArchiveButton(),
             if (isArabic) ...[
-              const SizedBox(width: 4),
+              const SizedBox(width: 2),
               IconButton(
                 icon: const Icon(
                   Icons.arrow_forward_ios_rounded,
@@ -220,7 +268,7 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                 onPressed: _handleBackNavigation,
               ),
             ],
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
           ],
           title: Text(
             context.tr('إدارة طلبات الأونلاين', 'Online Orders'),
@@ -228,7 +276,7 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
               fontWeight: FontWeight.bold,
               color: Colors.white,
               fontFamily: 'Cairo',
-              fontSize: 18,
+              fontSize: 17,
             ),
           ),
           centerTitle: true,
@@ -263,17 +311,45 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
 
               if (orders.isEmpty) {
                 return Center(
-                  child: Text(
-                    context.tr(
-                      'لا توجد طلبات جارية جديدة اليوم',
-                      'No active orders today',
-                    ),
-                    style: const TextStyle(
-                      fontSize: 18,
-                      color: Colors.grey,
-                      fontWeight: FontWeight.bold,
-                      fontFamily: 'Cairo',
-                    ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        context.tr(
+                          'لا توجد طلبات جارية جديدة اليوم',
+                          'No active orders today',
+                        ),
+                        style: const TextStyle(
+                          fontSize: 18,
+                          color: Colors.grey,
+                          fontWeight: FontWeight.bold,
+                          fontFamily: 'Cairo',
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: primaryNavy,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: _openOnDemandOrdersHub,
+                        icon: Icon(Icons.schedule_send_rounded,
+                            color: brandOrange),
+                        label: Text(
+                          context.tr(
+                            'فتح دفعات وأوردرات التوريد',
+                            'Open On-Demand Batches & Orders',
+                          ),
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 );
               }
@@ -401,11 +477,21 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                                 .get(),
                             builder: (context, snapshot) {
                               String customerName = extractedName;
+                              String companionCode = '';
+                              bool combineShip = true;
 
                               if (snapshot.hasData && snapshot.data!.exists) {
                                 final data = Map<String, dynamic>.from(
                                   (snapshot.data!.data() as Map?) ?? const {},
                                 );
+                                companionCode =
+                                    (data['linkedOnDemandOrderCode'] ?? '')
+                                        .toString()
+                                        .trim();
+                                combineShip =
+                                    data['combineWithOnDemandShipment'] !=
+                                        false;
+
                                 if (customerName.isEmpty &&
                                     data['shippingAddress'] is Map) {
                                   final addr = data['shippingAddress'] as Map;
@@ -431,6 +517,58 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                               return Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
+                                  if (companionCode.isNotEmpty) ...[
+                                    Container(
+                                      margin: const EdgeInsets.only(bottom: 10),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 7,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFFF7ED),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: brandOrange,
+                                          width: 1.1,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            Icons.hub_rounded,
+                                            size: 17,
+                                            color: brandOrange,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              isArabic
+                                                  ? 'سلة مختلطة مع توريد $companionCode (${combineShip ? 'شحنة مجمّعة' : 'شحنة منفصلة'})'
+                                                  : 'Split cart with $companionCode (${combineShip ? 'Combined' : 'Split'})',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.bold,
+                                                color: primaryNavy,
+                                                fontFamily: 'Cairo',
+                                              ),
+                                            ),
+                                          ),
+                                          InkWell(
+                                            onTap: _openOnDemandOrdersHub,
+                                            child: Text(
+                                              isArabic ? 'فتح' : 'Open',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.bold,
+                                                color: Colors.orange.shade800,
+                                                fontFamily: 'Cairo',
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                   Row(
                                     children: [
                                       Icon(
@@ -588,13 +726,16 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                                   ),
                                 ),
                                 const SizedBox(width: 16),
-                                Text(
-                                  formattedDate,
-                                  style: TextStyle(
-                                    color: primaryNavy,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12,
-                                    fontFamily: 'Cairo',
+                                Directionality(
+                                  textDirection: TextDirection.rtl,
+                                  child: Text(
+                                    formattedDate,
+                                    style: TextStyle(
+                                      color: primaryNavy,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12,
+                                      fontFamily: 'Cairo',
+                                    ),
                                   ),
                                 ),
                               ],
@@ -645,8 +786,7 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                                             as String,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
-                                              color:
-                                              currentStatusConfig['color']
+                                              color: currentStatusConfig['color']
                                               as Color,
                                               fontWeight: FontWeight.bold,
                                               fontSize: 13,

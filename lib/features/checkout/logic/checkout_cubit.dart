@@ -2,48 +2,57 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../data/repos/checkout_repo.dart';
 import '../data/models/coupon_model.dart';
 import '../../../core/networking/paymob_manager.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+
 // --- الحالات (States) ---
 abstract class CheckoutState {}
+
 class CheckoutInitial extends CheckoutState {}
 
-// حالات الكوبون
 class CheckoutCouponLoading extends CheckoutState {}
+
 class CheckoutCouponApplied extends CheckoutState {
   final CouponModel coupon;
   final double discountAmount;
   final double finalTotal;
   CheckoutCouponApplied(this.coupon, this.discountAmount, this.finalTotal);
 }
+
 class CheckoutCouponError extends CheckoutState {
   final String error;
   CheckoutCouponError(this.error);
 }
 
-// حالات بوابات الدفع
 class CheckoutPaymobLoading extends CheckoutState {}
+
 class CheckoutPaymobSuccess extends CheckoutState {
   final String paymentKey;
   CheckoutPaymobSuccess(this.paymentKey);
 }
+
 class CheckoutPaymobError extends CheckoutState {
   final String error;
   CheckoutPaymobError(this.error);
 }
 
 class CheckoutWalletLoading extends CheckoutState {}
+
 class CheckoutWalletSuccess extends CheckoutState {
   final String redirectUrl;
   CheckoutWalletSuccess(this.redirectUrl);
 }
+
 class CheckoutWalletError extends CheckoutState {
   final String error;
   CheckoutWalletError(this.error);
 }
 
-// الحالات الخاصة بإنشاء الطلب وخصم المخزون (FIFO)
 class CheckoutOrderLoading extends CheckoutState {}
-class CheckoutOrderSuccess extends CheckoutState {}
+
+class CheckoutOrderSuccess extends CheckoutState {
+  final String orderId;
+  CheckoutOrderSuccess([this.orderId = '']);
+}
+
 class CheckoutOrderError extends CheckoutState {
   final String error;
   CheckoutOrderError(this.error);
@@ -55,63 +64,73 @@ class CheckoutCubit extends Cubit<CheckoutState> {
 
   double subTotal = 0.0;
   CouponModel? appliedCoupon;
+  bool _isPlacingOrder = false;
 
   CheckoutCubit(this._repo) : super(CheckoutInitial());
 
+  void _safeEmit(CheckoutState nextState) {
+    if (!isClosed) emit(nextState);
+  }
+
+  double _roundMoney(double value) {
+    if (!value.isFinite) return 0.0;
+    return (value * 100).round() / 100.0;
+  }
+
   void initCheckout(double cartTotal) {
-    subTotal = cartTotal;
-    emit(CheckoutInitial());
+    subTotal = _roundMoney(cartTotal);
+    _safeEmit(CheckoutInitial());
   }
 
   Future<void> applyCoupon(String code) async {
-    emit(CheckoutCouponLoading());
+    _safeEmit(CheckoutCouponLoading());
     try {
       final coupon = await _repo.validateCoupon(code.trim());
-
       if (coupon != null) {
         appliedCoupon = coupon;
-        double discountAmount = (subTotal * coupon.discountPercentage) / 100;
-        double finalTotal = subTotal - discountAmount;
-        emit(CheckoutCouponApplied(coupon, discountAmount, finalTotal));
+        final double discountAmount =
+        _roundMoney((subTotal * coupon.discountPercentage) / 100.0);
+        final double finalTotal =
+        _roundMoney((subTotal - discountAmount).clamp(0.0, double.infinity));
+        _safeEmit(CheckoutCouponApplied(coupon, discountAmount, finalTotal));
       } else {
-        emit(CheckoutCouponError('الكوبون غير صحيح أو منتهي الصلاحية ❌'));
+        _safeEmit(CheckoutCouponError('الكوبون غير صحيح أو منتهي الصلاحية ❌'));
       }
     } catch (e) {
-      emit(CheckoutCouponError('حدث خطأ أثناء الاتصال بالخادم'));
+      _safeEmit(CheckoutCouponError('حدث خطأ أثناء الاتصال بالخادم'));
     }
   }
 
   void removeCoupon() {
     appliedCoupon = null;
-    emit(CheckoutInitial());
+    _safeEmit(CheckoutInitial());
   }
 
-  // الدفع الآمن عبر Paymob
   Future<void> getPaymobPaymentKey({
     required double totalAmount,
     required String phone,
     required String address,
-    required List<Map<String, dynamic>> items,
+    required List<JsonMap> items,
   }) async {
-    emit(CheckoutPaymobLoading());
+    _safeEmit(CheckoutPaymobLoading());
     try {
-      Map<String, dynamic> billingData = {
-        "first_name": "Client",
-        "last_name": "Name",
-        "email": "test@test.com",
-        "phone_number": phone,
-        "apartment": "NA",
-        "floor": "NA",
-        "street": "NA",
-        "building": "NA",
-        "shipping_method": "NA",
-        "postal_code": "NA",
-        "city": "Cairo",
-        "country": "EG",
-        "state": "NA"
+      final JsonMap billingData = {
+        'first_name': 'Client',
+        'last_name': 'Name',
+        'email': 'test@test.com',
+        'phone_number': phone,
+        'apartment': 'NA',
+        'floor': 'NA',
+        'street': 'NA',
+        'building': 'NA',
+        'shipping_method': 'NA',
+        'postal_code': 'NA',
+        'city': 'Cairo',
+        'country': 'EG',
+        'state': 'NA',
       };
 
-      String paymentKey = await PaymobManager.getPaymentKey(
+      final String paymentKey = await PaymobManager.getPaymentKey(
         amount: totalAmount,
         billingData: billingData,
         phone: phone,
@@ -119,29 +138,24 @@ class CheckoutCubit extends Cubit<CheckoutState> {
         items: items,
       );
 
-      emit(CheckoutPaymobSuccess(paymentKey));
+      _safeEmit(CheckoutPaymobSuccess(paymentKey));
     } catch (e) {
-      emit(CheckoutPaymobError(e.toString()));
+      _safeEmit(CheckoutPaymobError(e.toString()));
     }
   }
 
-  // الدفع بالمحفظة الإلكترونية
   Future<void> payWithWallet({
     required double totalAmount,
     required String walletPhoneNumber,
   }) async {
-    emit(CheckoutWalletLoading());
+    _safeEmit(CheckoutWalletLoading());
     try {
       throw Exception('خدمة المحافظ الإلكترونية قيد التحديث لرفع مستوى الأمان.');
     } catch (e) {
-      emit(CheckoutWalletError(e.toString()));
+      _safeEmit(CheckoutWalletError(e.toString()));
     }
   }
 
-  // الدالة الجديدة: إنشاء الطلب وخصم المخزون بنظام الدفعات (FIFO) والقيد المحاسبي
-  // الدالة الجديدة: إنشاء الطلب وخصم المخزون بنظام الدفعات (FIFO) والقيد المحاسبي + كاش باك الأمانة
-  // الدالة الجديدة: إنشاء الطلب وخصم المخزون بنظام الدفعات (FIFO) والقيد المحاسبي + كاش باك الأمانة
-  // الدالة الجديدة: إنشاء الطلب وخصم المخزون بنظام الدفعات (FIFO) والقيد المحاسبي + كاش باك الأمانة
   Future<void> placeOrder({
     required String userId,
     required List cartItems,
@@ -151,69 +165,70 @@ class CheckoutCubit extends Cubit<CheckoutState> {
     String orderType = 'online',
     double earnedCashback = 0.0,
     double usedCashback = 0.0,
+    double? itemsSubtotal,
+    bool hasOnDemandCompanion = false,
+    bool combineWithOnDemandShipment = true,
+    double extraSplitShippingFee = 0.0,
+    String idempotencyKey = '',
   }) async {
-    emit(CheckoutOrderLoading());
+    if (_isPlacingOrder) return;
+    _isPlacingOrder = true;
+    _safeEmit(CheckoutOrderLoading());
+
     try {
-      double discountAmount = subTotal - totalSellingAmount;
+      final double effectiveSubtotal = _roundMoney(itemsSubtotal ?? subTotal);
+      final double cleanSelling = _roundMoney(totalSellingAmount);
+      final double discountAmount = _roundMoney(
+        (effectiveSubtotal - cleanSelling).clamp(0.0, double.infinity),
+      );
+      final String finalStatus = (orderType == 'pos') ? 'Delivered' : 'Pending';
+      final String effectiveKey = idempotencyKey.trim().isNotEmpty
+          ? idempotencyKey.trim()
+          : 'ord_${userId}_${DateTime.now().millisecondsSinceEpoch}';
 
-      String finalStatus = (orderType == 'pos') ? 'Delivered' : 'Pending';
-
-      await _repo.placeOrderWithFIFO(
+      final String createdOrderId = await _repo.placeOrderWithFIFO(
         userId: userId,
-        cartItems: cartItems.cast(),
-        subtotal: subTotal,
+        cartItems: cartItems
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList(),
+        subtotal: effectiveSubtotal,
         discountAmount: discountAmount,
-        totalSellingAmount: totalSellingAmount,
-        shippingAddress: shippingAddress.cast(),
+        totalSellingAmount: cleanSelling,
+        shippingAddress: Map<String, dynamic>.from(shippingAddress),
         paymentMethod: paymentMethod,
         orderType: orderType,
         status: finalStatus,
+        earnedCashback: _roundMoney(earnedCashback),
+        usedCashback: _roundMoney(usedCashback),
+        hasOnDemandCompanion: hasOnDemandCompanion,
+        combineWithOnDemandShipment: combineWithOnDemandShipment,
+        extraSplitShippingFee: _roundMoney(extraSplitShippingFee),
+        idempotencyKey: effectiveKey,
       );
 
-      // ربط بيانات كاش باك الأمانة بالأوردر وتحديث محفظة العميل
-      if (userId != 'guest' && userId.isNotEmpty) {
-        final firestore = FirebaseFirestore.instance;
-
-        // 1. خصم الرصيد المستخدم من محفظة العميل فوراً
-        if (usedCashback > 0) {
-          await firestore.collection('users').doc(userId).set({
-            'cashbackBalance': FieldValue.increment(-usedCashback),
-          }, SetOptions(merge: true));
-        }
-
-        // 2. تسجيل قيمة الكاش باك المستحقة داخل مستند الأوردر ليُصرف عند التسليم (Delivered)
-        if (earnedCashback > 0 || usedCashback > 0) {
-          final userOrdersSnap = await firestore
-              .collection('orders')
-              .where('userId', isEqualTo: userId)
-              .get();
-
-          if (userOrdersSnap.docs.isNotEmpty) {
-            final sortedDocs = userOrdersSnap.docs.toList()
-              ..sort((a, b) {
-                final aTime = (a.data()['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
-                final bTime = (b.data()['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
-                return bTime.compareTo(aTime);
-              });
-
-            await sortedDocs.first.reference.update({
-              'earnedCashback': earnedCashback,
-              'usedCashback': usedCashback,
-              'cashbackCredited': orderType == 'pos',
-            });
-
-            if (orderType == 'pos' && earnedCashback > 0) {
-              await firestore.collection('users').doc(userId).set({
-                'cashbackBalance': FieldValue.increment(earnedCashback),
-              }, SetOptions(merge: true));
-            }
-          }
-        }
-      }
-
-      emit(CheckoutOrderSuccess());
+      _safeEmit(CheckoutOrderSuccess(createdOrderId));
     } catch (e) {
-      emit(CheckoutOrderError(e.toString().replaceAll('Exception: ', '')));
+      _safeEmit(
+        CheckoutOrderError(e.toString().replaceAll('Exception: ', '')),
+      );
+    } finally {
+      _isPlacingOrder = false;
     }
+  }
+
+  Future<void> linkOnDemandCompanionOrder({
+    required String stockOrderId,
+    required String onDemandOrderId,
+    required String onDemandOrderCode,
+    required bool combineWithOnDemandShipment,
+  }) async {
+    try {
+      await _repo.linkOnDemandCompanionOrder(
+        stockOrderId: stockOrderId,
+        onDemandOrderId: onDemandOrderId,
+        onDemandOrderCode: onDemandOrderCode,
+        combineWithOnDemandShipment: combineWithOnDemandShipment,
+      );
+    } catch (_) {}
   }
 }

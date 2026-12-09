@@ -32,12 +32,31 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
   final _magicLinkUrlController = TextEditingController();
   final _simulatorWholesaleController = TextEditingController(text: '1000');
 
-  // متحكمات إعدادات الظهور على الهوم والشارات
+  // متحكمات الظهور والشارات (العربي أساسي والإنجليزي اختياري)
   final _orderLimitController = TextEditingController();
+  final _ownedBadgeArController = TextEditingController();
+  final _ownedBadgeEnController = TextEditingController();
   final _consignBadgeArController = TextEditingController();
   final _consignBadgeEnController = TextEditingController();
   final _onDemandBadgeArController = TextEditingController();
   final _onDemandBadgeEnController = TextEditingController();
+
+  // متحكمات الدفعات والعربون والسلة المختلطة
+  final _urgentThresholdController = TextEditingController();
+  final _depositThresholdController = TextEditingController();
+  final _depositValueController = TextEditingController();
+  final _extraSplitShipFeeController = TextEditingController();
+
+  // نصوص المصداقية وقوالب الرسائل (تُعدّل عبر Modals منظمة)
+  late String _productTrustNoteAr;
+  late String _productTrustNoteEn;
+  late String _howWeWorkPolicyAr;
+  late String _howWeWorkPolicyEn;
+  late String _batchOrderPendingNoteAr;
+  late String _batchOrderPendingNoteEn;
+  late String _depositTransferInstructionsAr;
+  late String _whatsappCustomerConfirmTemplateAr;
+  late String _whatsappSupplierBatchTemplateAr;
 
   late bool _isModuleEnabled;
   late bool _autoApplySafePriceUpdates;
@@ -46,8 +65,19 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
   late bool _showOnDemandInHome;
   late bool _mergeOnDemandCategoriesInHome;
   late bool _showOnDemandBadgeOnHomeCard;
+  late String _ownedStockBadgeColorHex;
   late String _consignmentBadgeColorHex;
   late String _onDemandBadgeColorHex;
+
+  late bool _enableSupplierBatching;
+  late List<String> _defaultBatchSlots;
+  late bool _enableSmartDeposit;
+  late String _depositType; // 'percent' | 'fixed' | 'shipping'
+  late bool _enablePaymobCheckout;
+  late bool _defaultCombineMixedCartShipment;
+  late bool _allowSplitShipmentChoice;
+
+  bool _showOptionalEnglishFields = false;
 
   late List<PricingTierModel> _pricingTiers;
   late _TtlMap _categoryTtlHours;
@@ -59,9 +89,9 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
   FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'));
 
   static const List<String> _badgePresetHexes = [
+    '#15803D', // أخضر
     '#0B1E3F', // كحلي
     '#FF9F0A', // برتقالي
-    '#15803D', // أخضر
     '#0284C7', // أزرق
     '#B91C1C', // أحمر
     '#7C3AED', // بنفسجي
@@ -83,8 +113,28 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
     _showOnDemandInHome = config.showOnDemandInHome;
     _mergeOnDemandCategoriesInHome = config.mergeOnDemandCategoriesInHome;
     _showOnDemandBadgeOnHomeCard = config.showOnDemandBadgeOnHomeCard;
+    _ownedStockBadgeColorHex = config.ownedStockBadgeColorHex;
     _consignmentBadgeColorHex = config.consignmentBadgeColorHex;
     _onDemandBadgeColorHex = config.onDemandBadgeColorHex;
+
+    _enableSupplierBatching = config.enableSupplierBatching;
+    _defaultBatchSlots = List<String>.from(config.defaultBatchSlots);
+    _enableSmartDeposit = config.enableSmartDeposit;
+    _depositType = config.depositType;
+    _enablePaymobCheckout = config.enablePaymobCheckout;
+    _defaultCombineMixedCartShipment = config.defaultCombineMixedCartShipment;
+    _allowSplitShipmentChoice = config.allowSplitShipmentChoice;
+
+    _productTrustNoteAr = config.productTrustNoteAr;
+    _productTrustNoteEn = config.productTrustNoteEn;
+    _howWeWorkPolicyAr = config.howWeWorkPolicyAr;
+    _howWeWorkPolicyEn = config.howWeWorkPolicyEn;
+    _batchOrderPendingNoteAr = config.batchOrderPendingNoteAr;
+    _batchOrderPendingNoteEn = config.batchOrderPendingNoteEn;
+    _depositTransferInstructionsAr = config.depositTransferInstructionsAr;
+    _whatsappCustomerConfirmTemplateAr =
+        config.whatsappCustomerConfirmTemplateAr;
+    _whatsappSupplierBatchTemplateAr = config.whatsappSupplierBatchTemplateAr;
 
     _pricingTiers = List<PricingTierModel>.from(config.pricingTiers);
     _categoryTtlHours = _TtlMap.from(config.categoryTtlHours);
@@ -108,10 +158,19 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
     _magicLinkUrlController.text = config.magicLinkBaseUrl;
 
     _orderLimitController.text = config.defaultOnDemandOrderLimit.toString();
+    _ownedBadgeArController.text = config.ownedStockBadgeAr;
+    _ownedBadgeEnController.text = config.ownedStockBadgeEn;
     _consignBadgeArController.text = config.consignmentBadgeAr;
     _consignBadgeEnController.text = config.consignmentBadgeEn;
     _onDemandBadgeArController.text = config.onDemandBadgeAr;
     _onDemandBadgeEnController.text = config.onDemandBadgeEn;
+
+    _urgentThresholdController.text =
+        _cleanNum(config.urgentInquiryThresholdEgp);
+    _depositThresholdController.text = _cleanNum(config.depositThresholdEgp);
+    _depositValueController.text = _cleanNum(config.depositValue);
+    _extraSplitShipFeeController.text =
+        _cleanNum(config.extraSplitShipmentFeeEgp);
   }
 
   String _cleanNum(double value) {
@@ -145,20 +204,29 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
     _magicLinkUrlController.dispose();
     _simulatorWholesaleController.dispose();
     _orderLimitController.dispose();
+    _ownedBadgeArController.dispose();
+    _ownedBadgeEnController.dispose();
     _consignBadgeArController.dispose();
     _consignBadgeEnController.dispose();
     _onDemandBadgeArController.dispose();
     _onDemandBadgeEnController.dispose();
+    _urgentThresholdController.dispose();
+    _depositThresholdController.dispose();
+    _depositValueController.dispose();
+    _extraSplitShipFeeController.dispose();
     super.dispose();
   }
 
   OnDemandConfigModel _buildDraftConfig() {
+    final defaults = OnDemandConfigModel.defaults();
     final sortedTiers = List<PricingTierModel>.from(_pricingTiers)
       ..sort((a, b) => a.minWholesale.compareTo(b.minWholesale));
 
     final int confidenceInt =
     odParseInt(_aiConfidenceController.text, defaultValue: 85)
         .clamp(50, 99);
+
+    final sortedSlots = List<String>.from(_defaultBatchSlots)..sort();
 
     return OnDemandConfigModel(
       isModuleEnabled: _isModuleEnabled,
@@ -205,20 +273,81 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
       defaultOnDemandOrderLimit:
       odParseInt(_orderLimitController.text, defaultValue: 5).clamp(1, 99),
       showOnDemandBadgeOnHomeCard: _showOnDemandBadgeOnHomeCard,
+      ownedStockBadgeAr: _ownedBadgeArController.text.trim().isNotEmpty
+          ? _ownedBadgeArController.text.trim()
+          : defaults.ownedStockBadgeAr,
+      ownedStockBadgeEn: _ownedBadgeEnController.text.trim().isNotEmpty
+          ? _ownedBadgeEnController.text.trim()
+          : defaults.ownedStockBadgeEn,
+      ownedStockBadgeColorHex: _ownedStockBadgeColorHex,
       consignmentBadgeAr: _consignBadgeArController.text.trim().isNotEmpty
           ? _consignBadgeArController.text.trim()
-          : 'شحن فوري',
+          : defaults.consignmentBadgeAr,
       consignmentBadgeEn: _consignBadgeEnController.text.trim().isNotEmpty
           ? _consignBadgeEnController.text.trim()
-          : 'Instant Ship',
+          : defaults.consignmentBadgeEn,
       onDemandBadgeAr: _onDemandBadgeArController.text.trim().isNotEmpty
           ? _onDemandBadgeArController.text.trim()
-          : 'توفير ٢٤-٤٨ ساعة',
+          : defaults.onDemandBadgeAr,
       onDemandBadgeEn: _onDemandBadgeEnController.text.trim().isNotEmpty
           ? _onDemandBadgeEnController.text.trim()
-          : 'Ships in 24-48h',
+          : defaults.onDemandBadgeEn,
       consignmentBadgeColorHex: _consignmentBadgeColorHex,
       onDemandBadgeColorHex: _onDemandBadgeColorHex,
+      productTrustNoteAr: _productTrustNoteAr.trim().isNotEmpty
+          ? _productTrustNoteAr.trim()
+          : defaults.productTrustNoteAr,
+      productTrustNoteEn: _productTrustNoteEn.trim().isNotEmpty
+          ? _productTrustNoteEn.trim()
+          : defaults.productTrustNoteEn,
+      howWeWorkPolicyAr: _howWeWorkPolicyAr.trim().isNotEmpty
+          ? _howWeWorkPolicyAr.trim()
+          : defaults.howWeWorkPolicyAr,
+      howWeWorkPolicyEn: _howWeWorkPolicyEn.trim().isNotEmpty
+          ? _howWeWorkPolicyEn.trim()
+          : defaults.howWeWorkPolicyEn,
+      enableSupplierBatching: _enableSupplierBatching,
+      defaultBatchSlots:
+      sortedSlots.isNotEmpty ? sortedSlots : defaults.defaultBatchSlots,
+      urgentInquiryThresholdEgp: odParseDouble(
+        _urgentThresholdController.text,
+        defaultValue: defaults.urgentInquiryThresholdEgp,
+      ).clamp(0.0, 500000.0).toDouble(),
+      batchOrderPendingNoteAr: _batchOrderPendingNoteAr.trim().isNotEmpty
+          ? _batchOrderPendingNoteAr.trim()
+          : defaults.batchOrderPendingNoteAr,
+      batchOrderPendingNoteEn: _batchOrderPendingNoteEn.trim().isNotEmpty
+          ? _batchOrderPendingNoteEn.trim()
+          : defaults.batchOrderPendingNoteEn,
+      enableSmartDeposit: _enableSmartDeposit,
+      depositThresholdEgp: odParseDouble(
+        _depositThresholdController.text,
+        defaultValue: defaults.depositThresholdEgp,
+      ).clamp(0.0, 500000.0).toDouble(),
+      depositType: _depositType,
+      depositValue: odParseDouble(
+        _depositValueController.text,
+        defaultValue: defaults.depositValue,
+      ).clamp(0.0, 100000.0).toDouble(),
+      depositTransferInstructionsAr:
+      _depositTransferInstructionsAr.trim().isNotEmpty
+          ? _depositTransferInstructionsAr.trim()
+          : defaults.depositTransferInstructionsAr,
+      enablePaymobCheckout: _enablePaymobCheckout,
+      defaultCombineMixedCartShipment: _defaultCombineMixedCartShipment,
+      allowSplitShipmentChoice: _allowSplitShipmentChoice,
+      extraSplitShipmentFeeEgp: odParseDouble(
+        _extraSplitShipFeeController.text,
+        defaultValue: defaults.extraSplitShipmentFeeEgp,
+      ).clamp(0.0, 5000.0).toDouble(),
+      whatsappCustomerConfirmTemplateAr:
+      _whatsappCustomerConfirmTemplateAr.trim().isNotEmpty
+          ? _whatsappCustomerConfirmTemplateAr.trim()
+          : defaults.whatsappCustomerConfirmTemplateAr,
+      whatsappSupplierBatchTemplateAr:
+      _whatsappSupplierBatchTemplateAr.trim().isNotEmpty
+          ? _whatsappSupplierBatchTemplateAr.trim()
+          : defaults.whatsappSupplierBatchTemplateAr,
       updatedAt: DateTime.now(),
     );
   }
@@ -243,6 +372,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
     if (saved && mounted) {
       setState(() {
         _pricingTiers = draft.pricingTiers;
+        _defaultBatchSlots = draft.defaultBatchSlots;
         _lastUpdatedAt = draft.updatedAt;
       });
     }
@@ -262,8 +392,8 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
           children: [
             Text(
               isArabic
-                  ? 'هل تريد استعادة جميع شرائح التسعير والمهل الزمنية للقيم الافتراضية المقترحة؟ (لن يتم الحفظ إلا بعد الضغط على زر الحفظ)'
-                  : 'Restore all pricing tiers and thresholds to defaults? (Changes are applied only when you save)',
+                  ? 'هل تريد استعادة جميع الإعدادات والشارات والمهل للقيم الافتراضية المعتمدة؟ (لن يتم الحفظ إلا بعد الضغط على زر الحفظ)'
+                  : 'Restore all settings, badges, and thresholds to defaults? (Applied only when you save)',
               style: const TextStyle(
                 fontFamily: OnDemandUI.fontFamily,
                 color: Colors.white70,
@@ -330,6 +460,312 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
         });
       });
     }
+  }
+
+  String _depositTypeLabel(bool isArabic) {
+    switch (_depositType) {
+      case 'fixed':
+        return isArabic ? 'مبلغ ثابت (ج.م)' : 'Fixed Amount (EGP)';
+      case 'shipping':
+        return isArabic ? 'قيمة مصاريف الشحن' : 'Shipping Fee Value';
+      case 'percent':
+      default:
+        return isArabic ? 'نسبة مئوية من الطلب (%)' : 'Percentage (%)';
+    }
+  }
+
+  Future<void> _openDepositTypeModal() async {
+    FocusScope.of(context).unfocus();
+    final isArabic = context.isArabicRead;
+    final options = [
+      (
+      'percent',
+      isArabic ? 'نسبة مئوية من الطلب (%)' : 'Percentage (%)',
+      isArabic ? 'مثال: 10% من إجمالي قطع التوريد' : 'e.g. 10% of on-demand total',
+      ),
+      (
+      'fixed',
+      isArabic ? 'مبلغ ثابت (ج.م)' : 'Fixed Amount (EGP)',
+      isArabic ? 'مثال: 200 جنيه عربون جدية' : 'e.g. 200 EGP fixed deposit',
+      ),
+      (
+      'shipping',
+      isArabic ? 'قيمة مصاريف الشحن' : 'Shipping Fee Value',
+      isArabic
+          ? 'تحصيل قيمة الشحن فقط لتأكيد الجدية'
+          : 'Collect shipping fee only as confirmation',
+      ),
+    ];
+
+    final picked = await OnDemandUI.showDarkModal<String>(
+      context: context,
+      title: isArabic ? 'اختيار طريقة حساب العربون' : 'Select Deposit Type',
+      maxHeightFactor: 0.55,
+      builder: (sheetCtx) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: options.map((opt) {
+            final isSelected = _depositType == opt.$1;
+            return InkWell(
+              onTap: () => Navigator.of(sheetCtx).pop(opt.$1),
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? OnDemandUI.brandOrange.withValues(alpha: 0.14)
+                      : OnDemandUI.navyBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: isSelected
+                        ? OnDemandUI.brandOrange
+                        : OnDemandUI.borderPetrol,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      isSelected
+                          ? Icons.radio_button_checked_rounded
+                          : Icons.radio_button_off_rounded,
+                      color: isSelected
+                          ? OnDemandUI.brandOrange
+                          : Colors.white54,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            opt.$2,
+                            style: const TextStyle(
+                              fontFamily: OnDemandUI.fontFamily,
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            opt.$3,
+                            style: const TextStyle(
+                              fontFamily: OnDemandUI.fontFamily,
+                              color: Colors.white60,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }).toList(),
+        );
+      },
+    );
+
+    if (picked != null && mounted) {
+      setState(() => _depositType = picked);
+    }
+  }
+
+  Future<void> _addBatchSlotTime() async {
+    FocusScope.of(context).unfocus();
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: const TimeOfDay(hour: 13, minute: 0),
+    );
+    if (picked == null || !mounted) return;
+    final formatted =
+        '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
+    if (!_defaultBatchSlots.contains(formatted)) {
+      setState(() {
+        _defaultBatchSlots.add(formatted);
+        _defaultBatchSlots.sort();
+      });
+    }
+  }
+
+  Future<void> _openPoliciesAndTemplatesModal() async {
+    FocusScope.of(context).unfocus();
+    final isArabic = context.isArabicRead;
+    final trustArCtrl = TextEditingController(text: _productTrustNoteAr);
+    final howWeWorkArCtrl = TextEditingController(text: _howWeWorkPolicyAr);
+    final batchPendingArCtrl =
+    TextEditingController(text: _batchOrderPendingNoteAr);
+    final depositInstrCtrl =
+    TextEditingController(text: _depositTransferInstructionsAr);
+    final custWaCtrl =
+    TextEditingController(text: _whatsappCustomerConfirmTemplateAr);
+    final supWaCtrl =
+    TextEditingController(text: _whatsappSupplierBatchTemplateAr);
+
+    final applied = await OnDemandUI.showDarkModal<bool>(
+      context: context,
+      title: isArabic
+          ? 'نصوص المصداقية وقوالب رسائل واتساب'
+          : 'Trust Policies & WhatsApp Templates',
+      maxHeightFactor: 0.88,
+      builder: (sheetCtx) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              isArabic
+                  ? 'كل النصوص هنا تتحدث في التطبيق فوراً بدون تعديل كود.\nالمتغيرات المتاحة: {customer_name} • {order_code} • {items_list} • {total_amount} • {deposit_line} • {next_batch_time} • {supplier_name} • {batch_slot}'
+                  : 'All texts update live without app rebuild.',
+              style: const TextStyle(
+                fontFamily: OnDemandUI.fontFamily,
+                color: Colors.white60,
+                fontSize: 11.5,
+                height: 1.45,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: trustArCtrl,
+              maxLines: 2,
+              style: const TextStyle(
+                fontFamily: OnDemandUI.fontFamily,
+                color: Colors.white,
+                fontSize: 12.5,
+              ),
+              decoration: OnDemandUI.fieldDecoration(
+                isArabic
+                    ? 'سطر الثقة في صفحة المنتج'
+                    : 'Product Page Trust Note',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: batchPendingArCtrl,
+              maxLines: 3,
+              style: const TextStyle(
+                fontFamily: OnDemandUI.fontFamily,
+                color: Colors.white,
+                fontSize: 12.5,
+              ),
+              decoration: OnDemandUI.fieldDecoration(
+                isArabic
+                    ? 'رسالة جولة التأكيد بعد طلب التوريد'
+                    : 'Post-Order Batch Check Message',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: howWeWorkArCtrl,
+              maxLines: 4,
+              style: const TextStyle(
+                fontFamily: OnDemandUI.fontFamily,
+                color: Colors.white,
+                fontSize: 12.5,
+              ),
+              decoration: OnDemandUI.fieldDecoration(
+                isArabic
+                    ? 'نص صفحة «كيف نعمل وسياسة الاسترجاع»'
+                    : 'How We Work & Return Policy',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: depositInstrCtrl,
+              maxLines: 2,
+              style: const TextStyle(
+                fontFamily: OnDemandUI.fontFamily,
+                color: Colors.white,
+                fontSize: 12.5,
+              ),
+              decoration: OnDemandUI.fieldDecoration(
+                isArabic
+                    ? 'توضيح سياسة العربون للعميل'
+                    : 'Deposit Policy Explanation',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: custWaCtrl,
+              maxLines: 4,
+              style: const TextStyle(
+                fontFamily: OnDemandUI.fontFamily,
+                color: Colors.white,
+                fontSize: 12.5,
+              ),
+              decoration: OnDemandUI.fieldDecoration(
+                isArabic
+                    ? 'قالب واتساب تأكيد العميل'
+                    : 'Customer WhatsApp Confirm Template',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: supWaCtrl,
+              maxLines: 4,
+              style: const TextStyle(
+                fontFamily: OnDemandUI.fontFamily,
+                color: Colors.white,
+                fontSize: 12.5,
+              ),
+              decoration: OnDemandUI.fieldDecoration(
+                isArabic
+                    ? 'قالب واتساب دفعة استعلام المورد'
+                    : 'Supplier Batch WhatsApp Template',
+              ),
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              height: 48,
+              child: ElevatedButton.icon(
+                onPressed: () {
+                  FocusScope.of(sheetCtx).unfocus();
+                  Navigator.of(sheetCtx).pop(true);
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: OnDemandUI.brandOrange,
+                  foregroundColor: OnDemandUI.navyBg,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                icon: const Icon(Icons.check_rounded),
+                label: Text(
+                  isArabic ? 'تطبيق النصوص والقوالب' : 'Apply Texts & Templates',
+                  style: const TextStyle(
+                    fontFamily: OnDemandUI.fontFamily,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (applied == true && mounted) {
+      setState(() {
+        _productTrustNoteAr = trustArCtrl.text.trim();
+        _howWeWorkPolicyAr = howWeWorkArCtrl.text.trim();
+        _batchOrderPendingNoteAr = batchPendingArCtrl.text.trim();
+        _depositTransferInstructionsAr = depositInstrCtrl.text.trim();
+        _whatsappCustomerConfirmTemplateAr = custWaCtrl.text.trim();
+        _whatsappSupplierBatchTemplateAr = supWaCtrl.text.trim();
+      });
+    }
+
+    _disposeControllersSafe([
+      trustArCtrl,
+      howWeWorkArCtrl,
+      batchPendingArCtrl,
+      depositInstrCtrl,
+      custWaCtrl,
+      supWaCtrl,
+    ]);
   }
 
   Future<void> _openPricingTierModal({
@@ -768,8 +1204,8 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
             appBar: OnDemandUI.buildAppBar(
               context,
               title: context.tr(
-                'إعدادات التوريد والأتمتة (صفر ثوابت)',
-                'On-Demand & Automation Settings',
+                'إعدادات المتجر والأتمتة (صفر ثوابت)',
+                'Master Store & Automation Config',
               ),
             ),
             body: SingleChildScrollView(
@@ -780,13 +1216,13 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                   _buildHeaderKillSwitchCard(context),
                   const SizedBox(height: 16),
 
-                  // قسم التحكم الكامل بالظهور على الهوم والشارات والألوان
+                  // 1. الظهور على المتجر الرئيسي ولغة المصداقية (الشارات الـ 3)
                   _buildSectionCard(
                     title: context.tr(
-                      'الظهور على المتجر الرئيسي والشارات (صفر ثوابت)',
-                      'Home Storefront & Badges',
+                      'لغة المصداقية والشارات الـ 3 على الهوم',
+                      'Storefront Credibility & 3 Badges',
                     ),
-                    icon: Icons.storefront_rounded,
+                    icon: Icons.verified_rounded,
                     children: [
                       _buildSwitchTile(
                         title: context.tr(
@@ -794,7 +1230,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                           'Show On-Demand Products in Home',
                         ),
                         subtitle: context.tr(
-                          'أي منتج معتمد يظهر فوراً للعملاء ويختفي عند التجميد',
+                          'أي منتج معتمد يظهر فوراً ويختفي تلقائياً عند التجميد',
                           'Approved products appear live on Home',
                         ),
                         value: _showOnDemandInHome,
@@ -822,8 +1258,8 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                           'Show Availability Badge on Card',
                         ),
                         subtitle: context.tr(
-                          'تمييز بضاعة الأمانة الفورية عن التوريد عند الطلب',
-                          'Distinguish instant consignment vs on-demand',
+                          'تمييز واضح بين المخزون الفوري والتجهيز والتوريد عند الطلب',
+                          'Clearly distinguish owned stock, ready to pack & on-demand',
                         ),
                         value: _showOnDemandBadgeOnHomeCard,
                         onChanged: (v) =>
@@ -850,37 +1286,45 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _consignBadgeArController,
-                              style: const TextStyle(
-                                fontFamily: OnDemandUI.fontFamily,
-                                color: Colors.white,
-                                fontSize: 12.5,
-                              ),
-                              decoration: OnDemandUI.fieldDecoration(
-                                context.tr('شارة الأمانة (عربي)', 'Consign AR'),
-                              ),
-                            ),
+
+                      // شارة المخزون المملوك
+                      TextField(
+                        controller: _ownedBadgeArController,
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: Colors.white,
+                          fontSize: 13,
+                        ),
+                        decoration: OnDemandUI.fieldDecoration(
+                          context.tr(
+                            'شارة مخزونك الجاهز (عربي)',
+                            'Owned Stock Badge (AR)',
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: _consignBadgeEnController,
-                              textDirection: TextDirection.ltr,
-                              style: const TextStyle(
-                                fontFamily: OnDemandUI.fontFamily,
-                                color: Colors.white,
-                                fontSize: 12.5,
-                              ),
-                              decoration: OnDemandUI.fieldDecoration(
-                                context.tr('شارة الأمانة (EN)', 'Consign EN'),
-                              ),
-                            ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      _buildColorHexPickerRow(
+                        label: context.tr('لون شارة المخزون:', 'Stock Color:'),
+                        selectedHex: _ownedStockBadgeColorHex,
+                        onSelect: (hex) =>
+                            setState(() => _ownedStockBadgeColorHex = hex),
+                      ),
+                      const SizedBox(height: 12),
+
+                      // شارة الأمانة (تظهر للعميل بصياغة آمنة بدون كلمة أمانة)
+                      TextField(
+                        controller: _consignBadgeArController,
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: Colors.white,
+                          fontSize: 13,
+                        ),
+                        decoration: OnDemandUI.fieldDecoration(
+                          context.tr(
+                            'شارة بضاعة الأمانة للعميل (عربي)',
+                            'Consignment Client Badge (AR)',
                           ),
-                        ],
+                        ),
                       ),
                       const SizedBox(height: 8),
                       _buildColorHexPickerRow(
@@ -890,49 +1334,414 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                             setState(() => _consignmentBadgeColorHex = hex),
                       ),
                       const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _onDemandBadgeArController,
-                              style: const TextStyle(
-                                fontFamily: OnDemandUI.fontFamily,
-                                color: Colors.white,
-                                fontSize: 12.5,
-                              ),
-                              decoration: OnDemandUI.fieldDecoration(
-                                context.tr('شارة التوريد (عربي)', 'On-Demand AR'),
-                              ),
-                            ),
+
+                      // شارة التوريد عند الطلب (ممنوع 24-48 ساعة)
+                      TextField(
+                        controller: _onDemandBadgeArController,
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: Colors.white,
+                          fontSize: 13,
+                        ),
+                        decoration: OnDemandUI.fieldDecoration(
+                          context.tr(
+                            'شارة التوريد عند الطلب (عربي — بدون وعد زمني ثابت)',
+                            'On-Demand Badge (AR - No fixed ETA)',
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: _onDemandBadgeEnController,
-                              textDirection: TextDirection.ltr,
-                              style: const TextStyle(
-                                fontFamily: OnDemandUI.fontFamily,
-                                color: Colors.white,
-                                fontSize: 12.5,
-                              ),
-                              decoration: OnDemandUI.fieldDecoration(
-                                context.tr('شارة التوريد (EN)', 'On-Demand EN'),
-                              ),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                       const SizedBox(height: 8),
                       _buildColorHexPickerRow(
-                        label: context.tr('لون شارة التوريد:', 'On-Demand Color:'),
+                        label:
+                        context.tr('لون شارة التوريد:', 'On-Demand Color:'),
                         selectedHex: _onDemandBadgeColorHex,
                         onSelect: (hex) =>
                             setState(() => _onDemandBadgeColorHex = hex),
+                      ),
+                      const SizedBox(height: 10),
+
+                      // خيار إظهار حقول الإنجليزي الاختيارية فقط عند الحاجة
+                      InkWell(
+                        onTap: () => setState(() =>
+                        _showOptionalEnglishFields =
+                        !_showOptionalEnglishFields),
+                        borderRadius: BorderRadius.circular(10),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Row(
+                            children: [
+                              Icon(
+                                _showOptionalEnglishFields
+                                    ? Icons.expand_less_rounded
+                                    : Icons.translate_rounded,
+                                color: OnDemandUI.infoCyan,
+                                size: 18,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                _showOptionalEnglishFields
+                                    ? context.tr(
+                                  'إخفاء نصوص الإنجليزي الاختيارية',
+                                  'Hide Optional English Fields',
+                                )
+                                    : context.tr(
+                                  'تعديل نصوص الإنجليزي (اختياري — تُملأ تلقائياً)',
+                                  'Edit Optional English Badges',
+                                ),
+                                style: const TextStyle(
+                                  fontFamily: OnDemandUI.fontFamily,
+                                  color: OnDemandUI.infoCyan,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (_showOptionalEnglishFields) ...[
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _ownedBadgeEnController,
+                          textDirection: TextDirection.ltr,
+                          style: const TextStyle(
+                            fontFamily: OnDemandUI.fontFamily,
+                            color: Colors.white,
+                            fontSize: 12.5,
+                          ),
+                          decoration: OnDemandUI.fieldDecoration(
+                            'Owned Stock Badge (EN - Optional)',
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _consignBadgeEnController,
+                          textDirection: TextDirection.ltr,
+                          style: const TextStyle(
+                            fontFamily: OnDemandUI.fontFamily,
+                            color: Colors.white,
+                            fontSize: 12.5,
+                          ),
+                          decoration: OnDemandUI.fieldDecoration(
+                            'Consignment Badge (EN - Optional)',
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _onDemandBadgeEnController,
+                          textDirection: TextDirection.ltr,
+                          style: const TextStyle(
+                            fontFamily: OnDemandUI.fontFamily,
+                            color: Colors.white,
+                            fontSize: 12.5,
+                          ),
+                          decoration: OnDemandUI.fieldDecoration(
+                            'On-Demand Badge (EN - Optional)',
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      OnDemandUI.buildModalSelectorField(
+                        label: context.tr(
+                          'نصوص المصداقية وقوالب رسائل واتساب',
+                          'Trust Policies & WhatsApp Templates',
+                        ),
+                        valueText: context.tr(
+                          'تعديل سطر الثقة + كيف نعمل + قوالب واتساب',
+                          'Edit Trust Note, Policy & WhatsApp Templates',
+                        ),
+                        subtitle: context.tr(
+                          'تتحديث فورياً في التطبيق بدون تعديل كود',
+                          'Updates live across the app with zero rebuilds',
+                        ),
+                        icon: Icons.chat_rounded,
+                        onTap: _openPoliciesAndTemplatesModal,
                       ),
                     ],
                   ),
                   const SizedBox(height: 16),
 
+                  // 2. نظام الدفعات المجمعة للموردين (Supplier Inquiry Batching)
+                  _buildSectionCard(
+                    title: context.tr(
+                      'نظام الدفعات المجمّعة للموردين (بدون إزعاج)',
+                      'Supplier Inquiry Batching Schedule',
+                    ),
+                    icon: Icons.schedule_send_rounded,
+                    trailing: InkWell(
+                      onTap: _addBatchSlotTime,
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: OnDemandUI.brandOrange.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color:
+                            OnDemandUI.brandOrange.withValues(alpha: 0.7),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.add_alarm_rounded,
+                              color: OnDemandUI.brandOrange,
+                              size: 16,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              context.tr('ميعاد', 'Add Slot'),
+                              style: const TextStyle(
+                                fontFamily: OnDemandUI.fontFamily,
+                                color: OnDemandUI.brandOrange,
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    children: [
+                      _buildSwitchTile(
+                        title: context.tr(
+                          'تفعيل تجميع الطلبات في مواعيد يومية ثابتة',
+                          'Enable Daily Batched Supplier Inquiries',
+                        ),
+                        subtitle: context.tr(
+                          'تُجمع طلبات التوريد وتُرسل للمورد دفعة واحدة في المواعيد المحددة',
+                          'Batch orders and ping suppliers once per scheduled slot',
+                        ),
+                        value: _enableSupplierBatching,
+                        onChanged: (v) =>
+                            setState(() => _enableSupplierBatching = v),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        context.tr(
+                          'مواعيد الدفعات اليومية الافتراضية:',
+                          'Default Daily Batch Slots:',
+                        ),
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: Colors.white70,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: _defaultBatchSlots.map((slot) {
+                          return Chip(
+                            backgroundColor: OnDemandUI.navyBg,
+                            side: const BorderSide(
+                              color: OnDemandUI.brandOrange,
+                            ),
+                            label: Text(
+                              OnDemandConfigModel.formatSlot12Hour(
+                                slot,
+                                isArabic: isArabic,
+                              ),
+                              style: const TextStyle(
+                                fontFamily: OnDemandUI.fontFamily,
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                            deleteIcon: _defaultBatchSlots.length > 1
+                                ? const Icon(
+                              Icons.close_rounded,
+                              size: 16,
+                              color: OnDemandUI.dangerRed,
+                            )
+                                : null,
+                            onDeleted: _defaultBatchSlots.length > 1
+                                ? () => setState(
+                                    () => _defaultBatchSlots.remove(slot))
+                                : null,
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _urgentThresholdController,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        inputFormatters: [_decimalFormatter],
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: OnDemandUI.brandOrange,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        decoration: OnDemandUI.fieldDecoration(
+                          context.tr(
+                            'حد الاستعلام الفوري العاجل (ج.م — استثناء من الدفعة)',
+                            'Urgent Instant-Inquiry Threshold (EGP)',
+                          ),
+                          prefixIcon: Icons.flash_on_rounded,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // 3. سياسة العربون الذكي والسلة المختلطة وبوابات الدفع
+                  _buildSectionCard(
+                    title: context.tr(
+                      'العربون الذكي، السلة المختلطة، والدفع',
+                      'Smart Deposit, Mixed Cart & Payment',
+                    ),
+                    icon: Icons.account_balance_wallet_rounded,
+                    children: [
+                      _buildSwitchTile(
+                        title: context.tr(
+                          'تفعيل سياسة العربون الذكي لطلبات التوريد',
+                          'Enable Smart Deposit Policy',
+                        ),
+                        subtitle: context.tr(
+                          'يُطلب عربون جدية بعد تأكيد المورد للطلبات فوق الحد أو الأصناف الخاصة',
+                          'Request deposit after supplier confirmation for high-risk orders',
+                        ),
+                        value: _enableSmartDeposit,
+                        onChanged: (v) =>
+                            setState(() => _enableSmartDeposit = v),
+                      ),
+                      if (_enableSmartDeposit) ...[
+                        const SizedBox(height: 12),
+                        OnDemandUI.buildModalSelectorField(
+                          label: context.tr(
+                            'طريقة حساب العربون',
+                            'Deposit Calculation Method',
+                          ),
+                          valueText: _depositTypeLabel(isArabic),
+                          icon: Icons.payments_outlined,
+                          onTap: _openDepositTypeModal,
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _depositThresholdController,
+                                keyboardType:
+                                const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                                inputFormatters: [_decimalFormatter],
+                                style: const TextStyle(
+                                  fontFamily: OnDemandUI.fontFamily,
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                                decoration: OnDemandUI.fieldDecoration(
+                                  context.tr(
+                                    'حد التفعيل (ج.م)',
+                                    'Trigger Limit (EGP)',
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextField(
+                                controller: _depositValueController,
+                                keyboardType:
+                                const TextInputType.numberWithOptions(
+                                  decimal: true,
+                                ),
+                                inputFormatters: [_decimalFormatter],
+                                style: const TextStyle(
+                                  fontFamily: OnDemandUI.fontFamily,
+                                  color: OnDemandUI.brandOrange,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                                decoration: OnDemandUI.fieldDecoration(
+                                  _depositType == 'percent'
+                                      ? context.tr('النسبة %', 'Percent %')
+                                      : context.tr('القيمة (ج.م)', 'Value EGP'),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      _buildSwitchTile(
+                        title: context.tr(
+                          'تجميع السلة المختلطة في شحنة واحدة افتراضياً',
+                          'Combine Mixed Cart in One Shipment by Default',
+                        ),
+                        subtitle: context.tr(
+                          'مخزون + توريد يتشحنوا سوا ببوليصة واحدة لتوفير الشحن على العميل',
+                          'Ship stock + on-demand together in a single waybill',
+                        ),
+                        value: _defaultCombineMixedCartShipment,
+                        onChanged: (v) => setState(
+                                () => _defaultCombineMixedCartShipment = v),
+                      ),
+                      const SizedBox(height: 8),
+                      _buildSwitchTile(
+                        title: context.tr(
+                          'السماح للعميل باختيار شحن المتوفر فوراً بشحنة مستقلة',
+                          'Allow Customer to Request Split Shipment',
+                        ),
+                        subtitle: context.tr(
+                          'يعرض تكلفة الشحنة الإضافية بوضوح للعميل قبل التأكيد',
+                          'Clearly shows extra shipment cost before confirmation',
+                        ),
+                        value: _allowSplitShipmentChoice,
+                        onChanged: (v) =>
+                            setState(() => _allowSplitShipmentChoice = v),
+                      ),
+                      if (_allowSplitShipmentChoice) ...[
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _extraSplitShipFeeController,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          inputFormatters: [_decimalFormatter],
+                          style: const TextStyle(
+                            fontFamily: OnDemandUI.fontFamily,
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                          ),
+                          decoration: OnDemandUI.fieldDecoration(
+                            context.tr(
+                              'تكلفة الشحنة الإضافية عند فصل السلة (ج.م)',
+                              'Extra Split Shipment Fee (EGP)',
+                            ),
+                            prefixIcon: Icons.local_shipping_outlined,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 10),
+                      _buildSwitchTile(
+                        title: context.tr(
+                          'إظهار بوابة الدفع الإلكتروني (Paymob)',
+                          'Enable Online Payment Gateway (Paymob)',
+                        ),
+                        subtitle: context.tr(
+                          'مغلقة حالياً — الاعتماد على COD والتحويل الموثق (إنستا باي/فودافون كاش)',
+                          'Disabled by default — COD & verified transfers active',
+                        ),
+                        value: _enablePaymobCheckout,
+                        onChanged: (v) =>
+                            setState(() => _enablePaymobCheckout = v),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // 4. محرك التسعير التلقائي والحد الأدنى للربح
                   _buildSectionCard(
                     title: context.tr(
                       'محرك التسعير التلقائي والحد الأدنى للربح',
@@ -951,7 +1760,8 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                           color: OnDemandUI.brandOrange.withValues(alpha: 0.16),
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(
-                            color: OnDemandUI.brandOrange.withValues(alpha: 0.7),
+                            color:
+                            OnDemandUI.brandOrange.withValues(alpha: 0.7),
                           ),
                         ),
                         child: Row(
@@ -1079,7 +1889,8 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                           ),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: OnDemandUI.brandOrange.withValues(alpha: 0.45),
+                            color:
+                            OnDemandUI.brandOrange.withValues(alpha: 0.45),
                           ),
                         ),
                         child: Column(
@@ -1164,6 +1975,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                   ),
                   const SizedBox(height: 16),
 
+                  // 5. بوت التليجرام والرابط السحري والأتمتة
                   _buildSectionCard(
                     title: context.tr(
                       'بوت التليجرام والرابط السحري والأتمتة',
@@ -1200,7 +2012,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                         ),
                         decoration: OnDemandUI.fieldDecoration(
                           context.tr(
-                            'Telegram Admin Chat ID (لتنبيهاتك الفورية)',
+                            'Telegram Admin Chat ID (لتنبيهاتك واستقبال الكتالوجات)',
                             'Telegram Admin Chat ID',
                           ),
                           prefixIcon: Icons.admin_panel_settings_rounded,
@@ -1241,11 +2053,11 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                       const SizedBox(height: 8),
                       _buildSwitchTile(
                         title: context.tr(
-                          'تجميد المنتجات المختفية / المنتهية الصلاحية تلقائياً',
+                          'تجميد المنتجات المنتهية الصلاحية تلقائياً',
                           'Auto-Freeze Disappeared / Expired Items',
                         ),
                         subtitle: context.tr(
-                          'يمنع طلب أي منتج اختفى من كتالوج اليوم أو عدّى مدة الـ TTL',
+                          'يمنع طلب أي منتج عدّى مدة الـ TTL بدون تحديث سعر',
                           'Prevents orders on stale or missing catalog items',
                         ),
                         value: _autoFreezeDisappearedItems,
@@ -1255,12 +2067,12 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                       const SizedBox(height: 8),
                       _buildSwitchTile(
                         title: context.tr(
-                          'تفعيل واتساب كاحتياطي للموردين',
-                          'Enable WhatsApp Fallback',
+                          'تفعيل واتساب كاحتياطي للموردين التقليديين',
+                          'Enable WhatsApp Fallback for Suppliers',
                         ),
                         subtitle: context.tr(
-                          'إظهار زر إرسال الرابط السحري عبر واتساب للمورد بدون تيليجرام',
-                          'Allow WhatsApp Magic-Link ping for non-Telegram suppliers',
+                          'إظهار زر إرسال دفعة الاستعلام عبر واتساب + تسجيل الرد يدوياً',
+                          'Allow WhatsApp batch ping + quick manual response',
                         ),
                         value: _whatsappFallbackEnabled,
                         onChanged: (v) =>
@@ -1270,6 +2082,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                   ),
                   const SizedBox(height: 16),
 
+                  // 6. حراس الأمان والمهل الزمنية
                   _buildSectionCard(
                     title: context.tr(
                       'حراس الأمان والمهل الزمنية (SLA & TTL)',
@@ -1457,6 +2270,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                   ),
                   const SizedBox(height: 16),
 
+                  // 7. مختبر السوق 80/20
                   _buildSectionCard(
                     title: context.tr(
                       'معايير مختبر السوق 80/20 (التخرج للمخزون الخاص)',
@@ -1580,7 +2394,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                       icon: const Icon(Icons.restore_rounded, size: 19),
                       label: Text(
                         context.tr(
-                          'استعادة القيم الافتراضية المقترحة',
+                          'استعادة القيم الافتراضية المعتمدة',
                           'Restore Recommended Defaults',
                         ),
                         style: const TextStyle(
@@ -1723,7 +2537,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                   ),
                 ),
               ),
-              ?trailing,
+              if (trailing != null) trailing,
             ],
           ),
           const SizedBox(height: 12),

@@ -12,6 +12,9 @@ import '../../cart/logic/cart_cubit.dart';
 import '../logic/checkout_cubit.dart';
 import '../data/models/address_model.dart';
 import 'addresses_screen.dart';
+import '../../on_demand/data/models/on_demand_config_model.dart';
+import '../../on_demand/data/models/on_demand_order_model.dart';
+import '../../on_demand/data/repos/on_demand_core_repo.dart';
 import '../../on_demand/data/repos/on_demand_orders_ledger_repo.dart';
 import '../../on_demand/services/on_demand_ai_pipeline_service.dart';
 
@@ -37,472 +40,533 @@ class CheckoutScreen extends StatefulWidget {
 }
 
 class _CheckoutScreenState extends State<CheckoutScreen> {
-  final _formKey = GlobalKey<FormState>();
-  final TextEditingController _couponController = TextEditingController();
-  final TextEditingController _fullNameController = TextEditingController();
-  final TextEditingController _phoneController = TextEditingController();
-  final TextEditingController _addressController = TextEditingController();
-  final TextEditingController _walletPhoneController = TextEditingController();
-  final TextEditingController _instapayRefController = TextEditingController();
+final _formKey = GlobalKey<FormState>();
+final TextEditingController _couponController = TextEditingController();
+final TextEditingController _fullNameController = TextEditingController();
+final TextEditingController _phoneController = TextEditingController();
+final TextEditingController _addressController = TextEditingController();
+final TextEditingController _walletPhoneController = TextEditingController();
+final TextEditingController _instapayRefController = TextEditingController();
 
-  String _selectedPaymentMethod = 'cash';
+String _selectedPaymentMethod = 'cash';
 
-  // متغيرات جلب إعدادات الدفع والـ QR من الفايربيز أوتوماتيك
-  bool isLoadingPaymentSettings = true;
-  String activeWalletType = 'orange';
-  String activeWalletPhone = '01281776444';
-  String? activeWalletQrUrl;
+// إعدادات الدفع والـ QR من Firestore
+bool isLoadingPaymentSettings = true;
+String activeWalletType = 'orange';
+String activeWalletPhone = '01281776444';
+String? activeWalletQrUrl;
 
-  String activeInstaBank = 'nbk';
-  String activeInstaVpa = 'store@nbk';
-  String? activeInstaQrUrl;
+String activeInstaBank = 'nbk';
+String activeInstaVpa = 'store@nbk';
+String? activeInstaQrUrl;
 
-  // متغيرات نظام كاش باك الأمانة (Honest CashBack)
-  bool _isCashbackEnabled = true;
-  double _cashbackPercentage = 3.0;
-  double _maxCashbackPerOrder = 150.0;
-  double _minOrderForCashback = 500.0;
-  int _minCompletedOrdersRequired = 0;
+// إعدادات نظام كاش باك الأمانة (Honest CashBack)
+bool _isCashbackEnabled = true;
+double _cashbackPercentage = 3.0;
+double _maxCashbackPerOrder = 150.0;
+double _minOrderForCashback = 500.0;
+int _minCompletedOrdersRequired = 0;
 
-  double _userCashbackBalance = 0.0;
-  int _userCompletedOrdersCount = 0;
-  bool _useAvailableCashback = false;
+double _userCashbackBalance = 0.0;
+int _userCompletedOrdersCount = 0;
+bool _useAvailableCashback = false;
 
-  final Color primaryNavy = const Color(0xFF0D1B2A);
-  final Color brandOrange = const Color(0xFFFF9F0A);
+// إعدادات التوريد والمصداقية والسلة المختلطة الديناميكية (صفر ثوابت)
+OnDemandConfigModel _storeConfig = OnDemandConfigModel.defaults();
+bool _hasStockInCart = false;
+bool _hasOnDemandInCart = false;
+bool _combineMixedShipment = true;
 
-  // متغيرات فصل سلة التوريد عند الطلب (On-Demand) بدون لمس CheckoutRepo
-  bool _isPlacingOnDemandOrder = false;
-  List<_JsonMap> _pendingOnDemandItems = [];
-  double _pendingOnDemandDiscount = 0.0;
-  String _pendingOnDemandUserId = 'guest';
-  _JsonMap _pendingOnDemandShipping = {};
-  String _pendingOnDemandPaymentDesc = 'Cash';
+final Color primaryNavy = const Color(0xFF0D1B2A);
+final Color brandOrange = const Color(0xFFFF9F0A);
 
-  @override
-  void initState() {
-    super.initState();
-    context.read<CheckoutCubit>().initCheckout(widget.cartTotal);
-    _fetchPaymentSettingsFromFirebase();
-    _fetchCashbackData();
-  }
+// متغيرات استكمال أوردر التوريد بعد نجاح أوردر المخزون (السلة المختلطة)
+bool _isPlacingOnDemandOrder = false;
+List<_JsonMap> _pendingOnDemandItems = [];
+double _pendingOnDemandDiscount = 0.0;
+double _pendingExtraSplitFee = 0.0;
+bool _pendingCombineShipment = true;
+String _pendingOnDemandUserId = 'guest';
+_JsonMap _pendingOnDemandShipping = {};
+String _pendingOnDemandPaymentDesc = 'Cash';
 
-  double _calcItemsSubtotal(List<_JsonMap> items) {
-    double total = 0.0;
-    for (final item in items) {
-      final price = double.tryParse(
-        (item['price'] ?? item['unitPrice'] ?? 0).toString(),
-      ) ??
-          0.0;
-      final qty = int.tryParse(
-        (item['quantity'] ?? item['qty'] ?? 1).toString(),
-      ) ??
-          1;
-      total += price * qty;
-    }
-    return total;
-  }
+@override
+void initState() {
+super.initState();
+context.read<CheckoutCubit>().initCheckout(widget.cartTotal);
+_fetchPaymentSettingsFromFirebase();
+_fetchCashbackData();
+_loadStoreConfigAndInspectCart();
+}
 
-  /// فصل عناصر السلة بدقة: مخزون خاص vs توريد عند الطلب
-  Future<_CartSplitResult> _splitCartItems(List<_JsonMap> rawItems) async {
-    final List<_JsonMap> stockItems = [];
-    final List<_JsonMap> onDemandItems = [];
-    final firestore = FirebaseFirestore.instance;
+Future<void> _loadStoreConfigAndInspectCart() async {
+try {
+final config = await OnDemandCoreRepo().getPublicConfig();
+final rawItems = getIt<CartCubit>()
+.cartItemsAsMap
+.map((e) => Map<String, dynamic>.from(e))
+.toList();
+final split = await _splitCartItems(rawItems);
+if (!mounted) return;
+setState(() {
+_storeConfig = config;
+_combineMixedShipment = config.defaultCombineMixedCartShipment;
+_hasStockInCart = split.stockItems.isNotEmpty;
+_hasOnDemandInCart = split.onDemandItems.isNotEmpty;
+});
+} catch (_) {}
+}
 
-    for (final raw in rawItems) {
-      final item = Map<String, dynamic>.from(raw);
-      final bool flaggedOnDemand = item['isOnDemand'] == true ||
-          item['source'] == 'on_demand' ||
-          item['productSource'] == 'on_demand';
+double _calcItemsSubtotal(List<_JsonMap> items) {
+double total = 0.0;
+for (final item in items) {
+final price = double.tryParse(
+(item['price'] ?? item['unitPrice'] ?? 0).toString(),
+) ??
+0.0;
+final qty = int.tryParse(
+(item['quantity'] ?? item['qty'] ?? 1).toString(),
+) ??
+1;
+total += price * qty;
+}
+return total;
+}
 
-      if (flaggedOnDemand) {
-        onDemandItems.add(item);
-        continue;
-      }
+/// فصل عناصر السلة بدقة: مخزون خاص vs توريد عند الطلب
+Future<_CartSplitResult> _splitCartItems(List<_JsonMap> rawItems) async {
+final List<_JsonMap> stockItems = [];
+final List<_JsonMap> onDemandItems = [];
+final firestore = FirebaseFirestore.instance;
 
-      final pid = (item['productId'] ?? item['id'] ?? '').toString().trim();
-      if (pid.isNotEmpty) {
-        final odDoc =
-        await firestore.collection('on_demand_products').doc(pid).get();
-        if (odDoc.exists) {
-          onDemandItems.add(item);
-          continue;
-        }
-      }
+for (final raw in rawItems) {
+final item = Map<String, dynamic>.from(raw);
+final bool flaggedOnDemand = item['isOnDemand'] == true ||
+item['source'] == 'on_demand' ||
+item['productSource'] == 'on_demand';
 
-      stockItems.add(item);
-    }
+if (flaggedOnDemand) {
+onDemandItems.add(item);
+continue;
+}
 
-    return _CartSplitResult(
-      stockItems: stockItems,
-      onDemandItems: onDemandItems,
-    );
-  }
+final pid = (item['productId'] ?? item['id'] ?? '').toString().trim();
+if (pid.isNotEmpty) {
+final odDoc =
+await firestore.collection('on_demand_products').doc(pid).get();
+if (odDoc.exists) {
+onDemandItems.add(item);
+continue;
+}
+}
 
-  /// تنفيذ أوردر التوريد عند الطلب وإرسال تنبيه البوت للمورد تلقائياً
-  Future<String?> _submitOnDemandOrder({
-    required String userId,
-    required List<_JsonMap> onDemandItems,
-    required _JsonMap shippingAddress,
-    required String paymentMethod,
-    required double discountAmount,
-    String notes = '',
-  }) async {
-    final odRepo = OnDemandOrdersLedgerRepo();
-    final aiService = OnDemandAiPipelineService();
+stockItems.add(item);
+}
 
-    final createdOrder = await odRepo.placeOnDemandOrder(
-      userId: userId,
-      rawCartItems: onDemandItems,
-      shippingAddress: shippingAddress,
-      paymentMethod: paymentMethod,
-      discountAmount: discountAmount,
-      notes: notes,
-    );
+return _CartSplitResult(
+stockItems: stockItems,
+onDemandItems: onDemandItems,
+);
+}
 
-    if (!createdOrder.isConsignmentInstant) {
-      try {
-        await aiService.dispatchOrderToSupplierBot(createdOrder.id);
-      } catch (_) {}
-    }
+/// تنفيذ أوردر التوريد عند الطلب (يدخل طابور الدفعة تلقائياً إلا إذا كان عاجلاً أو أمانة)
+Future<OnDemandOrderModel> _submitOnDemandOrder({
+required String userId,
+required List<_JsonMap> onDemandItems,
+required _JsonMap shippingAddress,
+required String paymentMethod,
+required double discountAmount,
+String parentCartOrderId = '',
+bool combineWithStockShipment = true,
+double extraSplitShippingFee = 0.0,
+String notes = '',
+}) async {
+final odRepo = OnDemandOrdersLedgerRepo();
+final aiService = OnDemandAiPipelineService();
 
-    return createdOrder.displayCode;
-  }
+final createdOrder = await odRepo.placeOnDemandOrder(
+userId: userId,
+rawCartItems: onDemandItems,
+shippingAddress: shippingAddress,
+paymentMethod: paymentMethod,
+discountAmount: discountAmount,
+parentCartOrderId: parentCartOrderId,
+combineWithStockShipment: combineWithStockShipment,
+extraSplitShippingFee: extraSplitShippingFee,
+notes: notes,
+);
 
-  /// استكمال أوردر التوريد بعد نجاح أوردر المخزون الخاص (في حالة السلة المختلطة)
-  Future<void> _finalizeAfterStockOrderSuccess() async {
-    final bool ar = context.isArabicRead;
-    String? odCode;
-    String? odError;
+// إرسال فوري للبوت فقط إذا كان الطلب عاجلاً (awaitingSupplier) وليس في طابور الدفعة (pending)
+if (createdOrder.status == OnDemandOrderStatus.awaitingSupplier &&
+!createdOrder.isConsignmentInstant) {
+try {
+await aiService.dispatchOrderToSupplierBot(createdOrder.id);
+} catch (_) {}
+}
 
-    if (_pendingOnDemandItems.isNotEmpty) {
-      if (mounted) setState(() => _isPlacingOnDemandOrder = true);
-      try {
-        odCode = await _submitOnDemandOrder(
-          userId: _pendingOnDemandUserId,
-          onDemandItems: List<_JsonMap>.from(_pendingOnDemandItems),
-          shippingAddress: Map<String, dynamic>.from(_pendingOnDemandShipping),
-          paymentMethod: _pendingOnDemandPaymentDesc,
-          discountAmount: _pendingOnDemandDiscount,
-          notes: 'طلب مختلط مع أوردر مخزون المتجر',
-        );
-      } catch (e) {
-        odError = e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
-      } finally {
-        _pendingOnDemandItems = [];
-        _pendingOnDemandDiscount = 0.0;
-        if (mounted) setState(() => _isPlacingOnDemandOrder = false);
-      }
-    }
+return createdOrder;
+}
 
-    getIt<CartCubit>().clearCart();
-    if (!mounted) return;
+/// استكمال أوردر التوريد وربطه بأوردر المخزون بعد نجاح أوردر المخزون الخاص
+Future<void> _finalizeAfterStockOrderSuccess(String stockOrderId) async {
+final bool ar = context.isArabicRead;
+final cubit = context.read<CheckoutCubit>();
+OnDemandOrderModel? createdOd;
+String? odError;
 
-    String successMsg = ar
-        ? 'تم تسجيل طلبك وتجهيزه بنجاح 🚀\nسيتم التواصل معك قريباً.'
-        : 'Your order has been placed and is being prepared 🚀\nWe will contact you soon.';
+if (_pendingOnDemandItems.isNotEmpty) {
+if (mounted) setState(() => _isPlacingOnDemandOrder = true);
+try {
+createdOd = await _submitOnDemandOrder(
+userId: _pendingOnDemandUserId,
+onDemandItems: List<_JsonMap>.from(_pendingOnDemandItems),
+shippingAddress: Map<String, dynamic>.from(_pendingOnDemandShipping),
+paymentMethod: _pendingOnDemandPaymentDesc,
+discountAmount: _pendingOnDemandDiscount,
+parentCartOrderId: stockOrderId,
+combineWithStockShipment: _pendingCombineShipment,
+extraSplitShippingFee: _pendingExtraSplitFee,
+notes: _pendingCombineShipment
+? 'طلب مختلط — تجميع في شحنة واحدة مع أوردر المخزون'
+: 'طلب مختلط — شحنة مستقلة لمنتجات التوريد',
+);
 
-    if (odCode != null) {
-      successMsg = ar
-          ? 'تم تسجيل طلب المخزون وطلب التوريد ($odCode) بنجاح 🚀\nسيتم التواصل معك قريباً.'
-          : 'Both stock order and On-Demand order ($odCode) were placed 🚀';
-    } else if (odError != null) {
-      successMsg = ar
-          ? 'تم تسجيل طلب المخزون بنجاح ✅\nملاحظة بخصوص منتجات التوريد: $odError'
-          : 'Stock order placed ✅\nOn-Demand note: $odError';
-    }
+if (stockOrderId.isNotEmpty) {
+await cubit.linkOnDemandCompanionOrder(
+stockOrderId: stockOrderId,
+onDemandOrderId: createdOd.id,
+onDemandOrderCode: createdOd.displayCode,
+combineWithOnDemandShipment: _pendingCombineShipment,
+);
+}
+} catch (e) {
+odError = e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
+} finally {
+_pendingOnDemandItems = [];
+_pendingOnDemandDiscount = 0.0;
+_pendingExtraSplitFee = 0.0;
+if (mounted) setState(() => _isPlacingOnDemandOrder = false);
+}
+}
 
-    _showCenterDialog(
-      ar ? 'تم الطلب بنجاح' : 'Order Placed Successfully',
-      successMsg,
-      isSuccess: true,
-      onDismiss: () {
-        if (mounted) {
-          context.pushReplacement(Routes.orders);
-        }
-      },
-    );
-  }
+getIt<CartCubit>().clearCart();
+if (!mounted) return;
 
-  Future<void> _fetchCashbackData() async {
-    try {
-      final firestore = FirebaseFirestore.instance;
-      bool isCashbackEnabled = _isCashbackEnabled;
-      double cashbackPercentage = _cashbackPercentage;
-      double maxCashbackPerOrder = _maxCashbackPerOrder;
-      double minOrderForCashback = _minOrderForCashback;
-      int minCompletedOrdersRequired = _minCompletedOrdersRequired;
-      double userCashbackBalance = _userCashbackBalance;
-      int userCompletedOrdersCount = _userCompletedOrdersCount;
+String successMsg = ar
+? 'تم تسجيل طلبك وتجهيزه بنجاح 🚀\nسيتم التواصل معك قريباً.'
+: 'Your order has been placed and is being prepared 🚀\nWe will contact you soon.';
 
-      final settingsDoc = await firestore
-          .collection('settings')
-          .doc('loyalty_settings')
-          .get();
-      if (settingsDoc.exists && settingsDoc.data() != null) {
-        final s = settingsDoc.data()!;
-        isCashbackEnabled = s['isCashbackEnabled'] ?? true;
-        cashbackPercentage =
-            double.tryParse((s['cashbackPercentage'] ?? 3.0).toString()) ?? 3.0;
-        maxCashbackPerOrder =
-            double.tryParse((s['maxCashbackPerOrder'] ?? 150.0).toString()) ??
-                150.0;
-        minOrderForCashback =
-            double.tryParse((s['minOrderForCashback'] ?? 500.0).toString()) ??
-                500.0;
-        minCompletedOrdersRequired =
-            int.tryParse((s['minCompletedOrdersRequired'] ?? 0).toString()) ??
-                0;
-      }
+if (createdOd != null) {
+final slotText = createdOd.scheduledBatchSlot.isNotEmpty
+? createdOd.scheduledBatchSlot
+: _storeConfig.getNextBatchSlotLabel(isArabic: ar);
+final batchNote = (ar
+? _storeConfig.batchOrderPendingNoteAr
+: _storeConfig.batchOrderPendingNoteEn)
+.replaceAll('{next_batch_time}', slotText);
 
-      final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid != null && uid.isNotEmpty) {
-        final userDoc = await firestore.collection('users').doc(uid).get();
-        if (userDoc.exists && userDoc.data() != null) {
-          userCashbackBalance = double.tryParse(
-            (userDoc.data()!['cashbackBalance'] ?? 0).toString(),
-          ) ??
-              0.0;
-        }
+successMsg = ar
+? 'تم تسجيل طلب المخزون وطلب التوريد (${createdOd.displayCode}) بنجاح 🚀\n\n$batchNote'
+: 'Both stock order and On-Demand order (${createdOd.displayCode}) were placed 🚀\n\n$batchNote';
+} else if (odError != null) {
+successMsg = ar
+? 'تم تسجيل طلب المخزون بنجاح ✅\nملاحظة بخصوص منتجات التوريد: $odError'
+: 'Stock order placed ✅\nOn-Demand note: $odError';
+}
 
-        final ordersSnap = await firestore
-            .collection('orders')
-            .where('userId', isEqualTo: uid)
-            .get();
+_showCenterDialog(
+ar ? 'تم الطلب بنجاح' : 'Order Placed Successfully',
+successMsg,
+isSuccess: true,
+onDismiss: () {
+if (mounted) {
+context.pushReplacement(Routes.orders);
+}
+},
+);
+}
 
-        int completedCount = 0;
-        for (final doc in ordersSnap.docs) {
-          final st = (doc.data()['status'] ?? '').toString().toLowerCase();
-          if (st == 'delivered' || st == 'completed' || st == 'تم التسليم') {
-            completedCount++;
-          }
-        }
-        userCompletedOrdersCount = completedCount;
-      }
+Future<void> _fetchCashbackData() async {
+try {
+final firestore = FirebaseFirestore.instance;
+bool isCashbackEnabled = _isCashbackEnabled;
+double cashbackPercentage = _cashbackPercentage;
+double maxCashbackPerOrder = _maxCashbackPerOrder;
+double minOrderForCashback = _minOrderForCashback;
+int minCompletedOrdersRequired = _minCompletedOrdersRequired;
+double userCashbackBalance = _userCashbackBalance;
+int userCompletedOrdersCount = _userCompletedOrdersCount;
 
-      if (!mounted) return;
-      setState(() {
-        _isCashbackEnabled = isCashbackEnabled;
-        _cashbackPercentage = cashbackPercentage;
-        _maxCashbackPerOrder = maxCashbackPerOrder;
-        _minOrderForCashback = minOrderForCashback;
-        _minCompletedOrdersRequired = minCompletedOrdersRequired;
-        _userCashbackBalance = userCashbackBalance;
-        _userCompletedOrdersCount = userCompletedOrdersCount;
-      });
-    } catch (_) {}
-  }
+final settingsDoc = await firestore
+.collection('settings')
+.doc('loyalty_settings')
+.get();
+if (settingsDoc.exists && settingsDoc.data() != null) {
+final s = settingsDoc.data()!;
+isCashbackEnabled = s['isCashbackEnabled'] ?? true;
+cashbackPercentage =
+double.tryParse((s['cashbackPercentage'] ?? 3.0).toString()) ?? 3.0;
+maxCashbackPerOrder =
+double.tryParse((s['maxCashbackPerOrder'] ?? 150.0).toString()) ??
+150.0;
+minOrderForCashback =
+double.tryParse((s['minOrderForCashback'] ?? 500.0).toString()) ??
+500.0;
+minCompletedOrdersRequired =
+int.tryParse((s['minCompletedOrdersRequired'] ?? 0).toString()) ??
+0;
+}
 
-  Future<void> _fetchPaymentSettingsFromFirebase() async {
-    try {
-      final doc = await FirebaseFirestore.instance
-          .collection('settings')
-          .doc('payment_methods')
-          .get();
+final uid = FirebaseAuth.instance.currentUser?.uid;
+if (uid != null && uid.isNotEmpty) {
+final userDoc = await firestore.collection('users').doc(uid).get();
+if (userDoc.exists && userDoc.data() != null) {
+userCashbackBalance = double.tryParse(
+(userDoc.data()!['cashbackBalance'] ?? 0).toString(),
+) ??
+0.0;
+}
 
-      if (!mounted) return;
+final ordersSnap = await firestore
+.collection('orders')
+.where('userId', isEqualTo: uid)
+.get();
 
-      if (doc.exists && doc.data() != null) {
-        final data = doc.data()!;
-        setState(() {
-          activeWalletType = data['selectedWallet'] ?? 'orange';
-          if (activeWalletType == 'orange') {
-            activeWalletPhone = data['orangePhone'] ?? '01281776444';
-            activeWalletQrUrl = data['orangeQrUrl'];
-          } else if (activeWalletType == 'vodafone') {
-            activeWalletPhone = data['vodafonePhone'] ?? '01012345678';
-            activeWalletQrUrl = data['vodafoneQrUrl'];
-          } else {
-            activeWalletPhone = data['etisalatPhone'] ?? '01111111111';
-            activeWalletQrUrl = data['etisalatQrUrl'];
-          }
+int completedCount = 0;
+for (final doc in ordersSnap.docs) {
+final st = (doc.data()['status'] ?? '').toString().toLowerCase();
+if (st == 'delivered' || st == 'completed' || st == 'تم التسليم') {
+completedCount++;
+}
+}
+userCompletedOrdersCount = completedCount;
+}
 
-          activeInstaBank = data['selectedInstaPayBank'] ?? 'nbk';
-          if (activeInstaBank == 'nbk') {
-            activeInstaVpa = data['nbkVpa'] ?? 'store@nbk';
-            activeInstaQrUrl = data['nbkQrUrl'];
-          } else {
-            activeInstaVpa = data['ahlyVpa'] ?? 'store@ahly';
-            activeInstaQrUrl = data['ahlyQrUrl'];
-          }
-        });
-      }
-    } catch (e) {
-      debugPrint("Error fetching dynamic payment settings: $e");
-    } finally {
-      if (mounted) {
-        setState(() => isLoadingPaymentSettings = false);
-      }
-    }
-  }
+if (!mounted) return;
+setState(() {
+_isCashbackEnabled = isCashbackEnabled;
+_cashbackPercentage = cashbackPercentage;
+_maxCashbackPerOrder = maxCashbackPerOrder;
+_minOrderForCashback = minOrderForCashback;
+_minCompletedOrdersRequired = minCompletedOrdersRequired;
+_userCashbackBalance = userCashbackBalance;
+_userCompletedOrdersCount = userCompletedOrdersCount;
+});
+} catch (_) {}
+}
 
-  @override
-  void dispose() {
-    _couponController.dispose();
-    _fullNameController.dispose();
-    _phoneController.dispose();
-    _addressController.dispose();
-    _walletPhoneController.dispose();
-    _instapayRefController.dispose();
-    super.dispose();
-  }
+Future<void> _fetchPaymentSettingsFromFirebase() async {
+try {
+final doc = await FirebaseFirestore.instance
+.collection('settings')
+.doc('payment_methods')
+.get();
 
-  Future<void> _launchWalletPayment(double amount) async {
-    final bool isArabic = context.isArabicRead;
-    final String ussdCode =
-    Uri.encodeComponent('*115*$activeWalletPhone*${amount.toInt()}#');
-    final Uri uri = Uri.parse('tel:$ussdCode');
-    final bool canLaunch = await canLaunchUrl(uri);
-    if (!mounted) return;
+if (!mounted) return;
 
-    if (canLaunch) {
-      await launchUrl(uri);
-    } else {
-      _showCenterDialog(
-        isArabic ? 'تنبيه' : 'Notice',
-        isArabic
-            ? 'تعذر فتح تطبيق الاتصال تلقائياً، يرجى المسح بالـ QR أو التحويل اليدوي.'
-            : 'Unable to open the dialer automatically. Please scan the QR code or transfer manually.',
-      );
-    }
-  }
+if (doc.exists && doc.data() != null) {
+final data = doc.data()!;
+setState(() {
+activeWalletType = data['selectedWallet'] ?? 'orange';
+if (activeWalletType == 'orange') {
+activeWalletPhone = data['orangePhone'] ?? '01281776444';
+activeWalletQrUrl = data['orangeQrUrl'];
+} else if (activeWalletType == 'vodafone') {
+activeWalletPhone = data['vodafonePhone'] ?? '01012345678';
+activeWalletQrUrl = data['vodafoneQrUrl'];
+} else {
+activeWalletPhone = data['etisalatPhone'] ?? '01111111111';
+activeWalletQrUrl = data['etisalatQrUrl'];
+}
 
-  Future<void> _launchInstaPay() async {
-    final bool isArabic = context.isArabicRead;
-    final Uri uri = Uri.parse('https://instapay.eg');
-    final bool canLaunch = await canLaunchUrl(uri);
-    if (!mounted) return;
+activeInstaBank = data['selectedInstaPayBank'] ?? 'nbk';
+if (activeInstaBank == 'nbk') {
+activeInstaVpa = data['nbkVpa'] ?? 'store@nbk';
+activeInstaQrUrl = data['nbkQrUrl'];
+} else {
+activeInstaVpa = data['ahlyVpa'] ?? 'store@ahly';
+activeInstaQrUrl = data['ahlyQrUrl'];
+}
+});
+}
+} catch (e) {
+debugPrint("Error fetching dynamic payment settings: $e");
+} finally {
+if (mounted) {
+setState(() => isLoadingPaymentSettings = false);
+}
+}
+}
 
-    if (canLaunch) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } else {
-      _showCenterDialog(
-        isArabic ? 'تنبيه' : 'Notice',
-        isArabic
-            ? 'يرجى التحويل المباشر على حساب InstaPay للمتجر.'
-            : 'Please transfer directly to the store InstaPay account.',
-      );
-    }
-  }
+@override
+void dispose() {
+_couponController.dispose();
+_fullNameController.dispose();
+_phoneController.dispose();
+_addressController.dispose();
+_walletPhoneController.dispose();
+_instapayRefController.dispose();
+super.dispose();
+}
 
-  Future<void> _openAddressPicker() async {
-    final AddressModel? selectedAddress = await Navigator.push<AddressModel>(
-      context,
-      MaterialPageRoute(
-        builder: (context) => const AddressesScreen(isPickerMode: true),
-      ),
-    );
+Future<void> _launchWalletPayment(double amount) async {
+final bool isArabic = context.isArabicRead;
+final String ussdCode =
+Uri.encodeComponent('*115*$activeWalletPhone*${amount.toInt()}#');
+final Uri uri = Uri.parse('tel:$ussdCode');
+final bool canLaunch = await canLaunchUrl(uri);
+if (!mounted) return;
 
-    if (!mounted) return;
+if (canLaunch) {
+await launchUrl(uri);
+} else {
+_showCenterDialog(
+isArabic ? 'تنبيه' : 'Notice',
+isArabic
+? 'تعذر فتح تطبيق الاتصال تلقائياً، يرجى المسح بالـ QR أو التحويل اليدوي.'
+: 'Unable to open the dialer automatically. Please scan the QR code or transfer manually.',
+);
+}
+}
 
-    if (selectedAddress != null) {
-      setState(() {
-        _fullNameController.text = selectedAddress.fullName;
-        _phoneController.text = selectedAddress.phone;
-        _addressController.text =
-        '${selectedAddress.city} - ${selectedAddress.streetAddress}';
-      });
+Future<void> _launchInstaPay() async {
+final bool isArabic = context.isArabicRead;
+final Uri uri = Uri.parse('https://instapay.eg');
+final bool canLaunch = await canLaunchUrl(uri);
+if (!mounted) return;
 
-      final bool isArabic = context.isArabicRead;
-      _showCenterDialog(
-        isArabic ? 'تنبيه' : 'Notice',
-        isArabic ? 'تم اختيار العنوان بنجاح ✅' : 'Address selected successfully ✅',
-        isSuccess: false,
-      );
-    }
-  }
+if (canLaunch) {
+await launchUrl(uri, mode: LaunchMode.externalApplication);
+} else {
+_showCenterDialog(
+isArabic ? 'تنبيه' : 'Notice',
+isArabic
+? 'يرجى التحويل المباشر على حساب InstaPay للمتجر.'
+: 'Please transfer directly to the store InstaPay account.',
+);
+}
+}
 
-  void _showCenterDialog(
-      String title,
-      String message, {
-        bool isSuccess = false,
-        VoidCallback? onDismiss,
-      }) {
-    if (!mounted) return;
-    final bool isArabic = context.isArabicRead;
-    showDialog(
-      context: context,
-      barrierDismissible: !isSuccess,
-      builder: (dialogContext) => Directionality(
-        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
-        child: Dialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          child: Padding(
-            padding: const EdgeInsets.all(24.0),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: isSuccess
-                        ? brandOrange.withValues(alpha: 0.1)
-                        : primaryNavy.withValues(alpha: 0.1),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    isSuccess
-                        ? Icons.check_circle_rounded
-                        : Icons.info_outline_rounded,
-                    color: isSuccess ? brandOrange : primaryNavy,
-                    size: 48,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontFamily: 'Cairo',
-                    fontSize: 20,
-                    color: primaryNavy,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  message,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontFamily: 'Cairo',
-                    fontSize: 14,
-                    color: Colors.black87,
-                    height: 1.5,
-                  ),
-                ),
-                const SizedBox(height: 24),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.pop(dialogContext);
-                      if (onDismiss != null) onDismiss();
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: primaryNavy,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    child: Text(
-                      isArabic ? 'حسناً' : 'OK',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontFamily: 'Cairo',
-                        fontSize: 16,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+Future<void> _openAddressPicker() async {
+final AddressModel? selectedAddress = await Navigator.push<AddressModel>(
+context,
+MaterialPageRoute(
+builder: (context) => const AddressesScreen(isPickerMode: true),
+),
+);
+
+if (!mounted) return;
+
+if (selectedAddress != null) {
+setState(() {
+_fullNameController.text = selectedAddress.fullName;
+_phoneController.text = selectedAddress.phone;
+_addressController.text =
+'${selectedAddress.city} - ${selectedAddress.streetAddress}';
+});
+
+final bool isArabic = context.isArabicRead;
+_showCenterDialog(
+isArabic ? 'تنبيه' : 'Notice',
+isArabic ? 'تم اختيار العنوان بنجاح ✅' : 'Address selected successfully ✅',
+isSuccess: false,
+);
+}
+}
+
+void _showCenterDialog(
+String title,
+String message, {
+bool isSuccess = false,
+VoidCallback? onDismiss,
+}) {
+if (!mounted) return;
+final bool isArabic = context.isArabicRead;
+showDialog(
+context: context,
+barrierDismissible: !isSuccess,
+builder: (dialogContext) => Directionality(
+textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+child: Dialog(
+shape:
+RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+child: Padding(
+padding: const EdgeInsets.all(24.0),
+child: Column(
+mainAxisSize: MainAxisSize.min,
+children: [
+Container(
+padding: const EdgeInsets.all(16),
+decoration: BoxDecoration(
+color: isSuccess
+? brandOrange.withValues(alpha: 0.1)
+: primaryNavy.withValues(alpha: 0.1),
+shape: BoxShape.circle,
+),
+child: Icon(
+isSuccess
+? Icons.check_circle_rounded
+: Icons.info_outline_rounded,
+color: isSuccess ? brandOrange : primaryNavy,
+size: 48,
+),
+),
+const SizedBox(height: 16),
+Text(
+title,
+style: TextStyle(
+fontWeight: FontWeight.bold,
+fontFamily: 'Cairo',
+fontSize: 20,
+color: primaryNavy,
+),
+),
+const SizedBox(height: 8),
+Text(
+message,
+textAlign: TextAlign.center,
+style: const TextStyle(
+fontFamily: 'Cairo',
+fontSize: 14,
+color: Colors.black87,
+height: 1.5,
+),
+),
+const SizedBox(height: 24),
+SizedBox(
+width: double.infinity,
+child: ElevatedButton(
+onPressed: () {
+Navigator.pop(dialogContext);
+if (onDismiss != null) onDismiss();
+},
+style: ElevatedButton.styleFrom(
+backgroundColor: primaryNavy,
+elevation: 0,
+shape: RoundedRectangleBorder(
+borderRadius: BorderRadius.circular(12),
+),
+padding: const EdgeInsets.symmetric(vertical: 12),
+),
+child: Text(
+isArabic ? 'حسناً' : 'OK',
+style: const TextStyle(
+color: Colors.white,
+fontWeight: FontWeight.bold,
+fontFamily: 'Cairo',
+fontSize: 16,
+),
+),
+),
+),
+],
+),
+),
+),
+),
+);
+}
+// ================== بداية الجزء الثاني (2 من 2) ==================
 
   @override
   Widget build(BuildContext context) {
@@ -563,10 +627,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             }
 
             if (state is CheckoutOrderSuccess) {
-              _finalizeAfterStockOrderSuccess();
+              _finalizeAfterStockOrderSuccess(state.orderId);
             } else if (state is CheckoutOrderError) {
               _pendingOnDemandItems = [];
               _pendingOnDemandDiscount = 0.0;
+              _pendingExtraSplitFee = 0.0;
               _showCenterDialog(ar ? 'خطأ' : 'Error', state.error);
             }
 
@@ -596,8 +661,17 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   : _userCashbackBalance;
             }
 
-            double finalPayableTotal =
-            (baseTotalAfterCoupon - usedCashbackAmount)
+            final bool isMixedCart = _hasStockInCart && _hasOnDemandInCart;
+            final double activeExtraSplitFee =
+            (isMixedCart &&
+                _storeConfig.allowSplitShipmentChoice &&
+                !_combineMixedShipment)
+                ? _storeConfig.extraSplitShipmentFeeEgp
+                : 0.0;
+
+            double finalPayableTotal = ((baseTotalAfterCoupon -
+                usedCashbackAmount +
+                activeExtraSplitFee))
                 .clamp(0.0, double.infinity);
 
             // حساب الكاش باك المتوقع ربحه من هذا الطلب
@@ -618,6 +692,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               earnedCashbackAmount =
                   double.parse(earnedCashbackAmount.toStringAsFixed(1));
             }
+
+            final nextBatchLabel = _storeConfig.getNextBatchSlotLabel(
+              isArabic: isArabic,
+            );
+            final trustNote = isArabic
+                ? _storeConfig.productTrustNoteAr
+                : _storeConfig.productTrustNoteEn;
 
             return Form(
               key: _formKey,
@@ -709,6 +790,33 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                               ],
                             ),
                           ],
+                          if (activeExtraSplitFee > 0) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  context.tr(
+                                    'شحن إضافي (فصل الشحنة):',
+                                    'Extra Split Shipment Fee:',
+                                  ),
+                                  style: const TextStyle(
+                                    color: Color(0xFF0056D2),
+                                    fontFamily: 'Cairo',
+                                  ),
+                                ),
+                                Text(
+                                  '+ ${context.fmtNum(activeExtraSplitFee.toStringAsFixed(0))} ${context.currency}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF0056D2),
+                                    fontFamily: 'Cairo',
+                                    fontSize: 15,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                           const Padding(
                             padding: EdgeInsets.symmetric(vertical: 12),
                             child: Divider(height: 1, color: Color(0xFFEEEEEE)),
@@ -741,7 +849,152 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                     ),
                   ),
 
-                  // 🌟 بطاقة كاش باك الأمانة (Honest CashBack)
+                  // بطاقة السلة المختلطة ومواعيد التأكيد اليومية (ديناميكية من الإعدادات)
+                  if (_hasOnDemandInCart) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: primaryNavy.withValues(alpha: 0.25),
+                          width: 1.5,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.schedule_send_rounded,
+                                color: brandOrange,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  isArabic
+                                      ? 'أقرب جولة تأكيد يومية لطلبات التوريد: $nextBatchLabel'
+                                      : 'Next daily availability check: $nextBatchLabel',
+                                  style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12.5,
+                                    color: primaryNavy,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            trustNote,
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 11.5,
+                              color: Colors.black54,
+                              height: 1.4,
+                            ),
+                          ),
+                          if (isMixedCart &&
+                              _storeConfig.allowSplitShipmentChoice) ...[
+                            const Divider(height: 18),
+                            Text(
+                              isArabic
+                                  ? 'طريقة شحن السلة المختلطة (متوفر + توريد):'
+                                  : 'Mixed Cart Shipment Option:',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12.5,
+                                color: primaryNavy,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: InkWell(
+                                    onTap: () => setState(
+                                          () => _combineMixedShipment = true,
+                                    ),
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: _combineMixedShipment
+                                            ? brandOrange.withValues(alpha: 0.14)
+                                            : Colors.grey.shade50,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: _combineMixedShipment
+                                              ? brandOrange
+                                              : Colors.grey.shade300,
+                                          width: 1.4,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        isArabic
+                                            ? 'تجميع في شحنة واحدة (مجاني)'
+                                            : 'Combine in 1 shipment (Free)',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontFamily: 'Cairo',
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.bold,
+                                          color: primaryNavy,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: InkWell(
+                                    onTap: () => setState(
+                                          () => _combineMixedShipment = false,
+                                    ),
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: !_combineMixedShipment
+                                            ? brandOrange.withValues(alpha: 0.14)
+                                            : Colors.grey.shade50,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: !_combineMixedShipment
+                                              ? brandOrange
+                                              : Colors.grey.shade300,
+                                          width: 1.4,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        isArabic
+                                            ? 'فصل الشحنتين (+${context.fmtNum(_storeConfig.extraSplitShipmentFeeEgp.toStringAsFixed(0))} ج)'
+                                            : 'Split (+${_storeConfig.extraSplitShipmentFeeEgp.toStringAsFixed(0)} EGP)',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontFamily: 'Cairo',
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.bold,
+                                          color: primaryNavy,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  // بطاقة كاش باك الأمانة (Honest CashBack)
                   if (_isCashbackEnabled &&
                       (earnedCashbackAmount > 0 ||
                           _userCashbackBalance > 0 ||
@@ -1008,8 +1261,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                 ),
                               ),
                             ),
-                            validator: (value) =>
-                            (value == null || value.isEmpty)
+                            validator: (value) => (value == null || value.isEmpty)
                                 ? context.trRead(
                               'برجاء إدخال اسم المستلم',
                               'Please enter recipient name',
@@ -1044,8 +1296,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                 ),
                               ),
                             ),
-                            validator: (value) =>
-                            (value == null || value.isEmpty)
+                            validator: (value) => (value == null || value.isEmpty)
                                 ? context.trRead(
                               'برجاء إدخال رقم الهاتف',
                               'Please enter phone number',
@@ -1080,8 +1331,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                 ),
                               ),
                             ),
-                            validator: (value) =>
-                            (value == null || value.isEmpty)
+                            validator: (value) => (value == null || value.isEmpty)
                                 ? context.trRead(
                               'برجاء إدخال العنوان',
                               'Please enter delivery address',
@@ -1432,8 +1682,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             'address': _addressController.text.trim(),
                             'phone': _phoneController.text.trim(),
                           };
-                          final List<_JsonMap> rawItems =
-                          getIt<CartCubit>()
+                          final List<_JsonMap> rawItems = getIt<CartCubit>()
                               .cartItemsAsMap
                               .map((e) => Map<String, dynamic>.from(e))
                               .toList();
@@ -1446,8 +1695,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
                             final stockItems = split.stockItems;
                             final onDemandItems = split.onDemandItems;
+                            final String idemKey =
+                                'chk_${userId}_${DateTime.now().millisecondsSinceEpoch}';
 
-                            // 1) سلة مخزون خاص فقط (السلوك القديم 100%)
+                            // 1) سلة مخزون خاص فقط
                             if (onDemandItems.isEmpty) {
                               setState(
                                     () => _isPlacingOnDemandOrder = false,
@@ -1460,6 +1711,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                 paymentMethod: paymentDesc,
                                 earnedCashback: earnedCashbackAmount,
                                 usedCashback: usedCashbackAmount,
+                                itemsSubtotal: cubit.subTotal,
+                                idempotencyKey: idemKey,
                               );
                               return;
                             }
@@ -1470,12 +1723,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                               (couponDiscount + usedCashbackAmount)
                                   .clamp(0.0, double.infinity);
 
-                              final odCode = await _submitOnDemandOrder(
+                              final createdOd = await _submitOnDemandOrder(
                                 userId: userId,
                                 onDemandItems: onDemandItems,
                                 shippingAddress: shippingAddress,
                                 paymentMethod: paymentDesc,
                                 discountAmount: totalDeductions,
+                                notes: 'طلب توريد مباشر من المتجر',
                               );
 
                               // خصم رصيد الكاش باك المستخدم إن وجد
@@ -1485,12 +1739,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                   await FirebaseFirestore.instance
                                       .collection('users')
                                       .doc(userId)
-                                      .update({
+                                      .set({
                                     'cashbackBalance':
                                     FieldValue.increment(
                                       -usedCashbackAmount,
                                     ),
-                                  });
+                                  }, SetOptions(merge: true));
                                 } catch (_) {}
                               }
 
@@ -1501,13 +1755,26 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                               );
 
                               final ar = context.isArabicRead;
+                              final slotText =
+                              createdOd.scheduledBatchSlot.isNotEmpty
+                                  ? createdOd.scheduledBatchSlot
+                                  : _storeConfig.getNextBatchSlotLabel(
+                                isArabic: ar,
+                              );
+                              final batchNote = (ar
+                                  ? _storeConfig
+                                  .batchOrderPendingNoteAr
+                                  : _storeConfig
+                                  .batchOrderPendingNoteEn)
+                                  .replaceAll('{next_batch_time}', slotText);
+
                               _showCenterDialog(
                                 ar
                                     ? 'تم الطلب بنجاح'
                                     : 'Order Placed Successfully',
                                 ar
-                                    ? 'تم تسجيل طلب التوريد ($odCode) بنجاح 🚀\nسيتم تأكيده والتواصل معك قريباً.'
-                                    : 'Your On-Demand order ($odCode) has been placed 🚀',
+                                    ? 'تم تسجيل طلب التوريد (${createdOd.displayCode}) بنجاح 🚀\n\n$batchNote'
+                                    : 'Your On-Demand order (${createdOd.displayCode}) has been placed 🚀\n\n$batchNote',
                                 isSuccess: true,
                                 onDismiss: () {
                                   if (mounted) {
@@ -1519,13 +1786,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                             }
 
                             // 3) سلة مختلطة (مخزون خاص + توريد عند الطلب)
-                            final stockRaw =
-                            _calcItemsSubtotal(stockItems);
+                            final stockRaw = _calcItemsSubtotal(stockItems);
                             final onDemandRaw =
                             _calcItemsSubtotal(onDemandItems);
                             final totalRaw = stockRaw + onDemandRaw;
-                            final totalDeductions =
-                            (cubit.subTotal - finalPayableTotal)
+                            final totalDeductions = (couponDiscount +
+                                usedCashbackAmount)
                                 .clamp(0.0, double.infinity);
 
                             final onDemandRatio = totalRaw > 0
@@ -1535,12 +1801,18 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                               (totalDeductions * onDemandRatio)
                                   .toStringAsFixed(2),
                             );
-                            final stockPayable = (finalPayableTotal -
-                                (onDemandRaw - onDemandDiscount))
+                            final stockDiscount = (totalDeductions -
+                                onDemandDiscount)
+                                .clamp(0.0, stockRaw);
+                            final stockPayable =
+                            (stockRaw - stockDiscount)
                                 .clamp(0.0, double.infinity);
 
                             _pendingOnDemandItems = onDemandItems;
                             _pendingOnDemandDiscount = onDemandDiscount;
+                            _pendingExtraSplitFee = activeExtraSplitFee;
+                            _pendingCombineShipment =
+                                _combineMixedShipment;
                             _pendingOnDemandUserId = userId;
                             _pendingOnDemandShipping = shippingAddress;
                             _pendingOnDemandPaymentDesc = paymentDesc;
@@ -1557,6 +1829,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                               paymentMethod: paymentDesc,
                               earnedCashback: earnedCashbackAmount,
                               usedCashback: usedCashbackAmount,
+                              itemsSubtotal: stockRaw,
+                              hasOnDemandCompanion: true,
+                              combineWithOnDemandShipment:
+                              _combineMixedShipment,
+                              extraSplitShippingFee: activeExtraSplitFee,
+                              idempotencyKey: idemKey,
                             );
                           } catch (e) {
                             if (!mounted) return;

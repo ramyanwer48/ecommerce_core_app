@@ -18,7 +18,12 @@ class CheckoutRepo {
     return int.tryParse(value.toString()) ?? 0;
   }
 
-  // 🔍 دالة التحقق من الكوبون (تشمل الصلاحية ونطاق النسبة وحد الاستخدام)
+  double _roundMoney(double value) {
+    if (!value.isFinite) return 0.0;
+    return (value * 100).round() / 100.0;
+  }
+
+  // التحقق من الكوبون (تشمل الصلاحية ونطاق النسبة وحد الاستخدام)
   Future<CouponModel?> validateCoupon(String code) async {
     final cleanCode = code.trim();
     if (cleanCode.isEmpty) return null;
@@ -39,7 +44,7 @@ class CheckoutRepo {
     return null;
   }
 
-  // 🛒 دالة إنشاء الطلب بنظام الدفعات (FIFO) + كاش باك الأمانة في معاملة ذرية واحدة
+  // إنشاء الطلب بنظام الدفعات (FIFO) + كاش باك الأمانة + دعم السلة المختلطة واللقطة المالية
   Future<String> placeOrderWithFIFO({
     required String userId,
     required List<JsonMap> cartItems,
@@ -49,9 +54,13 @@ class CheckoutRepo {
     required JsonMap shippingAddress,
     required String paymentMethod,
     required String orderType, // pos أو online
-    required String status,    // Delivered أو Pending
+    required String status, // Delivered أو Pending
     double earnedCashback = 0.0,
     double usedCashback = 0.0,
+    bool hasOnDemandCompanion = false,
+    bool combineWithOnDemandShipment = true,
+    double extraSplitShippingFee = 0.0,
+    String idempotencyKey = '',
   }) async {
     final orderRef = _firestore.collection('orders').doc();
     final counterRef = _firestore.collection('system').doc('orders_counter');
@@ -59,13 +68,21 @@ class CheckoutRepo {
     final userRef =
     hasRegisteredUser ? _firestore.collection('users').doc(userId) : null;
 
+    final cleanSubtotal = _roundMoney(subtotal);
+    final cleanDiscount = _roundMoney(discountAmount.clamp(0.0, double.infinity));
+    final cleanTotalSelling = _roundMoney(totalSellingAmount);
+    final cleanEarnedCashback = _roundMoney(earnedCashback);
+    final cleanUsedCashback = _roundMoney(usedCashback);
+    final cleanExtraSplitFee = _roundMoney(extraSplitShippingFee);
+
     await _firestore.runTransaction((transaction) async {
-      // 1. كل عمليات القراءة أولاً
+      // 1. جميع عمليات القراءة أولاً
       final counterSnap = await transaction.get(counterRef);
 
       DocumentSnapshot? userSnap;
       if (userRef != null &&
-          (usedCashback > 0 || (orderType == 'pos' && earnedCashback > 0))) {
+          (cleanUsedCashback > 0 ||
+              (orderType == 'pos' && cleanEarnedCashback > 0))) {
         userSnap = await transaction.get(userRef);
       }
 
@@ -101,8 +118,8 @@ class CheckoutRepo {
       }
 
       if (hasRegisteredUser &&
-          usedCashback > 0 &&
-          currentCashbackBalance < usedCashback) {
+          cleanUsedCashback > 0 &&
+          currentCashbackBalance + 0.01 < cleanUsedCashback) {
         throw Exception('رصيد الكاش باك المتاح غير كافٍ لإتمام الخصم');
       }
 
@@ -152,12 +169,13 @@ class CheckoutRepo {
           if (b is! Map) continue;
           final JsonMap batchData = Map<String, dynamic>.from(b);
           final int batchQty = _toInt(batchData['quantity']);
-          final double batchCost = _toDouble(batchData['costPrice']);
+          final double batchCost = _roundMoney(_toDouble(batchData['costPrice']));
 
           if (remainingToDeduct > 0) {
             if (batchQty > remainingToDeduct) {
               batchData['quantity'] = batchQty - remainingToDeduct;
-              itemTotalCost += (remainingToDeduct * batchCost);
+              itemTotalCost =
+                  _roundMoney(itemTotalCost + (remainingToDeduct * batchCost));
 
               consumedBatches.add({
                 'quantity': remainingToDeduct,
@@ -173,7 +191,8 @@ class CheckoutRepo {
               remainingToDeduct = 0;
               updatedBatches.add(batchData);
             } else {
-              itemTotalCost += (batchQty * batchCost);
+              itemTotalCost =
+                  _roundMoney(itemTotalCost + (batchQty * batchCost));
 
               consumedBatches.add({
                 'quantity': batchQty,
@@ -207,16 +226,18 @@ class CheckoutRepo {
           'productId': productId,
           'name': data['name'] ?? item['name'] ?? '',
           'quantity': quantityToDeduct,
-          'unitPrice': _toDouble(item['price']),
+          'unitPrice': _roundMoney(_toDouble(item['price'])),
           'totalCost': itemTotalCost,
           'consumedBatches': consumedBatches,
           'imageUrl': data['imageUrl'] ?? '',
         });
 
-        totalOrderCostPrice += itemTotalCost;
+        totalOrderCostPrice = _roundMoney(totalOrderCostPrice + itemTotalCost);
       }
 
-      // 3. كل عمليات الكتابة داخل نفس المعاملة
+      // 3. جميع عمليات الكتابة داخل نفس المعاملة الذرية
+      final nowTs = Timestamp.now();
+
       transaction.set(
         counterRef,
         {'lastNumber': currentNumber},
@@ -248,18 +269,21 @@ class CheckoutRepo {
         cleanAddress = cleanAddress.replaceAll(RegExp(r'\(.*?\)'), '').trim();
       }
 
-      final bool isPosEarned = orderType == 'pos' && earnedCashback > 0;
+      final bool isPosEarned = orderType == 'pos' && cleanEarnedCashback > 0;
+      final double grossProfit =
+      _roundMoney(cleanTotalSelling - totalOrderCostPrice);
 
       transaction.set(orderRef, {
         'id': orderRef.id,
         'orderNumber': currentNumber,
         'userId': userId,
         'orderType': orderType,
+        'orderSource': 'stock',
         'items': finalOrderItems,
-        'subtotal': subtotal,
-        'discountAmount': discountAmount,
-        'totalPrice': totalSellingAmount,
-        'totalAmount': totalSellingAmount,
+        'subtotal': cleanSubtotal,
+        'discountAmount': cleanDiscount,
+        'totalPrice': cleanTotalSelling,
+        'totalAmount': cleanTotalSelling,
         'totalCostPrice': totalOrderCostPrice,
         'status': status,
         'phone': shippingAddress['phone'] ?? 'غير متوفر',
@@ -267,22 +291,39 @@ class CheckoutRepo {
         'customerName': customerName.isNotEmpty ? customerName : 'عميل',
         'shippingAddress': shippingAddress,
         'paymentMethod': paymentMethod,
-        'earnedCashback': earnedCashback,
-        'usedCashback': usedCashback,
+        'earnedCashback': cleanEarnedCashback,
+        'usedCashback': cleanUsedCashback,
         'cashbackCredited': isPosEarned,
-        'orderDate': Timestamp.now(),
-        'createdAt': Timestamp.now(),
+        'hasOnDemandCompanion': hasOnDemandCompanion,
+        'combineWithOnDemandShipment': combineWithOnDemandShipment,
+        'extraSplitShippingFee': cleanExtraSplitFee,
+        'linkedOnDemandOrderId': '',
+        'linkedOnDemandOrderCode': '',
+        'idempotencyKey': idempotencyKey.trim(),
+        'cancellationReversed': false,
+        'financialSnapshot': {
+          'subtotal': cleanSubtotal,
+          'discountAmount': cleanDiscount,
+          'totalSellingAmount': cleanTotalSelling,
+          'totalCostPrice': totalOrderCostPrice,
+          'grossProfit': grossProfit,
+          'earnedCashback': cleanEarnedCashback,
+          'usedCashback': cleanUsedCashback,
+          'lockedAt': nowTs,
+        },
+        'orderDate': nowTs,
+        'createdAt': nowTs,
       });
 
       if (hasRegisteredUser && userRef != null) {
         double balanceDelta = 0.0;
-        if (usedCashback > 0) balanceDelta -= usedCashback;
-        if (isPosEarned) balanceDelta += earnedCashback;
+        if (cleanUsedCashback > 0) balanceDelta -= cleanUsedCashback;
+        if (isPosEarned) balanceDelta += cleanEarnedCashback;
 
         if (balanceDelta != 0.0) {
           transaction.set(
             userRef,
-            {'cashbackBalance': FieldValue.increment(balanceDelta)},
+            {'cashbackBalance': FieldValue.increment(_roundMoney(balanceDelta))},
             SetOptions(merge: true),
           );
         }
@@ -292,10 +333,29 @@ class CheckoutRepo {
     return orderRef.id;
   }
 
-  // 🔄 دالة الإلغاء الشاملة (إرجاع المخزون + القيد المحاسبي العكسي)
+  /// ربط طلب المخزون بطلب التوريد المرافق في حالة السلة المختلطة (طلب واحد مرجعي للعميل)
+  Future<void> linkOnDemandCompanionOrder({
+    required String stockOrderId,
+    required String onDemandOrderId,
+    required String onDemandOrderCode,
+    required bool combineWithOnDemandShipment,
+  }) async {
+    if (stockOrderId.trim().isEmpty || onDemandOrderId.trim().isEmpty) return;
+    await _firestore.collection('orders').doc(stockOrderId).update({
+      'hasOnDemandCompanion': true,
+      'linkedOnDemandOrderId': onDemandOrderId.trim(),
+      'linkedOnDemandOrderCode': onDemandOrderCode.trim(),
+      'combineWithOnDemandShipment': combineWithOnDemandShipment,
+      'updatedAt': Timestamp.now(),
+    });
+  }
+
+  // الإلغاء الشامل (إرجاع المخزون FIFO + القيد العكسي المقاوم للتكرار + تسوية الكاش باك)
   Future<void> cancelOrderWithFIFORefund(String orderId) async {
     final orderRef = _firestore.collection('orders').doc(orderId);
-    final ledgerRef = _firestore.collection('ledger_entries').doc();
+    // معرّف ثابت يمنع تكرار القيد العكسي نهائياً (Idempotency)
+    final ledgerRef =
+    _firestore.collection('ledger_entries').doc('cancel_order_$orderId');
 
     await _firestore.runTransaction((transaction) async {
       // 1. قراءة بيانات الطلب
@@ -305,7 +365,11 @@ class CheckoutRepo {
         orderSnap.data() ?? const {},
       );
 
-      if ((orderData['status'] ?? '').toString() == 'Cancelled') {
+      final String currentStatus =
+      (orderData['status'] ?? '').toString().trim().toLowerCase();
+      if (currentStatus == 'cancelled' ||
+          currentStatus == 'ملغي' ||
+          orderData['cancellationReversed'] == true) {
         throw Exception('الطلب ملغي بالفعل');
       }
 
@@ -324,6 +388,13 @@ class CheckoutRepo {
         );
       }
 
+      final String userId = (orderData['userId'] ?? '').toString().trim();
+      final double usedCashback = _roundMoney(_toDouble(orderData['usedCashback']));
+      final double earnedCashback =
+      _roundMoney(_toDouble(orderData['earnedCashback']));
+      final bool cashbackCredited = orderData['cashbackCredited'] == true;
+      final bool hasRegisteredUser = userId.isNotEmpty && userId != 'guest';
+
       // تجميع حالة الدفعات والمخزون لكل منتج قبل الكتابة
       final Map<String, List> productBatchesState = {};
       final Map<String, int> productStockState = {};
@@ -337,6 +408,8 @@ class CheckoutRepo {
           productStockState[entry.key] = _toInt(pData['stockQuantity']);
         }
       }
+
+      final nowTs = Timestamp.now();
 
       // 3. معالجة الإرجاع بنظام FIFO
       for (final rawItem in items) {
@@ -364,13 +437,13 @@ class CheckoutRepo {
             'batchId': cbMap['batchId'] ??
                 'refund_${DateTime.now().millisecondsSinceEpoch}',
             'quantity': cbQty,
-            'costPrice': _toDouble(cbMap['costPrice']),
+            'costPrice': _roundMoney(_toDouble(cbMap['costPrice'])),
             'supplierName':
             cbMap['supplierName'] ?? cbMap['supplier'] ?? 'Unknown',
             'supplier':
             cbMap['supplier'] ?? cbMap['supplierName'] ?? 'Unknown',
             'supplierId': cbMap['supplierId'] ?? '',
-            'dateAdded': Timestamp.now(),
+            'dateAdded': nowTs,
           });
         }
 
@@ -389,28 +462,57 @@ class CheckoutRepo {
         });
       }
 
-      // 4. تحديث حالة الطلب
-      transaction.update(orderRef, {'status': 'Cancelled'});
+      // 4. تحديث حالة الطلب مع قفل الإلغاء العكسي
+      transaction.update(orderRef, {
+        'status': 'Cancelled',
+        'cancellationReversed': true,
+        'cancelledAt': nowTs,
+      });
 
-      // 5. إنشاء القيد المحاسبي المزدوج العكسي
-      final totalSellingAmount = _toDouble(orderData['totalAmount']);
-      final totalCostPrice = _toDouble(orderData['totalCostPrice']);
-      final discountAmount = _toDouble(orderData['discountAmount']);
-      final subtotal = _toDouble(orderData['subtotal']);
+      // 5. تسوية محفظة الكاش باك للعميل عند الإلغاء
+      if (hasRegisteredUser) {
+        double cashbackDelta = 0.0;
+        if (usedCashback > 0) cashbackDelta += usedCashback;
+        if (cashbackCredited && earnedCashback > 0) {
+          cashbackDelta -= earnedCashback;
+        }
+        if (cashbackDelta != 0.0) {
+          transaction.set(
+            _firestore.collection('users').doc(userId),
+            {'cashbackBalance': FieldValue.increment(_roundMoney(cashbackDelta))},
+            SetOptions(merge: true),
+          );
+        }
+      }
+
+      // 6. إنشاء القيد المحاسبي المزدوج العكسي
+      final totalSellingAmount =
+      _roundMoney(_toDouble(orderData['totalAmount'] ?? orderData['totalPrice']));
+      final totalCostPrice = _roundMoney(_toDouble(orderData['totalCostPrice']));
+      final discountAmount = _roundMoney(_toDouble(orderData['discountAmount']));
+      final subtotal = _roundMoney(_toDouble(orderData['subtotal']));
       final paymentMethod = (orderData['paymentMethod'] ?? '').toString();
 
-      final String paymentAccount =
-      paymentMethod.contains('Card') || paymentMethod.contains('فيزا')
-          ? 'بوابة الدفع (Paymob)'
-          : 'الخزينة (كاش)';
+      String paymentAccount = 'الخزينة (كاش)';
+      if (paymentMethod.contains('InstaPay') || paymentMethod.contains('إنستا')) {
+        paymentAccount = 'حساب إنستا باي (InstaPay)';
+      } else if (paymentMethod.contains('المحفظة') ||
+          paymentMethod.toLowerCase().contains('wallet')) {
+        paymentAccount = 'المحفظة الإلكترونية';
+      } else if (paymentMethod.contains('Card') ||
+          paymentMethod.contains('فيزا') ||
+          paymentMethod.contains('Paymob')) {
+        paymentAccount = 'بوابة الدفع (Paymob)';
+      }
 
       transaction.set(ledgerRef, {
         'id': ledgerRef.id,
         'orderId': orderId,
         'orderNumber': orderData['orderNumber'],
         'userId': orderData['userId'],
-        'date': Timestamp.now(),
+        'date': nowTs,
         'type': 'Refund',
+        'isReversal': true,
         'entries': [
           {
             'account': paymentAccount,
@@ -437,10 +539,11 @@ class CheckoutRepo {
             'account': 'المخزون',
             'debit': totalCostPrice,
             'credit': 0.0,
-          }
+          },
         ],
-        'totalDebit': subtotal + totalCostPrice,
-        'totalCredit': totalSellingAmount + discountAmount + totalCostPrice,
+        'totalDebit': _roundMoney(subtotal + totalCostPrice),
+        'totalCredit':
+        _roundMoney(totalSellingAmount + discountAmount + totalCostPrice),
       });
     });
   }

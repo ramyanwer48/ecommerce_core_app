@@ -46,12 +46,15 @@ enum CatalogSourceType {
 enum SupplierContactChannel {
   telegramBot,
   whatsappMagicLink,
+  whatsappDirect,
   both;
 
   static SupplierContactChannel fromString(String? raw) {
     switch ((raw ?? '').trim()) {
       case 'telegramBot':
         return SupplierContactChannel.telegramBot;
+      case 'whatsappDirect':
+        return SupplierContactChannel.whatsappDirect;
       case 'both':
         return SupplierContactChannel.both;
       default:
@@ -69,6 +72,10 @@ enum SupplierContactChannel {
         return isArabic
             ? 'واتساب + رابط سحري'
             : 'WhatsApp + Magic Link';
+      case SupplierContactChannel.whatsappDirect:
+        return isArabic
+            ? 'واتساب / اتصال مباشر (رد يدوي سريع)'
+            : 'Direct WhatsApp / Call (Manual Entry)';
       case SupplierContactChannel.both:
         return isArabic
             ? 'تيليجرام أولاً + واتساب احتياطي'
@@ -85,6 +92,14 @@ class OnDemandSupplierModel extends Equatable {
   final String address;
   final String pickupArea;
   final String notes;
+
+  /// ربط حساب المورد بدفتر الموردين الرئيسي (suppliers / partners) لتوحيد الذمة المالية
+  final String linkedPartnerId;
+
+  /// إعدادات الدفعات المجمّعة للمورد (حتى لا نزعجه مع كل طلب فردي)
+  final bool useBatchInquiry;
+  final List<String> batchScheduleSlots; // إن كانت فارغة يرث المواعيد العامة من الإعدادات
+  final double? urgentThresholdEgp; // إن كانت null يرث الحد العام للاستعلام الفوري
 
   /// إعدادات الأتمتة والربط بالبوتات
   final CatalogSourceType catalogSourceType;
@@ -129,6 +144,10 @@ class OnDemandSupplierModel extends Equatable {
     this.address = '',
     this.pickupArea = '',
     this.notes = '',
+    this.linkedPartnerId = '',
+    this.useBatchInquiry = true,
+    this.batchScheduleSlots = const [],
+    this.urgentThresholdEgp,
     this.catalogSourceType = CatalogSourceType.telegramForward,
     this.contactChannel = SupplierContactChannel.both,
     this.telegramChatId = '',
@@ -174,20 +193,49 @@ class OnDemandSupplierModel extends Equatable {
           (contactChannel == SupplierContactChannel.telegramBot ||
               contactChannel == SupplierContactChannel.both);
 
+  /// المواعيد الفعلية لدفعات الاستعلام (الخاصة بالمورد أو الموروثة من الإعدادات العامة)
+  List<String> effectiveBatchSlots(List<String> globalDefaultSlots) {
+    return batchScheduleSlots.isNotEmpty
+        ? batchScheduleSlots
+        : globalDefaultSlots;
+  }
+
+  /// الحد الفعلي للاستعلام الفوري العاجل
+  double effectiveUrgentThreshold(double globalDefaultThreshold) {
+    return (urgentThresholdEgp != null && urgentThresholdEgp! > 0)
+        ? urgentThresholdEgp!
+        : globalDefaultThreshold;
+  }
+
   factory OnDemandSupplierModel.fromJson(
       Map<String, dynamic> json,
       String documentId,
       ) {
+    final List<String> parsedSlots = [];
+    if (json['batchScheduleSlots'] is List) {
+      for (final s in (json['batchScheduleSlots'] as List)) {
+        final str = s.toString().trim();
+        if (RegExp(r'^\d{2}:\d{2}$').hasMatch(str)) {
+          parsedSlots.add(str);
+        }
+      }
+    }
+
     return OnDemandSupplierModel(
       id: documentId.isNotEmpty ? documentId : (json['id'] ?? '').toString(),
       name: (json['name'] ?? '').toString().trim(),
       phone: (json['phone'] ?? '').toString().trim(),
-      whatsappNumber: (json['whatsappNumber'] ?? json['phone'] ?? '')
-          .toString()
-          .trim(),
+      whatsappNumber:
+      (json['whatsappNumber'] ?? json['phone'] ?? '').toString().trim(),
       address: (json['address'] ?? '').toString().trim(),
       pickupArea: (json['pickupArea'] ?? '').toString().trim(),
       notes: (json['notes'] ?? '').toString().trim(),
+      linkedPartnerId: (json['linkedPartnerId'] ?? '').toString().trim(),
+      useBatchInquiry: odParseBool(json['useBatchInquiry'], defaultValue: true),
+      batchScheduleSlots: parsedSlots,
+      urgentThresholdEgp: json['urgentThresholdEgp'] == null
+          ? null
+          : odParseDouble(json['urgentThresholdEgp']),
       catalogSourceType:
       CatalogSourceType.fromString(json['catalogSourceType']?.toString()),
       contactChannel:
@@ -230,6 +278,12 @@ class OnDemandSupplierModel extends Equatable {
       'address': address,
       'pickupArea': pickupArea,
       'notes': notes,
+      'linkedPartnerId': linkedPartnerId,
+      'useBatchInquiry': useBatchInquiry,
+      'batchScheduleSlots': batchScheduleSlots,
+      'urgentThresholdEgp': urgentThresholdEgp == null
+          ? null
+          : odRoundMoney(urgentThresholdEgp!),
       'catalogSourceType': catalogSourceType.name,
       'contactChannel': contactChannel.name,
       'telegramChatId': telegramChatId,
@@ -269,6 +323,11 @@ class OnDemandSupplierModel extends Equatable {
     String? address,
     String? pickupArea,
     String? notes,
+    String? linkedPartnerId,
+    bool? useBatchInquiry,
+    List<String>? batchScheduleSlots,
+    double? urgentThresholdEgp,
+    bool clearUrgentThresholdEgp = false,
     CatalogSourceType? catalogSourceType,
     SupplierContactChannel? contactChannel,
     String? telegramChatId,
@@ -303,6 +362,12 @@ class OnDemandSupplierModel extends Equatable {
       address: address ?? this.address,
       pickupArea: pickupArea ?? this.pickupArea,
       notes: notes ?? this.notes,
+      linkedPartnerId: linkedPartnerId ?? this.linkedPartnerId,
+      useBatchInquiry: useBatchInquiry ?? this.useBatchInquiry,
+      batchScheduleSlots: batchScheduleSlots ?? this.batchScheduleSlots,
+      urgentThresholdEgp: clearUrgentThresholdEgp
+          ? null
+          : (urgentThresholdEgp ?? this.urgentThresholdEgp),
       catalogSourceType: catalogSourceType ?? this.catalogSourceType,
       contactChannel: contactChannel ?? this.contactChannel,
       telegramChatId: telegramChatId ?? this.telegramChatId,
@@ -344,6 +409,10 @@ class OnDemandSupplierModel extends Equatable {
     address,
     pickupArea,
     notes,
+    linkedPartnerId,
+    useBatchInquiry,
+    batchScheduleSlots,
+    urgentThresholdEgp,
     catalogSourceType,
     contactChannel,
     telegramChatId,

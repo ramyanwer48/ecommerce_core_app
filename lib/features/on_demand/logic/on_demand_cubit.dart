@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:ecommerce_core_app/features/on_demand/core/on_demand_ui.dart';
 import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_config_model.dart';
 import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_ledger_model.dart';
@@ -13,6 +15,18 @@ import 'package:ecommerce_core_app/features/on_demand/data/repos/on_demand_core_
 import 'package:ecommerce_core_app/features/on_demand/data/repos/on_demand_orders_ledger_repo.dart';
 import 'package:ecommerce_core_app/features/on_demand/logic/on_demand_state.dart';
 import 'package:ecommerce_core_app/features/on_demand/services/on_demand_ai_pipeline_service.dart';
+
+class BatchOrderResponseDecision {
+  final String orderId;
+  final bool isAvailable;
+  final double? updatedTotalWholesaleCost;
+
+  const BatchOrderResponseDecision({
+    required this.orderId,
+    required this.isAvailable,
+    this.updatedTotalWholesaleCost,
+  });
+}
 
 class OnDemandCubit extends Cubit<OnDemandState> {
   final OnDemandCoreRepo coreRepo;
@@ -44,6 +58,15 @@ class OnDemandCubit extends Cubit<OnDemandState> {
 
   String _cleanError(Object error) {
     return error.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
+  }
+
+  String _normalizeEgyptWhatsAppPhone(String raw) {
+    final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.isEmpty) return '';
+    if (digits.startsWith('00')) return digits.substring(2);
+    if (digits.startsWith('20')) return digits;
+    if (digits.startsWith('0')) return '2$digits';
+    return '20$digits';
   }
 
   void _emitSuccess(
@@ -249,7 +272,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     );
     try {
       await coreRepo.saveConfig(config);
-      _emitSuccess('تم حفظ الإعدادات');
+      _emitSuccess('تم حفظ ونشر الإعدادات بنجاح');
       return true;
     } catch (e) {
       _emitError(e);
@@ -732,8 +755,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     required List<OnDemandStagingItemModel> secondaryItems,
     bool reanalyzeWithAi = false,
   }) async {
-    final others =
-    secondaryItems.where((i) => i.id != primaryItem.id).toList();
+    final others = secondaryItems.where((i) => i.id != primaryItem.id).toList();
     if (others.isEmpty) return false;
 
     _safeEmit(
@@ -949,7 +971,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
   }
 
   // =======================================================
-  // 7. الأوردرات + أتمتة بوت التليجرام للمورد والمندوب + بوابة QC
+  // 7. الأوردرات + الدفعات المجمعة + التأكيد المزدوج + التنفيذ الذري
   // =======================================================
 
   Future<OnDemandOrderModel?> createOrderAndDispatch({
@@ -960,6 +982,9 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     double discountAmount = 0.0,
     double shippingExpense = 0.0,
     String parentCartOrderId = '',
+    bool combineWithStockShipment = true,
+    double extraSplitShippingFee = 0.0,
+    bool forceUrgentInquiry = false,
     String notes = '',
   }) async {
     _safeEmit(
@@ -974,21 +999,27 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         discountAmount: discountAmount,
         shippingExpense: shippingExpense,
         parentCartOrderId: parentCartOrderId,
+        combineWithStockShipment: combineWithStockShipment,
+        extraSplitShippingFee: extraSplitShippingFee,
+        forceUrgentInquiry: forceUrgentInquiry,
         notes: notes,
       );
 
       bool botSent = false;
-      if (!order.isConsignmentInstant) {
+      // إرسال فوري للبوت فقط إذا كان الطلب عاجلاً (awaitingSupplier) وليس في طابور الدفعة
+      if (order.status == OnDemandOrderStatus.awaitingSupplier &&
+          !order.isConsignmentInstant) {
         botSent = await aiService.dispatchOrderToSupplierBot(order.id);
       }
 
-      _emitSuccess(
-        order.isConsignmentInstant
-            ? 'تم تأكيد الأوردر ${order.displayCode}'
-            : (botSent
-            ? 'تم إرسال ${order.displayCode} للمورد'
-            : 'تم إنشاء ${order.displayCode}'),
-      );
+      final String msg = order.isConsignmentInstant
+          ? 'تم تجهيز طلب الأمانة ${order.displayCode}'
+          : order.isQueuedForBatch
+          ? 'أُضيف ${order.displayCode} لطابور الدفعة القادمة (${order.scheduledBatchSlot})'
+          : (botSent
+          ? 'تم إرسال ${order.displayCode} العاجل للمورد'
+          : 'تم إنشاء ${order.displayCode}');
+      _emitSuccess(msg);
       return order;
     } catch (e) {
       _emitError(e);
@@ -996,6 +1027,133 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     }
   }
 
+  /// إرسال دفعة استعلام مجمّعة لمورد (تفعيل SLA + فتح واتساب أو إرسال عبر تيليجرام)
+  Future<String?> dispatchSupplierBatch({
+    required OnDemandSupplierModel supplier,
+    required List<OnDemandOrderModel> queuedOrders,
+    String batchSlotLabel = '',
+    bool openWhatsAppAfterDispatch = false,
+  }) async {
+    final ids = queuedOrders.map((o) => o.id).toList();
+    if (ids.isEmpty) {
+      _emitError('لا توجد طلبات منتظرة لهذا المورد');
+      return null;
+    }
+
+    _safeEmit(
+      state.copyWith(
+        isBusy: true,
+        busyMessage: 'جاري إرسال دفعة (${ids.length} طلب) للمورد...',
+      ),
+    );
+
+    try {
+      final effectiveSlot = batchSlotLabel.isNotEmpty
+          ? batchSlotLabel
+          : state.config.getNextBatchSlotLabel(
+        customSlots: supplier.batchScheduleSlots,
+      );
+
+      final batchId = await ordersRepo.dispatchSupplierBatch(
+        supplierId: supplier.id,
+        orderIds: ids,
+        batchSlotLabel: effectiveSlot,
+      );
+
+      int botSentCount = 0;
+      if (supplier.supportsTelegramBot && !openWhatsAppAfterDispatch) {
+        for (final oid in ids) {
+          try {
+            final ok = await aiService.dispatchOrderToSupplierBot(oid);
+            if (ok) botSentCount++;
+          } catch (_) {}
+        }
+      }
+
+      if (openWhatsAppAfterDispatch ||
+          supplier.contactChannel == SupplierContactChannel.whatsappDirect ||
+          botSentCount == 0) {
+        await launchSupplierBatchWhatsApp(
+          supplier: supplier,
+          orders: queuedOrders,
+          batchSlotLabel: effectiveSlot,
+        );
+      }
+
+      _emitSuccess(
+        'تم إرسال دفعة ${supplier.name} (${ids.length} طلب) وبدء مهلة الرد',
+      );
+      return batchId;
+    } catch (e) {
+      _emitError(e);
+      return null;
+    }
+  }
+
+  /// فتح رسالة واتساب مجمّعة ومرتّبة للمورد (دمج الأصناف المتشابهة في سطر واحد بالكمية الإجمالية)
+  Future<void> launchSupplierBatchWhatsApp({
+    required OnDemandSupplierModel supplier,
+    required List<OnDemandOrderModel> orders,
+    String batchSlotLabel = '',
+  }) async {
+    final rawPhone = supplier.whatsappNumber.trim().isNotEmpty
+        ? supplier.whatsappNumber
+        : supplier.phone;
+    final phone = _normalizeEgyptWhatsAppPhone(rawPhone);
+    if (phone.isEmpty) {
+      _emitError('لا يوجد رقم واتساب مسجل للمورد ${supplier.name}');
+      return;
+    }
+
+    // تجميع الأصناف المتشابهة في كشف واحد نظيف بدون إزعاج المورد
+    final Map<String, Map<String, dynamic>> aggregated = {};
+    for (final order in orders) {
+      for (final item in order.items) {
+        final key = '${item.productId}_${item.productName}';
+        if (!aggregated.containsKey(key)) {
+          aggregated[key] = {
+            'name': item.productName,
+            'qty': item.quantity,
+            'wholesale': item.effectiveUnitWholesale,
+          };
+        } else {
+          aggregated[key]!['qty'] =
+              (aggregated[key]!['qty'] as int) + item.quantity;
+        }
+      }
+    }
+
+    int idx = 1;
+    final lines = aggregated.values.map((entry) {
+      final name = entry['name'];
+      final qty = entry['qty'];
+      final w = odRoundMoney((entry['wholesale'] as num).toDouble());
+      return '${idx++}. $name — الكمية: $qty (جملة استرشادية: ${w.toStringAsFixed(0)} ج)';
+    }).join('\n');
+
+    final slot = batchSlotLabel.isNotEmpty
+        ? batchSlotLabel
+        : state.config.getNextBatchSlotLabel(
+      customSlots: supplier.batchScheduleSlots,
+    );
+
+    final text = state.config.buildSupplierBatchWhatsApp(
+      supplierName: supplier.name,
+      batchSlot: slot,
+      itemsList: lines,
+    );
+
+    final uri = Uri.parse(
+      'https://wa.me/$phone?text=${Uri.encodeComponent(text)}',
+    );
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } else {
+      _emitError('تعذر فتح واتساب على الجهاز');
+    }
+  }
+
+  /// تسجيل رد المورد على طلب واحد (صفر التزام مالي ولا إبلاغ للمندوب قبل تأكيد العميل)
   Future<void> confirmOrderBySupplier({
     required String orderId,
     required String supplierId,
@@ -1005,7 +1163,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     _safeEmit(
       state.copyWith(
         isBusy: true,
-        busyMessage: 'جاري تأكيد الحجز...',
+        busyMessage: 'جاري تسجيل رد المورد...',
       ),
     );
     try {
@@ -1015,10 +1173,179 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         updatedTotalWholesaleCost: updatedTotalWholesaleCost,
         confirmedBy: confirmedBy,
       );
+      _emitSuccess('تم تأكيد توفر المورد — جاهز لتأكيد العميل عبر واتساب');
+    } catch (e) {
+      _emitError(e);
+    }
+  }
 
-      final runnerNotified = await aiService.dispatchOrderToRunnerBot(orderId);
+  /// تسجيل ردود دفعة كاملة بضغطة واحدة (Bulk Response)
+  Future<void> recordBatchResponses({
+    required String supplierId,
+    required List<BatchOrderResponseDecision> decisions,
+  }) async {
+    if (decisions.isEmpty) return;
+
+    _safeEmit(
+      state.copyWith(
+        isBusy: true,
+        busyMessage: 'جاري تطبيق ردود الدفعة (${decisions.length})...',
+      ),
+    );
+
+    int confirmedCount = 0;
+    int escalatedCount = 0;
+
+    try {
+      for (final d in decisions) {
+        if (d.isAvailable) {
+          await ordersRepo.confirmOrderBySupplier(
+            orderId: d.orderId,
+            supplierId: supplierId,
+            updatedTotalWholesaleCost: d.updatedTotalWholesaleCost,
+            confirmedBy: 'admin_batch',
+          );
+          confirmedCount++;
+        } else {
+          await ordersRepo.handleSupplierUnavailableOrTimeout(
+            orderId: d.orderId,
+            failedSupplierId: supplierId,
+            isTimeout: false,
+          );
+          escalatedCount++;
+        }
+      }
       _emitSuccess(
-        runnerNotified ? 'تم التأكيد وإبلاغ المندوب' : 'تم تأكيد الحجز',
+        'تم تسجيل الدفعة: متاح $confirmedCount • تحويل/بديل $escalatedCount',
+      );
+    } catch (e) {
+      _emitError(e);
+    }
+  }
+
+  /// فتح رسالة واتساب التأكيد للعميل من القالب الديناميكي (شاملة العربون إن وجد)
+  Future<void> openCustomerConfirmWhatsApp(OnDemandOrderModel order) async {
+    final phone = _normalizeEgyptWhatsAppPhone(order.customerPhone);
+    if (phone.isEmpty) {
+      _emitError('رقم هاتف العميل غير مسجل في الطلب');
+      return;
+    }
+
+    final itemsList = order.items
+        .map((i) => '• ${i.productName} × ${i.quantity}')
+        .join('\n');
+
+    final msg = state.config.buildCustomerConfirmWhatsApp(
+      customerName: order.customerName,
+      orderCode: order.displayCode,
+      itemsList: itemsList,
+      totalAmount: order.totalSellingAmount + order.extraSplitShippingFee,
+      depositRequired: order.depositRequiredAmount,
+    );
+
+    final uri = Uri.parse(
+      'https://wa.me/$phone?text=${Uri.encodeComponent(msg)}',
+    );
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } else {
+      _emitError('تعذر فتح واتساب للتواصل مع العميل');
+    }
+  }
+
+  /// توثيق عربون جدية العميل (مع رفع صورة الإيصال إلى receipts/ المسموح في storage.rules)
+  Future<bool> verifyCustomerDeposit({
+    required String orderId,
+    required double paidAmount,
+    required String reference,
+    File? receiptImageFile,
+    String paymentChannel = 'InstaPay',
+  }) async {
+    _safeEmit(
+      state.copyWith(
+        isBusy: true,
+        busyMessage: 'جاري توثيق إيصال العربون...',
+      ),
+    );
+
+    try {
+      String receiptUrl = '';
+      if (receiptImageFile != null) {
+        final fileName =
+            'receipts/od_deposit_${orderId}_${DateTime.now().millisecondsSinceEpoch}.jpg';
+        final snap = await FirebaseStorage.instance
+            .ref(fileName)
+            .putFile(receiptImageFile);
+        receiptUrl = await snap.ref.getDownloadURL();
+      }
+
+      await ordersRepo.verifyCustomerDeposit(
+        orderId: orderId,
+        paidAmount: paidAmount,
+        reference: reference,
+        receiptUrl: receiptUrl,
+        paymentChannel: paymentChannel,
+        verifiedBy: 'admin',
+      );
+      _emitSuccess('تم توثيق العربون كالتزام بنجاح — الطلب جاهز للتنفيذ');
+      return true;
+    } catch (e) {
+      _emitError(e);
+      return false;
+    }
+  }
+
+  /// ضغطة واحدة «العميل أكد — تنفيذ الطلب» (محمية بـ Idempotency + فصل إبلاغ المندوب)
+  Future<bool> executeConfirmedOrder({
+    required String orderId,
+    bool bypassDepositCheck = false,
+  }) async {
+    _safeEmit(
+      state.copyWith(
+        isBusy: true,
+        busyMessage: 'جاري التنفيذ وإصدار الفاتورة والقيد...',
+      ),
+    );
+
+    try {
+      await ordersRepo.executeConfirmedOrder(
+        orderId: orderId,
+        executedBy: 'admin',
+        bypassDepositCheck: bypassDepositCheck,
+      );
+
+      // عملية خارجية منفصلة بعد اكتمال القيد الداخلي (مبدأ Outbox)
+      bool runnerNotified = false;
+      try {
+        runnerNotified = await aiService.dispatchOrderToRunnerBot(orderId);
+      } catch (_) {}
+
+      _emitSuccess(
+        runnerNotified
+            ? 'تم التنفيذ وإصدار الفاتورة وإبلاغ المندوب ✅'
+            : 'تم التنفيذ وإصدار فاتورة التوريد والقيد بنجاح ✅',
+      );
+      return true;
+    } catch (e) {
+      _emitError(e);
+      return false;
+    }
+  }
+
+  Future<void> updateWaybillOutboxStatus({
+    required String orderId,
+    required String outboxStatus,
+    String? waybillNumber,
+    String? shippingCompanyName,
+    String? errorNote,
+  }) async {
+    try {
+      await ordersRepo.updateWaybillOutboxStatus(
+        orderId: orderId,
+        outboxStatus: outboxStatus,
+        waybillNumber: waybillNumber,
+        shippingCompanyName: shippingCompanyName,
+        errorNote: errorNote,
       );
     } catch (e) {
       _emitError(e);
@@ -1153,7 +1480,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     );
     try {
       await ordersRepo.markOrderDelivered(orderId: orderId, createdBy: 'admin');
-      _emitSuccess('تم التسليم');
+      _emitSuccess('تم التسليم وإثبات الأرباح وعهدة الشحن');
     } catch (e) {
       _emitError(e);
     }
@@ -1164,6 +1491,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     required bool isReturn,
     required String reason,
     bool refundCashToRunnerCustody = false,
+    bool refundCustomerDeposit = true,
   }) async {
     _safeEmit(
       state.copyWith(
@@ -1177,9 +1505,10 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         isReturn: isReturn,
         reason: reason,
         refundCashToRunnerCustody: refundCashToRunnerCustody,
+        refundCustomerDeposit: refundCustomerDeposit,
         createdBy: 'admin',
       );
-      _emitSuccess(isReturn ? 'تم تسجيل المرتجع' : 'تم الإلغاء');
+      _emitSuccess(isReturn ? 'تم تسجيل المرتجع بقيود عكسية' : 'تم الإلغاء');
     } catch (e) {
       _emitError(e);
     }

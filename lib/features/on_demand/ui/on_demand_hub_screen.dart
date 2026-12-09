@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:ecommerce_core_app/core/localization/locale_cubit.dart';
 import 'package:ecommerce_core_app/features/on_demand/core/on_demand_ui.dart';
+import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_order_model.dart';
 import 'package:ecommerce_core_app/features/on_demand/logic/on_demand_cubit.dart';
 import 'package:ecommerce_core_app/features/on_demand/logic/on_demand_state.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_orders_screen.dart';
@@ -69,7 +70,6 @@ class _OnDemandHubViewState extends State<_OnDemandHubView> {
         listener: (context, state) {
           if (state.feedbackNonce != _lastHandledNonce) {
             _lastHandledNonce = state.feedbackNonce;
-            // منع تكرار رسائل النجاح/التنبيه إذا كانت شاشة فرعية مفتوحة فوق شاشة الهب
             if (ModalRoute.of(context)?.isCurrent != true) return;
 
             if (state.errorMessage != null && state.errorMessage!.isNotEmpty) {
@@ -96,6 +96,15 @@ class _OnDemandHubViewState extends State<_OnDemandHubView> {
           final p = state.profitSummary;
           final periodLabel =
               '${OnDemandUI.formatDate(context, state.profitStartDate)} - ${OnDemandUI.formatDate(context, state.profitEndDate)}';
+
+          final queuedBatchCount = state.orders
+              .where((o) => o.status == OnDemandOrderStatus.pending)
+              .length;
+          final clientConfirmCount = state.orders
+              .where((o) =>
+          o.status == OnDemandOrderStatus.supplierConfirmed &&
+              !o.executionLocked)
+              .length;
 
           return Scaffold(
             backgroundColor: OnDemandUI.navyBg,
@@ -163,23 +172,33 @@ class _OnDemandHubViewState extends State<_OnDemandHubView> {
                   ),
                   const SizedBox(height: 16),
 
-                  // 2. تنبيهات الحجر الصحي والأمانة والـ SLA
+                  // 2. تنبيهات الحجر الصحي والأمانة والـ SLA وتأكيد العميل
                   if (state.quarantineCount > 0 ||
                       state.rescueNeededOrdersCount > 0 ||
+                      clientConfirmCount > 0 ||
                       state.consignmentAlertProducts.isNotEmpty) ...[
-                    _buildUrgentAlertsCard(context, cubit, state),
+                    _buildUrgentAlertsCard(
+                      context,
+                      state,
+                      clientConfirmCount,
+                    ),
                     const SizedBox(height: 16),
                   ],
 
                   // 3. بطاقات التشغيل السريع للموديول
-                  _buildModuleGrid(context, cubit, state),
+                  _buildModuleGrid(
+                    context,
+                    cubit,
+                    state,
+                    queuedBatchCount,
+                    clientConfirmCount,
+                  ),
                   const SizedBox(height: 16),
 
                   // 4. ملخص أرصدة الموردين والمناديب
                   _buildFinancialBalancesCard(context, state),
                   const SizedBox(height: 14),
 
-                  // زر الدخول المباشر لشاشة الإعدادات الديناميكية
                   SizedBox(
                     height: 48,
                     child: OutlinedButton.icon(
@@ -437,11 +456,18 @@ class _OnDemandHubViewState extends State<_OnDemandHubView> {
 
   Widget _buildUrgentAlertsCard(
       BuildContext context,
-      OnDemandCubit cubit,
       OnDemandState state,
+      int clientConfirmCount,
       ) {
     final bool isArabic = context.isArabicRead;
     final alertLines = <String>[];
+    if (clientConfirmCount > 0) {
+      alertLines.add(
+        isArabic
+            ? '• ${context.fmtNum(clientConfirmCount)} أوردر أكده المورد وبانتظار موافقة العميل والتنفيذ'
+            : '• $clientConfirmCount supplier-confirmed orders awaiting client confirmation',
+      );
+    }
     if (state.quarantineCount > 0) {
       alertLines.add(
         isArabic
@@ -517,8 +543,13 @@ class _OnDemandHubViewState extends State<_OnDemandHubView> {
       BuildContext context,
       OnDemandCubit cubit,
       OnDemandState state,
+      int queuedBatchCount,
+      int clientConfirmCount,
       ) {
     final bool isArabic = context.isArabicRead;
+    final badgeVal = state.rescueNeededOrdersCount > 0
+        ? state.rescueNeededOrdersCount
+        : clientConfirmCount;
 
     return GridView.count(
       crossAxisCount: 2,
@@ -532,13 +563,11 @@ class _OnDemandHubViewState extends State<_OnDemandHubView> {
           context: context,
           title: isArabic ? 'أوردرات التوريد' : 'Orders & QC',
           subtitle: isArabic
-              ? 'معلق: ${context.fmtNum(state.awaitingSupplierOrdersCount)} • نشط: ${context.fmtNum(state.activeRunnerOrdersCount)}'
-              : 'Pending: ${state.awaitingSupplierOrdersCount}',
+              ? 'دفعات: ${context.fmtNum(queuedBatchCount)} • انتظار: ${context.fmtNum(state.awaitingSupplierOrdersCount)}'
+              : 'Batches: $queuedBatchCount • Pending: ${state.awaitingSupplierOrdersCount}',
           icon: Icons.local_shipping_rounded,
           accent: OnDemandUI.brandOrange,
-          badgeText: state.rescueNeededOrdersCount > 0
-              ? context.fmtNum(state.rescueNeededOrdersCount)
-              : null,
+          badgeText: badgeVal > 0 ? context.fmtNum(badgeVal) : null,
           onTap: () => OnDemandUI.pushSlideUp(
             context,
             BlocProvider.value(

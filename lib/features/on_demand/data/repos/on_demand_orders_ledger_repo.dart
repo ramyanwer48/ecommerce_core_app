@@ -53,453 +53,783 @@ class EscalationOutcome {
 }
 
 class OnDemandOrdersLedgerRepo {
-  final FirebaseFirestore _firestore;
-  final OnDemandCoreRepo _coreRepo;
+final FirebaseFirestore _firestore;
+final OnDemandCoreRepo _coreRepo;
 
-  OnDemandOrdersLedgerRepo({
-    FirebaseFirestore? firestore,
-    OnDemandCoreRepo? coreRepo,
-  })  : _firestore = firestore ?? FirebaseFirestore.instance,
-        _coreRepo = coreRepo ?? OnDemandCoreRepo(firestore: firestore);
+OnDemandOrdersLedgerRepo({
+FirebaseFirestore? firestore,
+OnDemandCoreRepo? coreRepo,
+})  : _firestore = firestore ?? FirebaseFirestore.instance,
+_coreRepo = coreRepo ?? OnDemandCoreRepo(firestore: firestore);
 
-  String _generateMagicToken() {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
-    final rand = math.Random.secure();
-    return List.generate(24, (_) => chars[rand.nextInt(chars.length)]).join();
-  }
+String _generateMagicToken() {
+const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+final rand = math.Random.secure();
+return List.generate(24, (_) => chars[rand.nextInt(chars.length)]).join();
+}
 
-  // =======================================================
-  // 1. الاستماع اللحظي للأوردرات والدفتر المحاسبي
-  // =======================================================
+// =======================================================
+// 1. الاستماع اللحظي للأوردرات والدفتر المحاسبي
+// =======================================================
 
-  Stream<List<OnDemandOrderModel>> watchOrders({
-    OnDemandOrderStatus? statusFilter,
-  }) {
-    return _firestore
-        .collection(OnDemandCollections.orders)
-        .snapshots()
-        .map((snap) {
-      final list = snap.docs
-          .map((d) => OnDemandOrderModel.fromJson(d.data(), d.id))
-          .where((o) => statusFilter == null || o.status == statusFilter)
-          .toList();
-      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      return list;
-    });
-  }
+Stream<List<OnDemandOrderModel>> watchOrders({
+OnDemandOrderStatus? statusFilter,
+}) {
+return _firestore
+.collection(OnDemandCollections.orders)
+.snapshots()
+.map((snap) {
+final list = snap.docs
+.map((d) => OnDemandOrderModel.fromJson(d.data(), d.id))
+.where((o) => statusFilter == null || o.status == statusFilter)
+.toList();
+list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+return list;
+});
+}
 
-  Stream<List<OnDemandLedgerModel>> watchLedger({
-    OnDemandLedgerEntityType? entityType,
-    String? entityId,
-  }) {
-    return _firestore
-        .collection(OnDemandCollections.ledger)
-        .snapshots()
-        .map((snap) {
-      final list = snap.docs
-          .map((d) => OnDemandLedgerModel.fromJson(d.data(), d.id))
-          .where((e) {
-        if (entityType != null && e.entityType != entityType) return false;
-        if (entityId != null && entityId.isNotEmpty && e.entityId != entityId) {
-          return false;
-        }
-        return true;
-      }).toList();
-      list.sort((a, b) => b.timestamp.compareTo(a.timestamp));
-      return list;
-    });
-  }
+Stream<List<OnDemandLedgerModel>> watchLedger({
+OnDemandLedgerEntityType? entityType,
+String? entityId,
+}) {
+return _firestore
+.collection(OnDemandCollections.ledger)
+.snapshots()
+.map((snap) {
+final list = snap.docs
+.map((d) => OnDemandLedgerModel.fromJson(d.data(), d.id))
+.where((e) {
+if (entityType != null && e.entityType != entityType) return false;
+if (entityId != null && entityId.isNotEmpty && e.entityId != entityId) {
+return false;
+}
+return true;
+}).toList();
+list.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+return list;
+});
+}
 
-  // =======================================================
-  // 2. إنشاء أوردر توريد جديد (منفصل أو ناتج عن تقسيم السلة المختلطة)
-  // =======================================================
+// =======================================================
+// 2. إنشاء أوردر توريد جديد (طابور الدفعات + العربون الذكي + السلة المختلطة)
+// =======================================================
 
-  Future<OnDemandOrderModel> placeOnDemandOrder({
-    required String userId,
-    required List<OnDemandJsonMap> rawCartItems,
-    required OnDemandJsonMap shippingAddress,
-    required String paymentMethod,
-    double discountAmount = 0.0,
-    double shippingExpense = 0.0,
-    String parentCartOrderId = '',
-    String notes = '',
-  }) async {
-    if (rawCartItems.isEmpty) {
-      throw Exception('سلة منتجات التوريد فارغة');
-    }
+Future<OnDemandOrderModel> placeOnDemandOrder({
+required String userId,
+required List<OnDemandJsonMap> rawCartItems,
+required OnDemandJsonMap shippingAddress,
+required String paymentMethod,
+double discountAmount = 0.0,
+double shippingExpense = 0.0,
+String parentCartOrderId = '',
+bool combineWithStockShipment = true,
+double extraSplitShippingFee = 0.0,
+bool forceUrgentInquiry = false,
+String notes = '',
+}) async {
+if (rawCartItems.isEmpty) {
+throw Exception('سلة منتجات التوريد فارغة');
+}
 
-    final config = await _coreRepo.getConfig();
-    if (!config.isModuleEnabled) {
-      throw Exception('قسم منتجات الموردين متوقف مؤقتاً للصيانة');
-    }
+final config = await _coreRepo.getConfig();
+if (!config.isModuleEnabled) {
+throw Exception('قسم منتجات الموردين متوقف مؤقتاً للصيانة');
+}
 
-    final orderRef = _firestore.collection(OnDemandCollections.orders).doc();
-    final counterRef = _firestore
-        .collection(OnDemandCollections.system)
-        .doc(OnDemandCollections.ordersCounterDoc);
+final orderRef = _firestore.collection(OnDemandCollections.orders).doc();
+final counterRef = _firestore
+.collection(OnDemandCollections.system)
+.doc(OnDemandCollections.ordersCounterDoc);
 
-    late OnDemandOrderModel createdOrder;
+late OnDemandOrderModel createdOrder;
 
-    await _firestore.runTransaction((tx) async {
-      // 1. جميع القراءات أولاً
-      final counterSnap = await tx.get(counterRef);
+await _firestore.runTransaction((tx) async {
+// 1. جميع القراءات أولاً
+final counterSnap = await tx.get(counterRef);
 
-      final Map<String, _DocSnap> productSnaps = {};
-      for (final raw in rawCartItems) {
-        final pid = (raw['productId'] ?? raw['id'] ?? '').toString().trim();
-        if (pid.isEmpty) {
-          throw Exception('بيانات أحد منتجات التوريد غير مكتملة');
-        }
-        if (productSnaps.containsKey(pid)) continue;
-        final snap = await tx.get(
-          _firestore.collection(OnDemandCollections.products).doc(pid),
-        );
-        if (!snap.exists || snap.data() == null) {
-          throw Exception(
-            'المنتج ${raw['name'] ?? ''} لم يعد متوفراً في كتالوج الموردين',
-          );
-        }
-        productSnaps[pid] = snap;
-      }
+final Map<String, _DocSnap> productSnaps = {};
+for (final raw in rawCartItems) {
+final pid = (raw['productId'] ?? raw['id'] ?? '').toString().trim();
+if (pid.isEmpty) {
+throw Exception('بيانات أحد منتجات التوريد غير مكتملة');
+}
+if (productSnaps.containsKey(pid)) continue;
+final snap = await tx.get(
+_firestore.collection(OnDemandCollections.products).doc(pid),
+);
+if (!snap.exists || snap.data() == null) {
+throw Exception(
+'المنتج ${raw['name'] ?? ''} لم يعد متوفراً في كتالوج الموردين',
+);
+}
+productSnaps[pid] = snap;
+}
 
-      // 2. التحقق والحسابات واختيار أفضل مورد لكل صنف
-      int nextNumber = 1001;
-      if (counterSnap.exists && counterSnap.data() != null) {
-        final lastNum = odParseInt(counterSnap.data()!['lastNumber']);
-        nextNumber = (lastNum >= 1000 ? lastNum : 1000) + 1;
-      }
+// 2. التحقق والحسابات واختيار أفضل مورد لكل صنف
+int nextNumber = 1001;
+if (counterSnap.exists && counterSnap.data() != null) {
+final lastNum = odParseInt(counterSnap.data()!['lastNumber']);
+nextNumber = (lastNum >= 1000 ? lastNum : 1000) + 1;
+}
 
-      final now = DateTime.now();
-      final List<OnDemandOrderItemModel> orderItems = [];
-      final Map<String, OnDemandProductModel> updatedConsignmentProducts = {};
+final now = DateTime.now();
+final List<OnDemandOrderItemModel> orderItems = [];
+final Map<String, OnDemandProductModel> updatedConsignmentProducts = {};
 
-      double subtotalSelling = 0.0;
-      double totalWholesale = 0.0;
-      bool allConsignmentInstant = true;
+double subtotalSelling = 0.0;
+double totalWholesale = 0.0;
+bool allConsignmentInstant = true;
+bool anyForceDeposit = false;
+bool allExemptDeposit = true;
 
-      for (final raw in rawCartItems) {
-        final pid = (raw['productId'] ?? raw['id'] ?? '').toString().trim();
-        final qty = odParseInt(raw['quantity'], defaultValue: 1);
-        if (qty <= 0) continue;
+for (final raw in rawCartItems) {
+final pid = (raw['productId'] ?? raw['id'] ?? '').toString().trim();
+final qty = odParseInt(raw['quantity'], defaultValue: 1);
+if (qty <= 0) continue;
 
-        final pSnap = productSnaps[pid]!;
-        final product = updatedConsignmentProducts[pid] ??
-            OnDemandProductModel.fromJson(pSnap.data()!, pSnap.id);
+final pSnap = productSnaps[pid]!;
+final rawProductJson = pSnap.data()!;
+final product = updatedConsignmentProducts[pid] ??
+OnDemandProductModel.fromJson(rawProductJson, pSnap.id);
 
-        if (!product.isOrderable(config)) {
-          throw Exception(
-            'المنتج "${product.name}" غير متاح للطلب حالياً',
-          );
-        }
+if (!product.isOrderable(config)) {
+throw Exception(
+'المنتج "${product.name}" غير متاح للطلب حالياً',
+);
+}
 
-        final best = product.bestOffer(config);
-        if (best == null) {
-          throw Exception(
-            'لا يوجد مورد نشط متاح حالياً للمنتج "${product.name}"',
-          );
-        }
+// قراءة سياسة العربون على مستوى الصنف (auto | required | exempt)
+final String itemDepositPolicy =
+(rawProductJson['depositPolicy'] ?? 'auto').toString().trim();
+if (itemDepositPolicy == 'required') {
+anyForceDeposit = true;
+allExemptDeposit = false;
+} else if (itemDepositPolicy != 'exempt') {
+allExemptDeposit = false;
+}
 
-        final bool canUseConsignment =
-            best.isConsignment && best.consignmentQty >= qty;
-        if (!canUseConsignment) {
-          allConsignmentInstant = false;
-        } else {
-          final newOffers = product.supplierOffers.map((o) {
-            if (o.supplierId == best.supplierId) {
-              return o.copyWith(consignmentQty: o.consignmentQty - qty);
-            }
-            return o;
-          }).toList();
-          updatedConsignmentProducts[pid] = product.copyWith(
-            supplierOffers: newOffers,
-            updatedAt: now,
-          );
-        }
+final best = product.bestOffer(config);
+if (best == null) {
+throw Exception(
+'لا يوجد مورد نشط متاح حالياً للمنتج "${product.name}"',
+);
+}
 
-        final double cartUnitSelling = odParseDouble(raw['price']);
-        final double unitSelling = cartUnitSelling > 0
-            ? cartUnitSelling
-            : product.effectiveSellingPrice(config);
+final bool canUseConsignment =
+best.isConsignment && best.consignmentQty >= qty;
+if (!canUseConsignment) {
+allConsignmentInstant = false;
+} else {
+final newOffers = product.supplierOffers.map((o) {
+if (o.supplierId == best.supplierId) {
+return o.copyWith(consignmentQty: o.consignmentQty - qty);
+}
+return o;
+}).toList();
+updatedConsignmentProducts[pid] = product.copyWith(
+supplierOffers: newOffers,
+updatedAt: now,
+);
+}
 
-        final item = OnDemandOrderItemModel(
-          productId: product.id,
-          productName: product.name,
-          imageUrl: product.imageUrl,
-          category: product.category,
-          quantity: qty,
-          unitSellingPrice: unitSelling,
-          unitWholesaleCost: best.wholesalePrice,
-          supplierId: best.supplierId,
-          supplierName: best.supplierName,
-          isConsignment: canUseConsignment,
-          attemptedSupplierIds: [best.supplierId],
-          supplierItemStatus: canUseConsignment ? 'confirmed' : 'pending',
-          confirmedAt: canUseConsignment ? now : null,
-        );
+final double cartUnitSelling = odParseDouble(raw['price']);
+final double unitSelling = cartUnitSelling > 0
+? cartUnitSelling
+: product.effectiveSellingPrice(config);
 
-        orderItems.add(item);
-        subtotalSelling = odRoundMoney(subtotalSelling + item.lineSellingTotal);
-        totalWholesale = odRoundMoney(totalWholesale + item.lineWholesaleTotal);
-      }
+final item = OnDemandOrderItemModel(
+productId: product.id,
+productName: product.name,
+imageUrl: product.imageUrl,
+category: product.category,
+quantity: qty,
+unitSellingPrice: unitSelling,
+unitWholesaleCost: best.wholesalePrice,
+supplierId: best.supplierId,
+supplierName: best.supplierName,
+isConsignment: canUseConsignment,
+attemptedSupplierIds: [best.supplierId],
+supplierItemStatus: canUseConsignment ? 'confirmed' : 'pending',
+confirmedAt: canUseConsignment ? now : null,
+);
 
-      if (orderItems.isEmpty) {
-        throw Exception('لم يتم العثور على أصناف صالحة للطلب');
-      }
+orderItems.add(item);
+subtotalSelling = odRoundMoney(subtotalSelling + item.lineSellingTotal);
+totalWholesale = odRoundMoney(totalWholesale + item.lineWholesaleTotal);
+}
 
-      final primarySupplierId = orderItems.first.supplierId;
-      final primarySupplierName = orderItems.first.supplierName;
-      final primarySupplierRef = _firestore
-          .collection(OnDemandCollections.suppliers)
-          .doc(primarySupplierId);
-      final primarySupplierSnap = await tx.get(primarySupplierRef);
+if (orderItems.isEmpty) {
+throw Exception('لم يتم العثور على أصناف صالحة للطلب');
+}
 
-      final cleanDiscount = odRoundMoney(
-        discountAmount.clamp(0.0, subtotalSelling).toDouble(),
-      );
-      final totalSelling = odRoundMoney(subtotalSelling - cleanDiscount);
+final primarySupplierId = orderItems.first.supplierId;
+final primarySupplierName = orderItems.first.supplierName;
+final primarySupplierRef = _firestore
+.collection(OnDemandCollections.suppliers)
+.doc(primarySupplierId);
+final primarySupplierSnap = await tx.get(primarySupplierRef);
 
-      String customerName =
-      (shippingAddress['fullName'] ?? '').toString().trim();
-      if (customerName.isEmpty) {
-        customerName =
-            '${shippingAddress['firstName'] ?? ''} ${shippingAddress['lastName'] ?? ''}'
-                .trim();
-      }
-      if (customerName.isEmpty) customerName = 'عميل';
+final cleanDiscount = odRoundMoney(
+discountAmount.clamp(0.0, subtotalSelling).toDouble(),
+);
+final totalSelling = odRoundMoney(subtotalSelling - cleanDiscount);
 
-      final customerPhone =
-      (shippingAddress['phone'] ?? '').toString().trim();
-      final customerAddress =
-      (shippingAddress['address'] ?? '').toString().trim();
+String customerName =
+(shippingAddress['fullName'] ?? '').toString().trim();
+if (customerName.isEmpty) {
+customerName =
+'${shippingAddress['firstName'] ?? ''} ${shippingAddress['lastName'] ?? ''}'
+.trim();
+}
+if (customerName.isEmpty) customerName = 'عميل';
 
-      String autoRunnerId = '';
-      String autoRunnerName = '';
-      final double autoRunnerFee = config.defaultRunnerFeeEgp;
+final customerPhone =
+(shippingAddress['phone'] ?? '').toString().trim();
+final customerAddress =
+(shippingAddress['address'] ?? '').toString().trim();
 
-      if (primarySupplierSnap.exists && primarySupplierSnap.data() != null) {
-        final sData = OnDemandSupplierModel.fromJson(
-          primarySupplierSnap.data()!,
-          primarySupplierSnap.id,
-        );
-        autoRunnerId = sData.assignedRunnerId;
-        autoRunnerName = sData.assignedRunnerName;
-      }
+String autoRunnerId = '';
+String autoRunnerName = '';
+final double autoRunnerFee = config.defaultRunnerFeeEgp;
+OnDemandSupplierModel? supplierModel;
 
-      // 3. تجهيز سجل الأوردر (أمانة فورية vs تأكيد على مرحلتين بـ SLA)
-      createdOrder = OnDemandOrderModel(
-        id: orderRef.id,
-        orderNumber: nextNumber,
-        parentCartOrderId: parentCartOrderId,
-        userId: userId,
-        customerName: customerName,
-        customerPhone: customerPhone,
-        customerAddress: customerAddress,
-        shippingAddress: shippingAddress,
-        paymentMethod: paymentMethod,
-        items: orderItems,
-        status: allConsignmentInstant
-            ? OnDemandOrderStatus.supplierConfirmed
-            : OnDemandOrderStatus.awaitingSupplier,
-        isConsignmentInstant: allConsignmentInstant,
-        subtotalSelling: subtotalSelling,
-        discountAmount: cleanDiscount,
-        totalSellingAmount: totalSelling,
-        totalWholesaleCost: totalWholesale,
-        runnerExpense: allConsignmentInstant ? 0.0 : autoRunnerFee,
-        shippingExpense: odRoundMoney(shippingExpense),
-        activeSupplierId: primarySupplierId,
-        activeSupplierName: primarySupplierName,
-        magicLinkToken: _generateMagicToken(),
-        slaExpiresAt: allConsignmentInstant
-            ? null
-            : now.add(Duration(minutes: config.supplierSlaMinutes)),
-        assignedRunnerId: autoRunnerId,
-        assignedRunnerName: autoRunnerName,
-        supplierPendingPosted: allConsignmentInstant,
-        notes: notes.trim(),
-        createdAt: now,
-        updatedAt: now,
-      );
+if (primarySupplierSnap.exists && primarySupplierSnap.data() != null) {
+supplierModel = OnDemandSupplierModel.fromJson(
+primarySupplierSnap.data()!,
+primarySupplierSnap.id,
+);
+autoRunnerId = supplierModel.assignedRunnerId;
+autoRunnerName = supplierModel.assignedRunnerName;
+}
 
-      // 4. جميع الكتابات داخل نفس المعاملة الذرية
-      tx.set(
-        counterRef,
-        {'lastNumber': nextNumber},
-        SetOptions(merge: true),
-      );
+// 3. تحديد مسار الاستعلام (أمانة جاهزة | طابور الدفعة | استعلام عاجل فوري)
+final double effectiveUrgentThreshold = supplierModel != null
+? supplierModel
+.effectiveUrgentThreshold(config.urgentInquiryThresholdEgp)
+: config.urgentInquiryThresholdEgp;
+final bool supplierUsesBatch =
+(supplierModel?.useBatchInquiry ?? true) &&
+config.enableSupplierBatching;
+final bool isUrgent = forceUrgentInquiry ||
+(effectiveUrgentThreshold > 0 &&
+totalSelling >= effectiveUrgentThreshold);
+final bool shouldQueueForBatch =
+!allConsignmentInstant && supplierUsesBatch && !isUrgent;
 
-      for (final entry in updatedConsignmentProducts.entries) {
-        tx.update(productSnaps[entry.key]!.reference, {
-          'supplierOffers':
-          entry.value.supplierOffers.map((o) => o.toJson()).toList(),
-          'updatedAt': Timestamp.fromDate(now),
-        });
-      }
+final String nextSlotLabel = shouldQueueForBatch
+? config.getNextBatchSlotLabel(
+customSlots: supplierModel?.batchScheduleSlots,
+now: now,
+)
+: '';
 
-      if (primarySupplierSnap.exists) {
-        final OnDemandJsonMap supUpdates = {
-          'totalOrdersAssigned': FieldValue.increment(1),
-          'updatedAt': Timestamp.fromDate(now),
-        };
-        if (allConsignmentInstant) {
-          supUpdates['totalOrdersConfirmed'] = FieldValue.increment(1);
-          supUpdates['pendingBalance'] = FieldValue.increment(totalWholesale);
+// حساب العربون الذكي المطلوب (يُطلب من العميل فقط بعد تأكيد المورد)
+final double depositRequired = allConsignmentInstant
+? 0.0
+: config.calculateRequiredDeposit(
+onDemandTotalEgp: totalSelling,
+shippingFeeEgp: shippingExpense + extraSplitShippingFee,
+forceRequired: anyForceDeposit,
+forceExempt: allExemptDeposit,
+);
 
-          final pendingLedgerId = OnDemandLedgerModel.supplierPendingId(
-            orderRef.id,
-            primarySupplierId,
-          );
-          final pendingLedgerRef = _firestore
-              .collection(OnDemandCollections.ledger)
-              .doc(pendingLedgerId);
-          tx.set(
-            pendingLedgerRef,
-            OnDemandLedgerModel(
-              id: pendingLedgerId,
-              entityType: OnDemandLedgerEntityType.supplier,
-              entityId: primarySupplierId,
-              entityName: primarySupplierName,
-              txType: OnDemandLedgerTxType.supplierPendingAccrual,
-              orderId: orderRef.id,
-              orderNumber: nextNumber,
-              debit: 0.0,
-              credit: totalWholesale,
-              amount: totalWholesale,
-              notes: 'بضاعة أمانة — تأكيد فوري لأوردر OD-$nextNumber',
-              createdBy: 'system',
-              timestamp: now,
-            ).toJson(),
-          );
-        }
-        tx.update(primarySupplierRef, supUpdates);
-      }
+final OnDemandOrderStatus initialStatus = allConsignmentInstant
+? OnDemandOrderStatus.supplierConfirmed
+: (shouldQueueForBatch
+? OnDemandOrderStatus.pending
+: OnDemandOrderStatus.awaitingSupplier);
 
-      tx.set(orderRef, createdOrder.toJson());
-    });
+final String inquiryMode = allConsignmentInstant
+? 'consignment'
+: (shouldQueueForBatch ? 'batch' : 'urgent');
 
-    return createdOrder;
-  }
+// 4. تجهيز سجل الأوردر (صفر التزام مالي لطلبات التوريد قبل التأكيد المزدوج)
+createdOrder = OnDemandOrderModel(
+id: orderRef.id,
+orderNumber: nextNumber,
+parentCartOrderId: parentCartOrderId,
+userId: userId,
+customerName: customerName,
+customerPhone: customerPhone,
+customerAddress: customerAddress,
+shippingAddress: shippingAddress,
+paymentMethod: paymentMethod,
+items: orderItems,
+status: initialStatus,
+isConsignmentInstant: allConsignmentInstant,
+inquiryMode: inquiryMode,
+scheduledBatchSlot: nextSlotLabel,
+combineWithStockShipment: combineWithStockShipment,
+extraSplitShippingFee: odRoundMoney(extraSplitShippingFee),
+subtotalSelling: subtotalSelling,
+discountAmount: cleanDiscount,
+totalSellingAmount: totalSelling,
+totalWholesaleCost: totalWholesale,
+runnerExpense: allConsignmentInstant ? 0.0 : autoRunnerFee,
+shippingExpense: odRoundMoney(shippingExpense),
+customerConfirmed: allConsignmentInstant,
+customerConfirmedAt: allConsignmentInstant ? now : null,
+depositRequiredAmount: depositRequired,
+activeSupplierId: primarySupplierId,
+activeSupplierName: primarySupplierName,
+magicLinkToken: _generateMagicToken(),
+slaExpiresAt: initialStatus == OnDemandOrderStatus.awaitingSupplier
+? now.add(Duration(minutes: config.supplierSlaMinutes))
+: null,
+assignedRunnerId: autoRunnerId,
+assignedRunnerName: autoRunnerName,
+executionLocked: allConsignmentInstant,
+executionIdempotencyKey:
+allConsignmentInstant ? 'exec_${orderRef.id}' : '',
+supplierPendingPosted: allConsignmentInstant,
+notes: notes.trim(),
+createdAt: now,
+updatedAt: now,
+);
 
-  // =======================================================
-  // 3. تأكيد المورد (من البوت أو الرابط السحري أو الأدمن) + إقرار السعر
-  // =======================================================
+// 5. جميع الكتابات داخل نفس المعاملة الذرية
+tx.set(
+counterRef,
+{'lastNumber': nextNumber},
+SetOptions(merge: true),
+);
 
-  Future<void> confirmOrderBySupplier({
-    required String orderId,
-    required String supplierId,
-    double? updatedTotalWholesaleCost,
-    String confirmedBy = 'supplier_bot',
-  }) async {
-    final orderRef =
-    _firestore.collection(OnDemandCollections.orders).doc(orderId);
-    final supplierRef =
-    _firestore.collection(OnDemandCollections.suppliers).doc(supplierId);
-    final pendingLedgerId =
-    OnDemandLedgerModel.supplierPendingId(orderId, supplierId);
-    final ledgerRef =
-    _firestore.collection(OnDemandCollections.ledger).doc(pendingLedgerId);
+for (final entry in updatedConsignmentProducts.entries) {
+tx.update(productSnaps[entry.key]!.reference, {
+'supplierOffers':
+entry.value.supplierOffers.map((o) => o.toJson()).toList(),
+'updatedAt': Timestamp.fromDate(now),
+});
+}
 
-    await _firestore.runTransaction((tx) async {
-      // 1. القراءات أولاً
-      final orderSnap = await tx.get(orderRef);
-      final supplierSnap = await tx.get(supplierRef);
-      final ledgerSnap = await tx.get(ledgerRef);
+if (primarySupplierSnap.exists) {
+final OnDemandJsonMap supUpdates = {
+'totalOrdersAssigned': FieldValue.increment(1),
+'updatedAt': Timestamp.fromDate(now),
+};
+if (allConsignmentInstant) {
+supUpdates['totalOrdersConfirmed'] = FieldValue.increment(1);
+supUpdates['pendingBalance'] = FieldValue.increment(totalWholesale);
 
-      if (!orderSnap.exists || orderSnap.data() == null) {
-        throw Exception('الأوردر غير موجود');
-      }
+final pendingLedgerId = OnDemandLedgerModel.supplierPendingId(
+orderRef.id,
+primarySupplierId,
+);
+final pendingLedgerRef = _firestore
+.collection(OnDemandCollections.ledger)
+.doc(pendingLedgerId);
+tx.set(
+pendingLedgerRef,
+OnDemandLedgerModel(
+id: pendingLedgerId,
+entityType: OnDemandLedgerEntityType.supplier,
+entityId: primarySupplierId,
+entityName: primarySupplierName,
+txType: OnDemandLedgerTxType.supplierPendingAccrual,
+orderId: orderRef.id,
+orderNumber: nextNumber,
+debit: 0.0,
+credit: totalWholesale,
+amount: totalWholesale,
+notes: 'بضاعة أمانة — تجهيز فوري لأوردر OD-$nextNumber',
+createdBy: 'system',
+timestamp: now,
+).toJson(),
+);
+}
+tx.update(primarySupplierRef, supUpdates);
+}
 
-      final order = OnDemandOrderModel.fromJson(orderSnap.data()!, orderSnap.id);
-      if (order.status == OnDemandOrderStatus.cancelled ||
-          order.status == OnDemandOrderStatus.returned) {
-        throw Exception('لا يمكن تأكيد أوردر ملغي أو مرتجع');
-      }
+tx.set(orderRef, createdOrder.toJson());
+});
 
-      final now = DateTime.now();
-      double finalWholesale = order.totalWholesaleCost;
-      List<OnDemandOrderItemModel> updatedItems = order.items;
+return createdOrder;
+}
 
-      if (updatedTotalWholesaleCost != null && updatedTotalWholesaleCost > 0) {
-        finalWholesale = odRoundMoney(updatedTotalWholesaleCost);
-        if (order.items.length == 1 && order.items.first.quantity > 0) {
-          final item = order.items.first;
-          updatedItems = [
-            item.copyWith(
-              actualUnitWholesaleCost:
-              odRoundMoney(finalWholesale / item.quantity),
-              supplierItemStatus: 'priceChanged',
-              confirmedAt: now,
-            ),
-          ];
-        }
-      } else {
-        updatedItems = order.items
-            .map((i) => i.copyWith(
-          supplierItemStatus: 'confirmed',
-          confirmedAt: now,
-        ))
-            .toList();
-      }
+// =======================================================
+// 2B. إرسال دفعة استعلام مجمّعة لمورد (تفعيل مؤقت الـ SLA من لحظة الإرسال)
+// =======================================================
 
-      final bool hasAssignedRunner = order.assignedRunnerId.isNotEmpty;
-      final newStatus = hasAssignedRunner
-          ? OnDemandOrderStatus.runnerAssigned
-          : OnDemandOrderStatus.supplierConfirmed;
+Future<String> dispatchSupplierBatch({
+required String supplierId,
+required List<String> orderIds,
+String batchSlotLabel = '',
+}) async {
+if (orderIds.isEmpty) {
+throw Exception('لا توجد طلبات محددة في هذه الدفعة');
+}
 
-      final double recalculatedNetProfit = odRoundMoney(
-        order.totalSellingAmount -
-            finalWholesale -
-            order.runnerExpense -
-            order.shippingExpense -
-            order.otherExpenses,
-      );
+final config = await _coreRepo.getConfig();
+final now = DateTime.now();
+final batchId = 'batch_${supplierId}_${now.millisecondsSinceEpoch}';
+final slaExpiry = now.add(Duration(minutes: config.supplierSlaMinutes));
 
-      // 2. الكتابات
-      tx.update(orderRef, {
-        'status': newStatus.name,
-        'items': updatedItems.map((i) => i.toJson()).toList(),
-        'totalWholesaleCost': finalWholesale,
-        'netProfit': recalculatedNetProfit,
-        'supplierPendingPosted': true,
-        'slaExpiresAt': null,
-        'updatedAt': Timestamp.fromDate(now),
-      });
+await _firestore.runTransaction((tx) async {
+final List<_DocSnap> snaps = [];
+for (final oid in orderIds) {
+final ref = _firestore.collection(OnDemandCollections.orders).doc(oid);
+snaps.add(await tx.get(ref));
+}
 
-      if (!ledgerSnap.exists) {
-        if (supplierSnap.exists) {
-          tx.update(supplierRef, {
-            'totalOrdersConfirmed': FieldValue.increment(1),
-            'pendingBalance': FieldValue.increment(finalWholesale),
-            'updatedAt': Timestamp.fromDate(now),
-          });
-        }
+for (final snap in snaps) {
+if (!snap.exists || snap.data() == null) continue;
+final order = OnDemandOrderModel.fromJson(snap.data()!, snap.id);
+if (order.status != OnDemandOrderStatus.pending) continue;
+if (order.activeSupplierId != supplierId) continue;
 
-        final supplierName = supplierSnap.exists && supplierSnap.data() != null
-            ? (supplierSnap.data()!['name'] ?? order.activeSupplierName)
-            .toString()
-            : order.activeSupplierName;
+tx.update(snap.reference, {
+'status': OnDemandOrderStatus.awaitingSupplier.name,
+'batchId': batchId,
+if (batchSlotLabel.isNotEmpty) 'scheduledBatchSlot': batchSlotLabel,
+'slaExpiresAt': Timestamp.fromDate(slaExpiry),
+'updatedAt': Timestamp.fromDate(now),
+});
+}
+});
 
-        tx.set(
-          ledgerRef,
-          OnDemandLedgerModel(
-            id: pendingLedgerId,
-            entityType: OnDemandLedgerEntityType.supplier,
-            entityId: supplierId,
-            entityName: supplierName,
-            txType: OnDemandLedgerTxType.supplierPendingAccrual,
-            orderId: order.id,
-            orderNumber: order.orderNumber,
-            debit: 0.0,
-            credit: finalWholesale,
-            amount: finalWholesale,
-            notes: 'تأكيد وحجز أوردر ${order.displayCode} ($confirmedBy)',
-            createdBy: confirmedBy,
-            timestamp: now,
-          ).toJson(),
-        );
-      }
-    });
-  }
+return batchId;
+}
+
+// =======================================================
+// 3. تسجيل رد المورد (بوت / رابط سحري / يدوي) — صفر التزام مالي قبل موافقة العميل
+// =======================================================
+
+Future<void> confirmOrderBySupplier({
+required String orderId,
+required String supplierId,
+double? updatedTotalWholesaleCost,
+String confirmedBy = 'supplier_bot',
+}) async {
+final orderRef =
+_firestore.collection(OnDemandCollections.orders).doc(orderId);
+final supplierRef =
+_firestore.collection(OnDemandCollections.suppliers).doc(supplierId);
+
+await _firestore.runTransaction((tx) async {
+final orderSnap = await tx.get(orderRef);
+final supplierSnap = await tx.get(supplierRef);
+
+if (!orderSnap.exists || orderSnap.data() == null) {
+throw Exception('الأوردر غير موجود');
+}
+
+final order = OnDemandOrderModel.fromJson(orderSnap.data()!, orderSnap.id);
+if (order.status == OnDemandOrderStatus.cancelled ||
+order.status == OnDemandOrderStatus.returned) {
+throw Exception('لا يمكن تأكيد أوردر ملغي أو مرتجع');
+}
+
+final now = DateTime.now();
+double finalWholesale = order.totalWholesaleCost;
+List<OnDemandOrderItemModel> updatedItems = order.items;
+bool priceChanged = false;
+
+if (updatedTotalWholesaleCost != null && updatedTotalWholesaleCost > 0) {
+final roundedNew = odRoundMoney(updatedTotalWholesaleCost);
+priceChanged = (roundedNew - order.totalWholesaleCost).abs() > 0.01;
+finalWholesale = roundedNew;
+
+if (order.items.length == 1 && order.items.first.quantity > 0) {
+final item = order.items.first;
+updatedItems = [
+item.copyWith(
+actualUnitWholesaleCost:
+odRoundMoney(finalWholesale / item.quantity),
+supplierItemStatus: priceChanged ? 'priceChanged' : 'confirmed',
+confirmedAt: now,
+),
+];
+}
+} else {
+updatedItems = order.items
+.map(
+(i) => i.copyWith(
+supplierItemStatus: 'confirmed',
+confirmedAt: now,
+),
+)
+.toList();
+}
+
+final double recalculatedNetProfit = odRoundMoney(
+order.totalSellingAmount -
+finalWholesale -
+order.runnerExpense -
+order.shippingExpense -
+order.otherExpenses,
+);
+
+final bool wasAlreadyConfirmedBefore =
+order.status == OnDemandOrderStatus.supplierConfirmed ||
+order.executionLocked;
+
+// القاعدة الذهبية: لا يُسند للمندوب ولا يُضاف رصيد للمورد قبل ضغطة «العميل أكد — تنفيذ»
+final OnDemandJsonMap updates = {
+'status': OnDemandOrderStatus.supplierConfirmed.name,
+'items': updatedItems.map((i) => i.toJson()).toList(),
+'totalWholesaleCost': finalWholesale,
+'netProfit': recalculatedNetProfit,
+'slaExpiresAt': null,
+'updatedAt': Timestamp.fromDate(now),
+};
+
+// سد ثغرة تغيير المورد للسعر بعد تأكيد العميل: إجبار إعادة التأكيد
+if (priceChanged && order.customerConfirmed && !order.executionLocked) {
+updates['customerConfirmed'] = false;
+updates['notes'] =
+'${order.notes}\n[تنبيه سعر] تغير سعر المورد إلى $finalWholesale ج.م — مطلوب إعادة تأكيد العميل.'
+.trim();
+}
+
+tx.update(orderRef, updates);
+
+if (!wasAlreadyConfirmedBefore && supplierSnap.exists) {
+tx.update(supplierRef, {
+'totalOrdersConfirmed': FieldValue.increment(1),
+'updatedAt': Timestamp.fromDate(now),
+});
+}
+});
+}
+
+// =======================================================
+// 3B. توثيق عربون العميل كالتزام (مبالغ مقدمة من العملاء — ليس إيراداً)
+// =======================================================
+
+Future<void> verifyCustomerDeposit({
+required String orderId,
+required double paidAmount,
+required String reference,
+String receiptUrl = '',
+String paymentChannel = 'InstaPay',
+String verifiedBy = 'admin',
+}) async {
+final cleanAmount = odRoundMoney(paidAmount);
+if (cleanAmount <= 0) {
+throw Exception('قيمة العربون يجب أن تكون أكبر من صفر');
+}
+
+final orderRef =
+_firestore.collection(OnDemandCollections.orders).doc(orderId);
+final depositLedgerRef =
+_firestore.collection('ledger_entries').doc('od_deposit_$orderId');
+
+await _firestore.runTransaction((tx) async {
+final orderSnap = await tx.get(orderRef);
+final depositLedgerSnap = await tx.get(depositLedgerRef);
+
+if (!orderSnap.exists || orderSnap.data() == null) {
+throw Exception('الأوردر غير موجود');
+}
+final order = OnDemandOrderModel.fromJson(orderSnap.data()!, orderSnap.id);
+if (order.status == OnDemandOrderStatus.cancelled ||
+order.status == OnDemandOrderStatus.returned) {
+throw Exception('لا يمكن توثيق عربون لأوردر ملغي أو مرتجع');
+}
+
+final now = DateTime.now();
+
+tx.update(orderRef, {
+'depositPaidAmount': cleanAmount,
+'depositReference': reference.trim(),
+'depositReceiptUrl': receiptUrl.trim(),
+'depositVerified': true,
+'updatedAt': Timestamp.fromDate(now),
+});
+
+if (!depositLedgerSnap.exists) {
+tx.set(depositLedgerRef, {
+'id': depositLedgerRef.id,
+'orderId': order.id,
+'orderNumber': order.orderNumber,
+'userId': order.userId,
+'customerName': order.customerName,
+'type': 'customer_deposit_liability',
+'isLiability': true,
+'amount': cleanAmount,
+'paymentMethod': paymentChannel,
+'reference': reference.trim(),
+'receiptUrl': receiptUrl.trim(),
+'verifiedBy': verifiedBy,
+'notes':
+'عربون جدية (مبالغ مقدمة من العملاء — التزام) لأوردر ${order.displayCode}',
+'date': Timestamp.fromDate(now),
+'createdAt': Timestamp.fromDate(now),
+});
+}
+});
+}
+
+// =======================================================
+// 3C. التنفيذ الذري بضغطة واحدة بعد موافقة العميل (محمي بـ Idempotency + Snapshot)
+// =======================================================
+
+Future<void> executeConfirmedOrder({
+required String orderId,
+String executedBy = 'admin',
+bool bypassDepositCheck = false,
+}) async {
+final orderRef =
+_firestore.collection(OnDemandCollections.orders).doc(orderId);
+
+await _firestore.runTransaction((tx) async {
+final orderSnap = await tx.get(orderRef);
+if (!orderSnap.exists || orderSnap.data() == null) {
+throw Exception('الأوردر غير موجود');
+}
+
+final order = OnDemandOrderModel.fromJson(orderSnap.data()!, orderSnap.id);
+
+// صمام منع تكرار التنفيذ والفواتير والقيود (Idempotency Guard)
+if (order.executionLocked ||
+(order.customerConfirmed && order.supplierPendingPosted)) {
+return;
+}
+
+if (order.status == OnDemandOrderStatus.cancelled ||
+order.status == OnDemandOrderStatus.returned) {
+throw Exception('لا يمكن تنفيذ أوردر ملغي أو مرتجع');
+}
+
+if (order.status != OnDemandOrderStatus.supplierConfirmed) {
+throw Exception('يجب تأكيد توفر المنتج من المورد أولاً قبل التنفيذ');
+}
+
+if (!bypassDepositCheck &&
+order.depositRequiredAmount > 0 &&
+!order.depositVerified) {
+throw Exception(
+'هذا الطلب يتطلب توثيق عربون جدية (${order.depositRequiredAmount.toStringAsFixed(0)} ج.م) قبل التنفيذ المالي مع المورد.',
+);
+}
+
+final String supplierId = order.activeSupplierId;
+_DocRef? supplierRef;
+_DocSnap? supplierSnap;
+_DocRef? pendingLedgerRef;
+_DocSnap? pendingLedgerSnap;
+
+if (supplierId.isNotEmpty) {
+supplierRef = _firestore
+.collection(OnDemandCollections.suppliers)
+.doc(supplierId);
+supplierSnap = await tx.get(supplierRef);
+
+final pendingLedgerId =
+OnDemandLedgerModel.supplierPendingId(order.id, supplierId);
+pendingLedgerRef = _firestore
+.collection(OnDemandCollections.ledger)
+.doc(pendingLedgerId);
+pendingLedgerSnap = await tx.get(pendingLedgerRef);
+}
+
+final now = DateTime.now();
+final double wholesale = odRoundMoney(order.totalWholesaleCost);
+final double netProfit = order.netProfit;
+
+// لقطة مالية مقفولة (Snapshot) تحمي حسابات الطلب من أي تغير مستقبلي في الكتالوج
+final OnDemandJsonMap financialSnapshot = {
+'subtotalSelling': odRoundMoney(order.subtotalSelling),
+'discountAmount': odRoundMoney(order.discountAmount),
+'totalSellingAmount': odRoundMoney(order.totalSellingAmount),
+'totalWholesaleCost': wholesale,
+'runnerExpense': odRoundMoney(order.runnerExpense),
+'shippingExpense': odRoundMoney(order.shippingExpense),
+'otherExpenses': odRoundMoney(order.otherExpenses),
+'netProfit': netProfit,
+'depositPaidAmount':
+order.depositVerified ? odRoundMoney(order.depositPaidAmount) : 0.0,
+'remainingCodAmount': order.remainingCodAmount,
+'supplierId': supplierId,
+'supplierName': order.activeSupplierName,
+'lockedBy': executedBy,
+'lockedAt': Timestamp.fromDate(now),
+};
+
+final OnDemandOrderStatus nextStatus = order.assignedRunnerId.isNotEmpty
+? OnDemandOrderStatus.runnerAssigned
+: OnDemandOrderStatus.supplierConfirmed;
+
+tx.update(orderRef, {
+'status': nextStatus.name,
+'customerConfirmed': true,
+'customerConfirmedAt': Timestamp.fromDate(now),
+'executionLocked': true,
+'executionIdempotencyKey': 'exec_${order.id}',
+'financialSnapshot': financialSnapshot,
+'supplierPendingPosted': supplierId.isNotEmpty,
+'waybillOutboxStatus': 'pending',
+'updatedAt': Timestamp.fromDate(now),
+});
+
+// تسجيل التزام المورد وقيد دفتر التوريد الآن فقط بعد تأكيد العميل
+if (supplierId.isNotEmpty &&
+pendingLedgerRef != null &&
+pendingLedgerSnap != null &&
+!pendingLedgerSnap.exists) {
+if (supplierRef != null && supplierSnap != null && supplierSnap.exists) {
+tx.update(supplierRef, {
+'pendingBalance': FieldValue.increment(wholesale),
+'updatedAt': Timestamp.fromDate(now),
+});
+}
+
+final String supplierName =
+supplierSnap != null && supplierSnap.exists && supplierSnap.data() != null
+? (supplierSnap.data()!['name'] ?? order.activeSupplierName)
+.toString()
+: order.activeSupplierName;
+
+tx.set(
+pendingLedgerRef,
+OnDemandLedgerModel(
+id: pendingLedgerRef.id,
+entityType: OnDemandLedgerEntityType.supplier,
+entityId: supplierId,
+entityName: supplierName,
+txType: OnDemandLedgerTxType.supplierPendingAccrual,
+orderId: order.id,
+orderNumber: order.orderNumber,
+debit: 0.0,
+credit: wholesale,
+amount: wholesale,
+notes:
+'فاتورة توريد معتمدة بعد تأكيد العميل لأوردر ${order.displayCode} ($executedBy)',
+createdBy: executedBy,
+timestamp: now,
+).toJson(),
+);
+}
+});
+}
+
+/// تحديث حالة الـ Outbox لبوليصة الشحن بشكل منفصل عن القيود المحاسبية (يسمح بـ Retry آمن)
+Future<void> updateWaybillOutboxStatus({
+required String orderId,
+required String outboxStatus, // pending | processing | success | failed
+String? waybillNumber,
+String? shippingCompanyName,
+String? errorNote,
+}) async {
+final OnDemandJsonMap updates = {
+'waybillOutboxStatus': outboxStatus,
+'updatedAt': Timestamp.fromDate(DateTime.now()),
+};
+if (waybillNumber != null && waybillNumber.trim().isNotEmpty) {
+updates['waybillNumber'] = waybillNumber.trim();
+}
+if (shippingCompanyName != null && shippingCompanyName.trim().isNotEmpty) {
+updates['shippingCompanyName'] = shippingCompanyName.trim();
+}
+if (errorNote != null && errorNote.trim().isNotEmpty) {
+updates['notes'] = errorNote.trim();
+}
+await _firestore
+.collection(OnDemandCollections.orders)
+.doc(orderId)
+.update(updates);
+}
+// ================== بداية الجزء الثاني (2 من 2) ==================
 
   // =======================================================
   // 4. التصعيد التلقائي لمورد بديل (بصمام أمان الهامش) + بروتوكول البديل الذكي
@@ -553,8 +883,22 @@ class OnDemandOrdersLedgerRepo {
               ? (orderPre.runnerExpense / primaryItem.quantity)
               : 0.0,
         );
-        if (safeOffers.isNotEmpty) {
-          backupOffer = safeOffers.first;
+
+        // فحص إضافي بصمام أمان الهامش الشامل (شامل الشحن والمصاريف الأخرى)
+        final fullySafeOffers = safeOffers.where((offer) {
+          final projectedWholesale =
+          odRoundMoney(offer.wholesalePrice * primaryItem.quantity);
+          return config.isMarginSafeForBackup(
+            customerSellingPrice: orderPre.totalSellingAmount,
+            backupWholesalePrice: projectedWholesale,
+            runnerFee: orderPre.runnerExpense,
+            shippingFee: orderPre.shippingExpense,
+            otherFees: orderPre.otherExpenses,
+          );
+        }).toList();
+
+        if (fullySafeOffers.isNotEmpty) {
+          backupOffer = fullySafeOffers.first;
         } else {
           guardrailBlocked = true;
         }
@@ -593,6 +937,10 @@ class OnDemandOrdersLedgerRepo {
           'updatedAt': Timestamp.fromDate(now),
         });
       }
+
+      final String failedReason = isTimeout
+          ? 'انتهاء مهلة رد المورد (${order.activeSupplierName})'
+          : 'اعتذار / عدم توفر لدى (${order.activeSupplierName})';
 
       if (backupOffer != null) {
         final chosenBackup = backupOffer;
@@ -643,6 +991,8 @@ class OnDemandOrdersLedgerRepo {
           'netProfit': newNetProfit,
           'activeSupplierId': chosenBackup.supplierId,
           'activeSupplierName': chosenBackup.supplierName,
+          'supplierChangeReason':
+          '$failedReason -> تحويل إلى (${chosenBackup.supplierName}) بسعر جملة $newWholesaleTotal ج.م',
           'assignedRunnerId': backupRunnerId,
           'assignedRunnerName': backupRunnerName,
           'magicLinkToken': _generateMagicToken(),
@@ -656,10 +1006,13 @@ class OnDemandOrdersLedgerRepo {
         tx.update(orderRef, {
           'status': OnDemandOrderStatus.rescueNeeded.name,
           'slaExpiresAt': null,
+          'supplierChangeReason': guardrailBlocked
+              ? '$failedReason — تم إيقاف التحويل للبديل لحماية هامش الربح'
+              : '$failedReason — لا يوجد مورد بديل متاح',
           'rescueSuggestedProductIds':
           rescueSuggestions.map((p) => p.id).toList(),
           'notes': guardrailBlocked
-              ? '${order.notes}\n[صمام الأمان] يوجد مورد بديل لكن الهامش أقل من الحد الأدنى المسموح.'
+              ? '${order.notes}\n[صمام الأمان] يوجد مورد بديل لكن الهامش أقل من الحد الأدنى المسموح — مطلوب قرار الأدمن.'
               .trim()
               : order.notes,
           'updatedAt': Timestamp.fromDate(now),
@@ -742,6 +1095,12 @@ class OnDemandOrdersLedgerRepo {
         throw Exception('الأوردر غير موجود');
       }
       final order = OnDemandOrderModel.fromJson(snap.data()!, snap.id);
+      if (!order.customerConfirmed && !order.isConsignmentInstant) {
+        throw Exception(
+          'لا يمكن إسناد الطلب لمندوب التجميع قبل تأكيد العميل وتنفيذ الطلب',
+        );
+      }
+
       final newNetProfit = odRoundMoney(
         order.totalSellingAmount -
             order.totalWholesaleCost -
@@ -907,6 +1266,7 @@ class OnDemandOrdersLedgerRepo {
   }
 
   /// بوابة التوثيق الإجبارية قبل التغليف والشحن (Mandatory QC Photo Gate)
+  /// الشحنة هنا "في الطريق" فقط — لا يُثبت مستحق نقدي على شركة الشحن قبل التسليم للعميل
   Future<void> submitMandatoryQcPhotoAndShip({
     required String orderId,
     required String qcPhotoUrl,
@@ -968,6 +1328,8 @@ class OnDemandOrdersLedgerRepo {
         'qcPhotoCapturedAt': Timestamp.fromDate(now),
         'waybillNumber': waybillNumber.trim(),
         'shippingCompanyName': shippingCompanyName.trim(),
+        'waybillOutboxStatus':
+        waybillNumber.trim().isNotEmpty ? 'success' : 'pending',
         'shippingExpense': effectiveShipping,
         'netProfit': newNetProfit,
         'runnerFeePosted': order.assignedRunnerId.isNotEmpty,
@@ -1012,7 +1374,7 @@ class OnDemandOrdersLedgerRepo {
   }
 
   // =======================================================
-  // 6. إتمام التسليم للعميل (إفراج المستحق + إثبات الربح + مختبر 80/20)
+  // 6. إتمام التسليم للعميل (إفراج مستحق المورد + إثبات عهدة شركة الشحن + الربح + 80/20)
   // =======================================================
 
   Future<void> markOrderDelivered({
@@ -1024,11 +1386,14 @@ class OnDemandOrdersLedgerRepo {
     final profitLedgerId = OnDemandLedgerModel.orderProfitId(orderId);
     final profitLedgerRef =
     _firestore.collection(OnDemandCollections.ledger).doc(profitLedgerId);
+    final courierClearingRef =
+    _firestore.collection('ledger_entries').doc('od_courier_cod_$orderId');
 
     await _firestore.runTransaction((tx) async {
       // 1. جميع القراءات أولاً
       final orderSnap = await tx.get(orderRef);
       final profitLedgerSnap = await tx.get(profitLedgerRef);
+      final courierClearingSnap = await tx.get(courierClearingRef);
 
       if (!orderSnap.exists || orderSnap.data() == null) {
         throw Exception('الأوردر غير موجود');
@@ -1125,6 +1490,34 @@ class OnDemandOrdersLedgerRepo {
         );
       }
 
+      // إثبات تحصيل COD كعهدة على شركة الشحن (Courier Clearing) عند التسليم الفعلي فقط
+      final double codToClear = order.remainingCodAmount;
+      final bool isCodLike =
+          order.paymentMethod.toLowerCase().contains('cash') ||
+              order.paymentMethod.contains('كاش') ||
+              order.paymentMethod.contains('استلام');
+      if (isCodLike &&
+          codToClear > 0 &&
+          order.shippingCompanyName.isNotEmpty &&
+          !courierClearingSnap.exists) {
+        tx.set(courierClearingRef, {
+          'id': courierClearingRef.id,
+          'orderId': order.id,
+          'orderNumber': order.orderNumber,
+          'type': 'courier_cod_clearing',
+          'courierName': order.shippingCompanyName,
+          'waybillNumber': order.waybillNumber,
+          'amount': codToClear,
+          'shippingExpense': order.shippingExpense,
+          'reconciled': false,
+          'notes':
+          'مستحق COD محصّل لدى شركة الشحن (${order.shippingCompanyName}) لأوردر ${order.displayCode}',
+          'createdBy': createdBy,
+          'date': Timestamp.fromDate(now),
+          'createdAt': Timestamp.fromDate(now),
+        });
+      }
+
       if (!profitLedgerSnap.exists) {
         tx.set(
           profitLedgerRef,
@@ -1176,7 +1569,7 @@ class OnDemandOrdersLedgerRepo {
   }
 
   // =======================================================
-  // 7. الإلغاء أو المرتجع بقيود عكسية كاملة (صفر أخطاء محاسبية)
+  // 7. الإلغاء أو المرتجع بقيود عكسية كاملة (شامل عكس العربون بدون حذف أي مستند)
   // =======================================================
 
   Future<void> cancelOrReturnOrder({
@@ -1184,6 +1577,7 @@ class OnDemandOrdersLedgerRepo {
     required bool isReturn,
     required String reason,
     bool refundCashToRunnerCustody = false,
+    bool refundCustomerDeposit = true,
     String createdBy = 'admin',
   }) async {
     final orderRef =
@@ -1242,6 +1636,11 @@ class OnDemandOrdersLedgerRepo {
       final profitRevRef =
       _firestore.collection(OnDemandCollections.ledger).doc(profitRevId);
       final profitRevSnap = await tx.get(profitRevRef);
+
+      final depositRevRef = _firestore
+          .collection('ledger_entries')
+          .doc('rev_od_deposit_${order.id}');
+      final depositRevSnap = await tx.get(depositRevRef);
 
       final Map<String, _DocSnap> productSnaps = {};
       for (final item in order.items) {
@@ -1305,6 +1704,28 @@ class OnDemandOrdersLedgerRepo {
             timestamp: now,
           ).toJson(),
         );
+      }
+
+      if (refundCustomerDeposit &&
+          order.depositVerified &&
+          order.depositPaidAmount > 0 &&
+          !depositRevSnap.exists) {
+        tx.set(depositRevRef, {
+          'id': depositRevRef.id,
+          'orderId': order.id,
+          'orderNumber': order.orderNumber,
+          'userId': order.userId,
+          'customerName': order.customerName,
+          'type': 'customer_deposit_refund',
+          'isReversal': true,
+          'reversesEntryId': 'od_deposit_${order.id}',
+          'amount': order.depositPaidAmount,
+          'notes':
+          'قيد عكسي لرد عربون العميل لأوردر ${order.displayCode}: $reason',
+          'createdBy': createdBy,
+          'date': Timestamp.fromDate(now),
+          'createdAt': Timestamp.fromDate(now),
+        });
       }
 
       if (refundCashToRunnerCustody &&
