@@ -105,6 +105,17 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     );
   }
 
+  void _emitIdleSilently() {
+    _safeEmit(
+      state.copyWith(
+        isBusy: false,
+        busyMessage: '',
+        batchCurrent: 0,
+        batchTotal: 0,
+      ),
+    );
+  }
+
   void clearFeedback() {
     _safeEmit(state.copyWith(clearFeedback: true));
   }
@@ -151,7 +162,6 @@ class OnDemandCubit extends Cubit<OnDemandState> {
       onError: (e) => _emitError(e),
     );
 
-    // الاستماع للعناصر المعلّقة فقط مع حد أقصى لتقليل قراءات Firestore
     _stagingSub = aiService
         .watchStagingItems(statusFilter: StagingStatus.pending, limit: 120)
         .listen(
@@ -263,7 +273,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
   }
 
   // =======================================================
-  // 2. الإعدادات الديناميكية (محرك صفر ثوابت)
+  // 2. الإعدادات الديناميكية والأقسام المخصصة (محرك صفر ثوابت)
   // =======================================================
 
   Future<bool> saveConfig(OnDemandConfigModel config) async {
@@ -273,6 +283,27 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     try {
       await coreRepo.saveConfig(config);
       _emitSuccess('تم حفظ ونشر الإعدادات بنجاح');
+      return true;
+    } catch (e) {
+      _emitError(e);
+      return false;
+    }
+  }
+
+  /// إضافة قسم رئيسي أو فرعي جديد وحفظه ديناميكياً ليظهر في كل الشاشات
+  Future<bool> addCustomCategory({
+    required String mainCategory,
+    String? subCategory,
+  }) async {
+    _safeEmit(
+      state.copyWith(isBusy: true, busyMessage: 'جاري حفظ القسم الجديد...'),
+    );
+    try {
+      await coreRepo.addCustomCategory(
+        mainCategory: mainCategory,
+        subCategory: subCategory,
+      );
+      _emitIdleSilently();
       return true;
     } catch (e) {
       _emitError(e);
@@ -302,19 +333,11 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     required String supplierId,
     required bool isActive,
   }) async {
-    _safeEmit(
-      state.copyWith(
-        isBusy: true,
-        busyMessage:
-        isActive ? 'جاري تفعيل المورد...' : 'جاري إيقاف المورد...',
-      ),
-    );
     try {
       await coreRepo.toggleSupplierActive(
         supplierId: supplierId,
         isActive: isActive,
       );
-      _emitSuccess(isActive ? 'تم تفعيل المورد' : 'تم إيقاف المورد');
     } catch (e) {
       _emitError(e);
     }
@@ -326,7 +349,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     );
     try {
       await coreRepo.archiveSupplier(supplierId);
-      _emitSuccess('تمت الأرشفة');
+      _emitIdleSilently();
     } catch (e) {
       _emitError(e);
     }
@@ -405,7 +428,6 @@ class OnDemandCubit extends Cubit<OnDemandState> {
   }) async {
     try {
       await coreRepo.toggleRunnerActive(runnerId: runnerId, isActive: isActive);
-      _emitSuccess(isActive ? 'تم التفعيل' : 'تم الإيقاف');
     } catch (e) {
       _emitError(e);
     }
@@ -417,7 +439,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     );
     try {
       await coreRepo.archiveRunner(runnerId);
-      _emitSuccess('تمت الأرشفة');
+      _emitIdleSilently();
     } catch (e) {
       _emitError(e);
     }
@@ -479,8 +501,12 @@ class OnDemandCubit extends Cubit<OnDemandState> {
   }
 
   // =======================================================
-  // 5. إدارة المنتجات + الأمانة + فحص الصلاحية المتدرجة TTL
+  // 5. إدارة المنتجات + الأمانة + الأرشيف + الحذف + العمليات الجماعية الصامتة
   // =======================================================
+
+  Stream<List<OnDemandProductModel>> watchArchivedProducts() {
+    return coreRepo.watchArchivedProducts();
+  }
 
   Future<bool> saveProduct(
       OnDemandProductModel product, {
@@ -554,21 +580,121 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     }
   }
 
-  Future<void> toggleProductFreeze(String productId, bool isFrozen) async {
+  /// تجميد / تنشيط منتج واحد فوراً بصمت بدون رسالة منبثقة
+  Future<bool> toggleProductFreeze(String productId, bool isFrozen) async {
     try {
       await coreRepo.toggleProductFreeze(productId, isFrozen);
-      _emitSuccess(isFrozen ? 'تم التجميد' : 'تم التنشيط');
+      return true;
     } catch (e) {
       _emitError(e);
+      return false;
     }
   }
 
-  Future<void> archiveProduct(String productId) async {
+  /// تجميد / تنشيط مجموعة منتجات محددة دفعة واحدة بصمت
+  Future<bool> batchToggleProductFreeze(
+      List<String> productIds,
+      bool isFrozen,
+      ) async {
+    if (productIds.isEmpty) return false;
+    _safeEmit(
+      state.copyWith(
+        isBusy: true,
+        busyMessage: isFrozen ? 'جاري التجميد...' : 'جاري التنشيط...',
+      ),
+    );
     try {
-      await coreRepo.archiveProduct(productId);
-      _emitSuccess('تمت الأرشفة');
+      await coreRepo.batchToggleProductFreeze(productIds, isFrozen);
+      _emitIdleSilently();
+      return true;
     } catch (e) {
       _emitError(e);
+      return false;
+    }
+  }
+
+  /// أرشفة منتج واحد فوراً بصمت
+  Future<bool> archiveProduct(String productId) async {
+    try {
+      await coreRepo.archiveProduct(productId);
+      return true;
+    } catch (e) {
+      _emitError(e);
+      return false;
+    }
+  }
+
+  /// أرشفة مجموعة منتجات محددة دفعة واحدة بصمت
+  Future<bool> batchArchiveProducts(List<String> productIds) async {
+    if (productIds.isEmpty) return false;
+    _safeEmit(
+      state.copyWith(isBusy: true, busyMessage: 'جاري الأرشفة...'),
+    );
+    try {
+      await coreRepo.batchArchiveProducts(productIds);
+      _emitIdleSilently();
+      return true;
+    } catch (e) {
+      _emitError(e);
+      return false;
+    }
+  }
+
+  /// استعادة منتج مؤرشف فوراً بصمت
+  Future<bool> restoreProduct(String productId) async {
+    try {
+      await coreRepo.restoreProduct(productId);
+      return true;
+    } catch (e) {
+      _emitError(e);
+      return false;
+    }
+  }
+
+  /// استعادة مجموعة منتجات مؤرشفة دفعة واحدة بصمت
+  Future<bool> batchRestoreProducts(List<String> productIds) async {
+    if (productIds.isEmpty) return false;
+    _safeEmit(
+      state.copyWith(isBusy: true, busyMessage: 'جاري الاستعادة...'),
+    );
+    try {
+      await coreRepo.batchRestoreProducts(productIds);
+      _emitIdleSilently();
+      return true;
+    } catch (e) {
+      _emitError(e);
+      return false;
+    }
+  }
+
+  /// حذف منتج نهائياً من الكتالوج أو الأرشيف بصمت بعد التأكيد
+  Future<bool> deleteProduct(String productId) async {
+    _safeEmit(
+      state.copyWith(isBusy: true, busyMessage: 'جاري الحذف النهائي...'),
+    );
+    try {
+      await coreRepo.deleteProduct(productId);
+      _emitIdleSilently();
+      return true;
+    } catch (e) {
+      _emitError(e);
+      return false;
+    }
+  }
+
+  /// حذف مجموعة منتجات نهائياً دفعة واحدة بصمت بعد التأكيد
+  Future<bool> batchDeleteProducts(List<String> productIds) async {
+    if (productIds.isEmpty) return false;
+    _safeEmit(
+      state.copyWith(isBusy: true, busyMessage: 'جاري الحذف النهائي...'),
+    );
+    try {
+      await coreRepo.batchDeleteProducts(productIds);
+      _emitIdleSilently();
+      return true;
+    } catch (e) {
+      _emitError(e);
+      return false;
     }
   }
 
@@ -590,8 +716,38 @@ class OnDemandCubit extends Cubit<OnDemandState> {
   }
 
   // =======================================================
-  // 6. خط إنتاج الكتالوجات بالذكاء الاصطناعي (Staging Inbox)
+  // 6. خط إنتاج الكتالوجات بالذكاء الاصطناعي (Staging + التحليل المباشر)
   // =======================================================
+
+  /// تحليل صورة أو عدة زوايا مباشرة داخل نافذة إضافة/تعديل منتج جديد
+  Future<DirectProductPhotoExtractionResult?> analyzeProductImagesForForm({
+    required List<File> imageFiles,
+    String supplierName = '',
+    bool generateDescription = true,
+    bool fetchGoogleImages = true,
+  }) async {
+    if (imageFiles.isEmpty) return null;
+
+    _safeEmit(
+      state.copyWith(
+        isBusy: true,
+        busyMessage: 'جاري تحليل الصور واستخراج البيانات بالـ AI...',
+      ),
+    );
+    try {
+      final result = await aiService.analyzeProductImagesForForm(
+        imageFiles: imageFiles,
+        supplierName: supplierName,
+        generateDescription: generateDescription,
+        fetchGoogleImages: fetchGoogleImages,
+      );
+      _emitIdleSilently();
+      return result;
+    } catch (e) {
+      _emitError(e);
+      return null;
+    }
+  }
 
   Future<CatalogBatchSummary?> uploadCatalogBatch({
     required List<File> imageFiles,
@@ -821,7 +977,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     try {
       final desc =
       await aiService.generateDescriptionViaExistingFunction(productName);
-      _safeEmit(state.copyWith(isBusy: false, busyMessage: ''));
+      _emitIdleSilently();
       return desc;
     } catch (e) {
       _emitError(e);
@@ -839,7 +995,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     try {
       final images =
       await aiService.searchGoogleImagesViaExistingFunction(query);
-      _safeEmit(state.copyWith(isBusy: false, busyMessage: ''));
+      _emitIdleSilently();
       return images;
     } catch (e) {
       _emitError(e);
@@ -905,7 +1061,7 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         notes: notes,
         deleteStagingImage: true,
       );
-      _emitSuccess('تم الحذف');
+      _emitIdleSilently();
     } catch (e) {
       _emitError(e);
     }
@@ -1006,7 +1162,6 @@ class OnDemandCubit extends Cubit<OnDemandState> {
       );
 
       bool botSent = false;
-      // إرسال فوري للبوت فقط إذا كان الطلب عاجلاً (awaitingSupplier) وليس في طابور الدفعة
       if (order.status == OnDemandOrderStatus.awaitingSupplier &&
           !order.isConsignmentInstant) {
         botSent = await aiService.dispatchOrderToSupplierBot(order.id);
@@ -1027,7 +1182,6 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     }
   }
 
-  /// إرسال دفعة استعلام مجمّعة لمورد (تفعيل SLA + فتح واتساب أو إرسال عبر تيليجرام)
   Future<String?> dispatchSupplierBatch({
     required OnDemandSupplierModel supplier,
     required List<OnDemandOrderModel> queuedOrders,
@@ -1090,7 +1244,6 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     }
   }
 
-  /// فتح رسالة واتساب مجمّعة ومرتّبة للمورد (دمج الأصناف المتشابهة في سطر واحد بالكمية الإجمالية)
   Future<void> launchSupplierBatchWhatsApp({
     required OnDemandSupplierModel supplier,
     required List<OnDemandOrderModel> orders,
@@ -1105,7 +1258,6 @@ class OnDemandCubit extends Cubit<OnDemandState> {
       return;
     }
 
-    // تجميع الأصناف المتشابهة في كشف واحد نظيف بدون إزعاج المورد
     final Map<String, Map<String, dynamic>> aggregated = {};
     for (final order in orders) {
       for (final item in order.items) {
@@ -1153,7 +1305,6 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     }
   }
 
-  /// تسجيل رد المورد على طلب واحد (صفر التزام مالي ولا إبلاغ للمندوب قبل تأكيد العميل)
   Future<void> confirmOrderBySupplier({
     required String orderId,
     required String supplierId,
@@ -1179,7 +1330,6 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     }
   }
 
-  /// تسجيل ردود دفعة كاملة بضغطة واحدة (Bulk Response)
   Future<void> recordBatchResponses({
     required String supplierId,
     required List<BatchOrderResponseDecision> decisions,
@@ -1223,7 +1373,6 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     }
   }
 
-  /// فتح رسالة واتساب التأكيد للعميل من القالب الديناميكي (شاملة العربون إن وجد)
   Future<void> openCustomerConfirmWhatsApp(OnDemandOrderModel order) async {
     final phone = _normalizeEgyptWhatsAppPhone(order.customerPhone);
     if (phone.isEmpty) {
@@ -1253,7 +1402,6 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     }
   }
 
-  /// توثيق عربون جدية العميل (مع رفع صورة الإيصال إلى receipts/ المسموح في storage.rules)
   Future<bool> verifyCustomerDeposit({
     required String orderId,
     required double paidAmount,
@@ -1295,7 +1443,6 @@ class OnDemandCubit extends Cubit<OnDemandState> {
     }
   }
 
-  /// ضغطة واحدة «العميل أكد — تنفيذ الطلب» (محمية بـ Idempotency + فصل إبلاغ المندوب)
   Future<bool> executeConfirmedOrder({
     required String orderId,
     bool bypassDepositCheck = false,
@@ -1314,7 +1461,6 @@ class OnDemandCubit extends Cubit<OnDemandState> {
         bypassDepositCheck: bypassDepositCheck,
       );
 
-      // عملية خارجية منفصلة بعد اكتمال القيد الداخلي (مبدأ Outbox)
       bool runnerNotified = false;
       try {
         runnerNotified = await aiService.dispatchOrderToRunnerBot(orderId);

@@ -12,13 +12,32 @@ import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_settings_scre
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_staging_inbox_screen.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_suppliers_screen.dart';
 
-class OnDemandHubScreen extends StatelessWidget {
+class OnDemandHubScreen extends StatefulWidget {
   const OnDemandHubScreen({super.key});
 
   @override
+  State<OnDemandHubScreen> createState() => _OnDemandHubScreenState();
+}
+
+class _OnDemandHubScreenState extends State<OnDemandHubScreen> {
+  late final OnDemandCubit _cubit;
+
+  @override
+  void initState() {
+    super.initState();
+    _cubit = OnDemandCubit()..startWatching();
+  }
+
+  @override
+  void dispose() {
+    _cubit.close();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return BlocProvider<OnDemandCubit>(
-      create: (_) => OnDemandCubit()..startWatching(),
+    return BlocProvider<OnDemandCubit>.value(
+      value: _cubit,
       child: const _OnDemandHubView(),
     );
   }
@@ -72,22 +91,25 @@ class _OnDemandHubViewState extends State<_OnDemandHubView> {
             _lastHandledNonce = state.feedbackNonce;
             if (ModalRoute.of(context)?.isCurrent != true) return;
 
-            if (state.errorMessage != null && state.errorMessage!.isNotEmpty) {
+            final cubit = context.read<OnDemandCubit>();
+            final String? err = state.errorMessage;
+            final String? okMsg = state.successMessage;
+
+            if (err != null && err.isNotEmpty) {
+              cubit.clearFeedback();
               OnDemandUI.showStatusDialog(
                 context: context,
                 title: isArabic ? 'تنبيه' : 'Notice',
-                message: state.errorMessage,
+                message: err,
                 isError: true,
               );
-              context.read<OnDemandCubit>().clearFeedback();
-            } else if (state.successMessage != null &&
-                state.successMessage!.isNotEmpty) {
+            } else if (okMsg != null && okMsg.isNotEmpty) {
+              cubit.clearFeedback();
               OnDemandUI.showStatusDialog(
                 context: context,
                 title: isArabic ? 'تم بنجاح' : 'Success',
-                message: state.successMessage,
+                message: okMsg,
               );
-              context.read<OnDemandCubit>().clearFeedback();
             }
           }
         },

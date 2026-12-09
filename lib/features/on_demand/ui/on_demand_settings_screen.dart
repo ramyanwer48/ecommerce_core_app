@@ -353,7 +353,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
   }
 
   Future<void> _saveSettings() async {
-    FocusScope.of(context).unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     if (_pricingTiers.isEmpty) {
       await OnDemandUI.showStatusDialog(
         context: context,
@@ -379,7 +379,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
   }
 
   Future<void> _confirmResetDefaults() async {
-    FocusScope.of(context).unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     final bool isArabic = context.isArabicRead;
     final confirmed = await OnDemandUI.showDarkModal<bool>(
       context: context,
@@ -475,7 +475,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
   }
 
   Future<void> _openDepositTypeModal() async {
-    FocusScope.of(context).unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     final isArabic = context.isArabicRead;
     final options = [
       (
@@ -575,7 +575,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
   }
 
   Future<void> _addBatchSlotTime() async {
-    FocusScope.of(context).unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     final picked = await showTimePicker(
       context: context,
       initialTime: const TimeOfDay(hour: 13, minute: 0),
@@ -592,7 +592,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
   }
 
   Future<void> _openPoliciesAndTemplatesModal() async {
-    FocusScope.of(context).unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     final isArabic = context.isArabicRead;
     final trustArCtrl = TextEditingController(text: _productTrustNoteAr);
     final howWeWorkArCtrl = TextEditingController(text: _howWeWorkPolicyAr);
@@ -722,7 +722,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
               height: 48,
               child: ElevatedButton.icon(
                 onPressed: () {
-                  FocusScope.of(sheetCtx).unfocus();
+                  FocusManager.instance.primaryFocus?.unfocus();
                   Navigator.of(sheetCtx).pop(true);
                 },
                 style: ElevatedButton.styleFrom(
@@ -772,7 +772,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
     PricingTierModel? existing,
     int? index,
   }) async {
-    FocusScope.of(context).unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     final bool isArabic = context.isArabicRead;
     final minCtrl = TextEditingController(
       text: existing != null ? _cleanNum(existing.minWholesale) : '0',
@@ -988,7 +988,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                           defaultValue: 5.0,
                         ),
                       );
-                      FocusScope.of(sheetCtx).unfocus();
+                      FocusManager.instance.primaryFocus?.unfocus();
                       Navigator.of(sheetCtx).pop(tier);
                     },
                     style: ElevatedButton.styleFrom(
@@ -1040,7 +1040,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
   }
 
   Future<void> _openCategoryTtlModal() async {
-    FocusScope.of(context).unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     final bool isArabic = context.isArabicRead;
     final Map<String, TextEditingController> controllers = {};
     final int fallbackTtl =
@@ -1126,7 +1126,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                         odParseInt(ctrl.text, defaultValue: fallbackTtl)
                             .clamp(6, 720);
                   });
-                  FocusScope.of(sheetCtx).unfocus();
+                  FocusManager.instance.primaryFocus?.unfocus();
                   Navigator.of(sheetCtx).pop(nextMap);
                 },
                 style: ElevatedButton.styleFrom(
@@ -1171,25 +1171,28 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
     return Directionality(
       textDirection: context.appDirection,
       child: BlocConsumer<OnDemandCubit, OnDemandState>(
-        listener: (context, state) {
+        listener: (context, state) async {
           if (state.feedbackNonce != _lastHandledNonce) {
             _lastHandledNonce = state.feedbackNonce;
-            if (state.errorMessage != null && state.errorMessage!.isNotEmpty) {
-              OnDemandUI.showStatusDialog(
+            final cubit = context.read<OnDemandCubit>();
+            final String? err = state.errorMessage;
+            final String? okMsg = state.successMessage;
+
+            if (err != null && err.isNotEmpty) {
+              cubit.clearFeedback();
+              await OnDemandUI.showStatusDialog(
                 context: context,
                 title: isArabic ? 'تعذر الحفظ' : 'Action Failed',
-                message: state.errorMessage,
+                message: err,
                 isError: true,
               );
-              context.read<OnDemandCubit>().clearFeedback();
-            } else if (state.successMessage != null &&
-                state.successMessage!.isNotEmpty) {
-              OnDemandUI.showStatusDialog(
+            } else if (okMsg != null && okMsg.isNotEmpty) {
+              cubit.clearFeedback();
+              await OnDemandUI.showStatusDialog(
                 context: context,
                 title: isArabic ? 'تم الحفظ بنجاح' : 'Saved Successfully',
-                message: state.successMessage,
+                message: okMsg,
               );
-              context.read<OnDemandCubit>().clearFeedback();
             }
           }
         },
@@ -1451,7 +1454,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                           'Edit Trust Note, Policy & WhatsApp Templates',
                         ),
                         subtitle: context.tr(
-                          'تتحديث فورياً في التطبيق بدون تعديل كود',
+                          'تتحدث فورياً في التطبيق بدون تعديل كود',
                           'Updates live across the app with zero rebuilds',
                         ),
                         icon: Icons.chat_rounded,

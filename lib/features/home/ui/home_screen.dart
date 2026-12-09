@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shimmer/shimmer.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../../core/routing/routes.dart';
 import '../../../core/localization/locale_cubit.dart';
@@ -18,7 +19,8 @@ import '../../ai_assistant/ui/naaseh_sheet.dart';
 import '../data/models/product_model.dart';
 import '../data/models/category_model.dart';
 import 'widgets/live_activity_ticker.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import '../../on_demand/data/models/on_demand_config_model.dart';
+import '../../on_demand/data/repos/on_demand_core_repo.dart';
 
 const Color _softCardSurface = Color(0xFFE8EEF5);
 
@@ -48,6 +50,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   final Stream<QuerySnapshot> _bannersStream =
   FirebaseFirestore.instance.collection('banners').snapshots();
+  late final Stream<OnDemandConfigModel> _publicConfigStream;
 
   final PageController _pageController =
   PageController(initialPage: 0, viewportFraction: 0.92);
@@ -60,6 +63,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _publicConfigStream = OnDemandCoreRepo().watchPublicConfig();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _startAutoPlay();
     });
@@ -163,802 +167,944 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return GestureDetector(
       onTap: () => FocusScope.of(context).unfocus(),
-      child: Scaffold(
-        backgroundColor: const Color(0xFFF8F9FA),
-        appBar: AppBar(
-          backgroundColor: pureWhiteBackground,
-          elevation: 0,
-          titleSpacing: 12,
-          title: Image.asset(
-            'assets/images/RAMY_STORE_ERP_PRIMARY_2400x900.png',
-            height: 34,
-            fit: BoxFit.contain,
-          ),
-          actions: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                InkWell(
-                  borderRadius: BorderRadius.circular(20),
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    context.read<LocaleCubit>().toggleLanguage();
-                  },
-                  child: Container(
-                    padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: primaryNavy.withValues(alpha: 0.08),
+      child: StreamBuilder<OnDemandConfigModel>(
+        stream: _publicConfigStream,
+        initialData: OnDemandConfigModel.defaults(),
+        builder: (context, configSnap) {
+          final storeConfig =
+              configSnap.data ?? OnDemandConfigModel.defaults();
+
+          return Scaffold(
+            backgroundColor: const Color(0xFFF8F9FA),
+            appBar: AppBar(
+              backgroundColor: pureWhiteBackground,
+              elevation: 0,
+              titleSpacing: 12,
+              title: Image.asset(
+                'assets/images/RAMY_STORE_ERP_PRIMARY_2400x900.png',
+                height: 34,
+                fit: BoxFit.contain,
+              ),
+              actions: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    InkWell(
                       borderRadius: BorderRadius.circular(20),
-                      border:
-                      Border.all(color: primaryNavy.withValues(alpha: 0.25)),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        context.read<LocaleCubit>().toggleLanguage();
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: primaryNavy.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: primaryNavy.withValues(alpha: 0.25),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.language_rounded,
+                              color: primaryNavy,
+                              size: 16,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              isArabic ? 'EN' : 'عربي',
+                              style: TextStyle(
+                                color: primaryNavy,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'Cairo',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    BlocBuilder<FavoritesCubit, FavoritesState>(
+                      builder: (context, favState) {
+                        int favCount = 0;
+                        if (favState is FavoritesLoaded) {
+                          favCount = favState.favoriteIds.length;
+                        }
+                        return Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            IconButton(
+                              constraints: const BoxConstraints(
+                                minWidth: 38,
+                                minHeight: 38,
+                              ),
+                              padding: EdgeInsets.zero,
+                              icon: Icon(
+                                Icons.favorite_border,
+                                color: primaryNavy,
+                                size: 25,
+                              ),
+                              onPressed: () => context.push(Routes.wishlist),
+                            ),
+                            if (favCount > 0)
+                              Positioned(
+                                right: 0,
+                                top: 0,
+                                child: Container(
+                                  padding: const EdgeInsets.all(4),
+                                  decoration: const BoxDecoration(
+                                    color: Colors.red,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  constraints: const BoxConstraints(
+                                    minWidth: 20,
+                                    minHeight: 20,
+                                  ),
+                                  child: Center(
+                                    child: Text(
+                                      context.fmtNum(favCount),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w900,
+                                        fontFamily: 'Cairo',
+                                      ),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                    if (FirebaseAuth.instance.currentUser != null)
+                      StreamBuilder<DocumentSnapshot>(
+                        stream: FirebaseFirestore.instance
+                            .collection('users')
+                            .doc(FirebaseAuth.instance.currentUser!.uid)
+                            .snapshots(),
+                        builder: (context, userSnapshot) {
+                          final userData = userSnapshot.data?.data()
+                          as Map<String, dynamic>?;
+                          final bool isAdmin = userData?['role'] == 'admin';
+
+                          if (!isAdmin) return const SizedBox.shrink();
+
+                          return BlocBuilder<CartCubit, CartState>(
+                            builder: (context, cartState) {
+                              final int cartCount =
+                                  context.read<CartCubit>().totalUnitsCount;
+                              return Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  IconButton(
+                                    constraints: const BoxConstraints(
+                                      minWidth: 38,
+                                      minHeight: 38,
+                                    ),
+                                    padding: EdgeInsets.zero,
+                                    icon: Icon(
+                                      Icons.shopping_cart_outlined,
+                                      color: primaryNavy,
+                                      size: 25,
+                                    ),
+                                    onPressed: () => context.push(Routes.cart),
+                                  ),
+                                  if (cartCount > 0)
+                                    Positioned(
+                                      right: 0,
+                                      top: 0,
+                                      child: Container(
+                                        padding: const EdgeInsets.all(4),
+                                        decoration: BoxDecoration(
+                                          color: brandOrange,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        constraints: const BoxConstraints(
+                                          minWidth: 20,
+                                          minHeight: 20,
+                                        ),
+                                        child: Center(
+                                          child: Text(
+                                            context.fmtNum(cartCount),
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w900,
+                                              fontFamily: 'Cairo',
+                                            ),
+                                            textAlign: TextAlign.center,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              );
+                            },
+                          );
+                        },
+                      ),
+                    IconButton(
+                      constraints: const BoxConstraints(
+                        minWidth: 38,
+                        minHeight: 38,
+                      ),
+                      padding: EdgeInsets.zero,
+                      icon: Icon(
+                        Icons.person_outline,
+                        color: primaryNavy,
+                        size: 26,
+                      ),
+                      onPressed: () => context.push(Routes.profile),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                ),
+              ],
+            ),
+            floatingActionButton: Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  FloatingActionButton(
+                    backgroundColor: brandOrange,
+                    elevation: 4,
+                    shape: const CircleBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    onPressed: () {
+                      HapticFeedback.heavyImpact();
+                      showModalBottomSheet(
+                        context: context,
+                        isScrollControlled: true,
+                        builder: (context) => const NaasehSheet(),
+                      );
+                    },
+                    child: Image.asset(
+                      'assets/images/naaseh_avatar.jpg',
+                      width: 60,
+                      height: 60,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) => const Icon(
+                        Icons.psychology_alt_rounded,
+                        color: Colors.white,
+                        size: 30,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: primaryNavy,
+                      borderRadius: BorderRadius.circular(12),
+                      boxShadow: [
+                        BoxShadow(
+                          color: primaryNavy.withValues(alpha: 0.3),
+                          blurRadius: 4,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.language_rounded,
-                            color: primaryNavy, size: 16),
+                        const Icon(
+                          Icons.auto_awesome,
+                          color: Colors.amber,
+                          size: 14,
+                        ),
                         const SizedBox(width: 4),
                         Text(
-                          isArabic ? 'EN' : 'عربي',
-                          style: TextStyle(
-                            color: primaryNavy,
+                          context.tr('اسأل ناصح', 'Ask Naaseh'),
+                          style: const TextStyle(
+                            color: Colors.white,
                             fontSize: 11,
-                            fontWeight: FontWeight.bold,
+                            fontWeight: FontWeight.w900,
                             fontFamily: 'Cairo',
                           ),
                         ),
                       ],
                     ),
                   ),
-                ),
-                const SizedBox(width: 4),
-                BlocBuilder<FavoritesCubit, FavoritesState>(
-                  builder: (context, favState) {
-                    int favCount = 0;
-                    if (favState is FavoritesLoaded) {
-                      favCount = favState.favoriteIds.length;
-                    }
-                    return Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        IconButton(
-                          constraints:
-                          const BoxConstraints(minWidth: 38, minHeight: 38),
-                          padding: EdgeInsets.zero,
-                          icon: Icon(Icons.favorite_border,
-                              color: primaryNavy, size: 25),
-                          onPressed: () => context.push(Routes.wishlist),
-                        ),
-                        if (favCount > 0)
-                          Positioned(
-                            right: 0,
-                            top: 0,
-                            child: Container(
-                              padding: const EdgeInsets.all(4),
-                              decoration: const BoxDecoration(
-                                color: Colors.red,
-                                shape: BoxShape.circle,
-                              ),
-                              constraints: const BoxConstraints(
-                                  minWidth: 20, minHeight: 20),
-                              child: Center(
-                                child: Text(
-                                  context.fmtNum(favCount),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w900,
-                                    fontFamily: 'Cairo',
-                                  ),
-                                  textAlign: TextAlign.center,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                ),
-                if (FirebaseAuth.instance.currentUser != null)
-                  StreamBuilder<DocumentSnapshot>(
-                    stream: FirebaseFirestore.instance
-                        .collection('users')
-                        .doc(FirebaseAuth.instance.currentUser!.uid)
-                        .snapshots(),
-                    builder: (context, userSnapshot) {
-                      final userData =
-                      userSnapshot.data?.data() as Map<String, dynamic>?;
-                      final bool isAdmin = userData?['role'] == 'admin';
-
-                      if (!isAdmin) return const SizedBox.shrink();
-
-                      return BlocBuilder<CartCubit, CartState>(
-                        builder: (context, cartState) {
-                          final int cartCount =
-                              context.read<CartCubit>().totalUnitsCount;
-                          return Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              IconButton(
-                                constraints: const BoxConstraints(
-                                    minWidth: 38, minHeight: 38),
-                                padding: EdgeInsets.zero,
-                                icon: Icon(Icons.shopping_cart_outlined,
-                                    color: primaryNavy, size: 25),
-                                onPressed: () => context.push(Routes.cart),
-                              ),
-                              if (cartCount > 0)
-                                Positioned(
-                                  right: 0,
-                                  top: 0,
-                                  child: Container(
-                                    padding: const EdgeInsets.all(4),
-                                    decoration: BoxDecoration(
-                                      color: brandOrange,
-                                      shape: BoxShape.circle,
+                ],
+              ),
+            ),
+            floatingActionButtonLocation: FloatingActionButtonLocation.startFloat,
+            body: RefreshIndicator(
+              color: brandOrange,
+              onRefresh: () async {
+                setState(() => _isFilterActive = false);
+                await context.read<HomeCubit>().fetchProducts();
+              },
+              child: CustomScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
+                  const SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.only(top: 6, bottom: 2),
+                      child: LiveActivityTicker(),
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: Container(
+                      color: pureWhiteBackground,
+                      padding: const EdgeInsets.only(
+                        top: 8,
+                        left: 16,
+                        right: 16,
+                        bottom: 12,
+                      ),
+                      child: Directionality(
+                        textDirection: context.appDirection,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: SizedBox(
+                                height: 44,
+                                child: TextField(
+                                  controller: _searchController,
+                                  onChanged: (value) => context
+                                      .read<HomeCubit>()
+                                      .searchProducts(value),
+                                  decoration: InputDecoration(
+                                    hintText: context.tr(
+                                      'ابحث عن منتج...',
+                                      'Search for a product...',
                                     ),
-                                    constraints: const BoxConstraints(
-                                        minWidth: 20, minHeight: 20),
-                                    child: Center(
-                                      child: Text(
-                                        context.fmtNum(cartCount),
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w900,
-                                          fontFamily: 'Cairo',
-                                        ),
-                                        textAlign: TextAlign.center,
+                                    hintStyle: const TextStyle(
+                                      color: Colors.grey,
+                                      fontSize: 13,
+                                      fontFamily: 'Cairo',
+                                    ),
+                                    prefixIcon: Icon(
+                                      Icons.search,
+                                      color: brandOrange,
+                                      size: 22,
+                                    ),
+                                    filled: true,
+                                    fillColor: const Color(0xFFF5F7FA),
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      vertical: 0,
+                                      horizontal: 16,
+                                    ),
+                                    enabledBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(30),
+                                      borderSide: BorderSide(
+                                        color: Colors.orange.shade800,
+                                        width: 1.3,
+                                      ),
+                                    ),
+                                    focusedBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(30),
+                                      borderSide: BorderSide(
+                                        color: Colors.orange.shade900,
+                                        width: 2.0,
                                       ),
                                     ),
                                   ),
                                 ),
-                            ],
-                          );
-                        },
-                      );
-                    },
-                  ),
-                IconButton(
-                  constraints:
-                  const BoxConstraints(minWidth: 38, minHeight: 38),
-                  padding: EdgeInsets.zero,
-                  icon:
-                  Icon(Icons.person_outline, color: primaryNavy, size: 26),
-                  onPressed: () => context.push(Routes.profile),
-                ),
-                const SizedBox(width: 6),
-              ],
-            ),
-          ],
-        ),
-        floatingActionButton: Container(
-          margin: const EdgeInsets.only(bottom: 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              FloatingActionButton(
-                backgroundColor: brandOrange,
-                elevation: 4,
-                shape: const CircleBorder(),
-                clipBehavior: Clip.antiAlias,
-                onPressed: () {
-                  HapticFeedback.heavyImpact();
-                  showModalBottomSheet(
-                    context: context,
-                    isScrollControlled: true,
-                    builder: (context) => const NaasehSheet(),
-                  );
-                },
-                child: Image.asset(
-                  'assets/images/naaseh_avatar.jpg',
-                  width: 60,
-                  height: 60,
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) => const Icon(
-                    Icons.psychology_alt_rounded,
-                    color: Colors.white,
-                    size: 30,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Container(
-                padding:
-                const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: primaryNavy,
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: [
-                    BoxShadow(
-                      color: primaryNavy.withValues(alpha: 0.3),
-                      blurRadius: 4,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.auto_awesome,
-                        color: Colors.amber, size: 14),
-                    const SizedBox(width: 4),
-                    Text(
-                      context.tr('اسأل ناصح', 'Ask Naaseh'),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w900,
-                        fontFamily: 'Cairo',
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            GestureDetector(
+                              onTap: () async {
+                                HapticFeedback.selectionClick();
+                                final homeCubit = context.read<HomeCubit>();
+
+                                final isActive =
+                                await showModalBottomSheet<bool>(
+                                  context: context,
+                                  isScrollControlled: true,
+                                  backgroundColor: Colors.transparent,
+                                  builder: (sheetContext) => BlocProvider.value(
+                                    value: homeCubit,
+                                    child: const AdvancedFilterSheet(),
+                                  ),
+                                );
+
+                                if (isActive != null) {
+                                  setState(() => _isFilterActive = isActive);
+                                }
+                              },
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  Container(
+                                    height: 44,
+                                    width: 44,
+                                    decoration: BoxDecoration(
+                                      color: brandOrange,
+                                      borderRadius: BorderRadius.circular(14),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: brandOrange.withValues(
+                                            alpha: 0.3,
+                                          ),
+                                          blurRadius: 8,
+                                          offset: const Offset(0, 4),
+                                        ),
+                                      ],
+                                    ),
+                                    child: const Icon(
+                                      Icons.tune_rounded,
+                                      color: Colors.white,
+                                      size: 24,
+                                    ),
+                                  ),
+                                  if (_isFilterActive)
+                                    Positioned(
+                                      top: -2,
+                                      right: -2,
+                                      child: Container(
+                                        width: 14,
+                                        height: 14,
+                                        decoration: BoxDecoration(
+                                          color: Colors.red,
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: Colors.white,
+                                            width: 2,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        floatingActionButtonLocation: FloatingActionButtonLocation.startFloat,
-        body: RefreshIndicator(
-          color: brandOrange,
-          onRefresh: () async {
-            setState(() => _isFilterActive = false);
-            await context.read<HomeCubit>().fetchProducts();
-          },
-          child: CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.only(top: 6, bottom: 2),
-                  child: LiveActivityTicker(),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: Container(
-                  color: pureWhiteBackground,
-                  padding: const EdgeInsets.only(
-                      top: 8, left: 16, right: 16, bottom: 12),
-                  child: Directionality(
-                    textDirection: context.appDirection,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: SizedBox(
-                            height: 44,
-                            child: TextField(
-                              controller: _searchController,
-                              onChanged: (value) =>
-                                  context.read<HomeCubit>().searchProducts(value),
-                              decoration: InputDecoration(
-                                hintText: context.tr(
-                                    'ابحث عن منتج...', 'Search for a product...'),
-                                hintStyle: const TextStyle(
-                                    color: Colors.grey,
-                                    fontSize: 13,
-                                    fontFamily: 'Cairo'),
-                                prefixIcon: Icon(Icons.search,
-                                    color: brandOrange, size: 22),
-                                filled: true,
-                                fillColor: const Color(0xFFF5F7FA),
-                                contentPadding: const EdgeInsets.symmetric(
-                                    vertical: 0, horizontal: 16),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(30),
-                                  borderSide: BorderSide(
-                                      color: Colors.orange.shade800,
-                                      width: 1.3),
-                                ),
-                                focusedBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(30),
-                                  borderSide: BorderSide(
-                                      color: Colors.orange.shade900,
-                                      width: 2.0),
+                  ),
+                  SliverToBoxAdapter(
+                    child: StreamBuilder<QuerySnapshot>(
+                      stream: _bannersStream,
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState ==
+                            ConnectionState.waiting) {
+                          return _buildBannerShimmer();
+                        }
+
+                        List displayAds = [];
+                        if (snapshot.hasData &&
+                            snapshot.data!.docs.isNotEmpty) {
+                          displayAds = snapshot.data!.docs
+                              .map((doc) => doc.data() as Map<String, dynamic>)
+                              .where((data) => data['isActive'] != false)
+                              .toList();
+                        }
+
+                        if (displayAds.isEmpty) {
+                          displayAds = [
+                            {
+                              'title': 'أقوى عروض المتجر',
+                              'titleEn': 'Best Store Deals',
+                              'subtitle': 'خصومات حصرية على المنتجات',
+                              'subtitleEn':
+                              'Exclusive discounts on top products',
+                            },
+                            {
+                              'title': 'وصل حديثاً!',
+                              'titleEn': 'New Arrivals!',
+                              'subtitle': 'تصفح أحدث المنتجات التقنية الآن',
+                              'subtitleEn':
+                              'Browse the latest tech products now',
+                            },
+                          ];
+                        }
+
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (_totalBanners != displayAds.length && mounted) {
+                            setState(() => _totalBanners = displayAds.length);
+                          }
+                        });
+
+                        final int activeIndex = displayAds.isEmpty
+                            ? 0
+                            : _currentPage % displayAds.length;
+
+                        return Column(
+                          children: [
+                            SizedBox(
+                              height: 160,
+                              child: Listener(
+                                onPointerDown: (_) => _stopAutoPlay(),
+                                onPointerUp: (_) => _startAutoPlay(),
+                                onPointerCancel: (_) => _startAutoPlay(),
+                                child: PageView.builder(
+                                  controller: _pageController,
+                                  onPageChanged: (index) =>
+                                      setState(() => _currentPage = index),
+                                  itemBuilder: (context, index) {
+                                    if (displayAds.isEmpty) {
+                                      return const SizedBox.shrink();
+                                    }
+
+                                    final actualIndex =
+                                        index % displayAds.length;
+                                    final data = displayAds[actualIndex]
+                                    as Map<String, dynamic>;
+
+                                    final String rawTitle =
+                                    (data['title'] ?? '').toString();
+                                    final String rawTitleAr =
+                                    (data['titleAr'] ?? '').toString();
+                                    final String rawTitleEn =
+                                    (data['titleEn'] ?? '').toString();
+                                    final String title = isArabic
+                                        ? (rawTitleAr.isNotEmpty
+                                        ? rawTitleAr
+                                        : rawTitle)
+                                        : (rawTitleEn.isNotEmpty
+                                        ? rawTitleEn
+                                        : rawTitle);
+
+                                    final String rawSub =
+                                    (data['subtitle'] ?? '').toString();
+                                    final String rawSubAr =
+                                    (data['subtitleAr'] ?? '').toString();
+                                    final String rawSubEn =
+                                    (data['subtitleEn'] ?? '').toString();
+                                    final String subtitle = isArabic
+                                        ? (rawSubAr.isNotEmpty
+                                        ? rawSubAr
+                                        : rawSub)
+                                        : (rawSubEn.isNotEmpty
+                                        ? rawSubEn
+                                        : rawSub);
+
+                                    final String imageUrl =
+                                    (data['imageUrl'] ?? '').toString();
+
+                                    final bool isActivePage =
+                                        index == _currentPage;
+
+                                    return AnimatedContainer(
+                                      duration:
+                                      const Duration(milliseconds: 400),
+                                      curve: Curves.easeOutCubic,
+                                      margin: EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: isActivePage ? 2 : 10,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        gradient: imageUrl.isEmpty
+                                            ? LinearGradient(
+                                          colors: [
+                                            primaryNavy,
+                                            const Color(0xFF1B263B),
+                                          ],
+                                          begin: Alignment.topRight,
+                                          end: Alignment.bottomLeft,
+                                        )
+                                            : null,
+                                        borderRadius: BorderRadius.circular(16),
+                                        boxShadow: isActivePage
+                                            ? [
+                                          BoxShadow(
+                                            color: Colors.black
+                                                .withValues(alpha: 0.1),
+                                            blurRadius: 8,
+                                            offset: const Offset(0, 4),
+                                          ),
+                                        ]
+                                            : [],
+                                      ),
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(16),
+                                        child: imageUrl.isEmpty
+                                            ? Stack(
+                                          children: [
+                                            PositionedDirectional(
+                                              end: -20,
+                                              bottom: -20,
+                                              child: CircleAvatar(
+                                                radius: 60,
+                                                backgroundColor:
+                                                brandOrange
+                                                    .withValues(
+                                                  alpha: 0.15,
+                                                ),
+                                              ),
+                                            ),
+                                            Padding(
+                                              padding:
+                                              const EdgeInsets.all(
+                                                20.0,
+                                              ),
+                                              child: Directionality(
+                                                textDirection:
+                                                context.appDirection,
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                  CrossAxisAlignment
+                                                      .start,
+                                                  mainAxisAlignment:
+                                                  MainAxisAlignment
+                                                      .center,
+                                                  children: [
+                                                    Text(
+                                                      title,
+                                                      style:
+                                                      const TextStyle(
+                                                        color:
+                                                        Colors.white,
+                                                        fontSize: 18,
+                                                        fontWeight:
+                                                        FontWeight
+                                                            .bold,
+                                                        fontFamily:
+                                                        'Cairo',
+                                                      ),
+                                                      maxLines: 1,
+                                                    ),
+                                                    const SizedBox(
+                                                      height: 8,
+                                                    ),
+                                                    Text(
+                                                      subtitle,
+                                                      style:
+                                                      const TextStyle(
+                                                        color: Colors
+                                                            .white70,
+                                                        fontSize: 13,
+                                                        fontFamily:
+                                                        'Cairo',
+                                                      ),
+                                                      maxLines: 2,
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        )
+                                            : Image.network(
+                                          imageUrl,
+                                          fit: BoxFit.cover,
+                                          loadingBuilder: (
+                                              context,
+                                              child,
+                                              loadingProgress,
+                                              ) {
+                                            if (loadingProgress == null) {
+                                              return child;
+                                            }
+                                            return _buildBannerShimmer();
+                                          },
+                                          errorBuilder: (
+                                              context,
+                                              error,
+                                              stackTrace,
+                                              ) =>
+                                          const Icon(
+                                            Icons.broken_image,
+                                            color: Colors.grey,
+                                            size: 50,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
                                 ),
                               ),
                             ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        GestureDetector(
-                          onTap: () async {
-                            HapticFeedback.selectionClick();
-                            final homeCubit = context.read<HomeCubit>();
-
-                            final isActive = await showModalBottomSheet<bool>(
-                              context: context,
-                              isScrollControlled: true,
-                              backgroundColor: Colors.transparent,
-                              builder: (sheetContext) => BlocProvider.value(
-                                value: homeCubit,
-                                child: const AdvancedFilterSheet(),
+                            const SizedBox(height: 12),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: List.generate(
+                                displayAds.length,
+                                    (index) => AnimatedContainer(
+                                  duration: const Duration(milliseconds: 300),
+                                  margin:
+                                  const EdgeInsets.symmetric(horizontal: 4),
+                                  height: 6,
+                                  width: activeIndex == index ? 24 : 8,
+                                  decoration: BoxDecoration(
+                                    color: activeIndex == index
+                                        ? brandOrange
+                                        : Colors.grey.shade300,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                ),
                               ),
-                            );
-
-                            if (isActive != null) {
-                              setState(() => _isFilterActive = isActive);
-                            }
-                          },
-                          child: Stack(
-                            clipBehavior: Clip.none,
+                            ),
+                            const SizedBox(height: 8),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: BlocBuilder<HomeCubit, HomeState>(
+                      builder: (context, state) {
+                        if (state is HomeLoaded &&
+                            state.categories.isNotEmpty) {
+                          final categories = state.categories;
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Container(
-                                height: 44,
-                                width: 44,
-                                decoration: BoxDecoration(
-                                  color: brandOrange,
-                                  borderRadius: BorderRadius.circular(14),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: brandOrange.withValues(alpha: 0.3),
-                                      blurRadius: 8,
-                                      offset: const Offset(0, 4),
+                              Padding(
+                                padding: const EdgeInsetsDirectional.only(
+                                  start: 16,
+                                  end: 16,
+                                  top: 4,
+                                  bottom: 10,
+                                ),
+                                child: Row(
+                                  mainAxisAlignment:
+                                  MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      context.tr(
+                                        'تسوق حسب القسم',
+                                        'Shop by Category',
+                                      ),
+                                      style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.bold,
+                                        fontFamily: 'Cairo',
+                                        color: Colors.black87,
+                                      ),
+                                    ),
+                                    Text(
+                                      context.fmtNum('${categories.length}'),
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                        fontFamily: 'Cairo',
+                                        color: brandOrange,
+                                      ),
                                     ),
                                   ],
                                 ),
-                                child: const Icon(Icons.tune_rounded,
-                                    color: Colors.white, size: 24),
                               ),
-                              if (_isFilterActive)
-                                Positioned(
-                                  top: -2,
-                                  right: -2,
-                                  child: Container(
-                                    width: 14,
-                                    height: 14,
-                                    decoration: BoxDecoration(
-                                      color: Colors.red,
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                          color: Colors.white, width: 2),
+                              Directionality(
+                                textDirection: context.appDirection,
+                                child: SizedBox(
+                                  height: 86,
+                                  child: ListView.builder(
+                                    scrollDirection: Axis.horizontal,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
                                     ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: StreamBuilder<QuerySnapshot>(
-                  stream: _bannersStream,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting) {
-                      return _buildBannerShimmer();
-                    }
-
-                    List displayAds = [];
-                    if (snapshot.hasData && snapshot.data!.docs.isNotEmpty) {
-                      displayAds = snapshot.data!.docs
-                          .map((doc) => doc.data() as Map<String, dynamic>)
-                          .where((data) => data['isActive'] != false)
-                          .toList();
-                    }
-
-                    if (displayAds.isEmpty) {
-                      displayAds = [
-                        {
-                          'title': 'أقوى عروض المتجر',
-                          'titleEn': 'Best Store Deals',
-                          'subtitle': 'خصومات حصرية على المنتجات',
-                          'subtitleEn': 'Exclusive discounts on top products',
-                        },
-                        {
-                          'title': 'وصل حديثاً!',
-                          'titleEn': 'New Arrivals!',
-                          'subtitle': 'تصفح أحدث المنتجات التقنية الآن',
-                          'subtitleEn': 'Browse the latest tech products now',
-                        },
-                      ];
-                    }
-
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (_totalBanners != displayAds.length) {
-                        setState(() => _totalBanners = displayAds.length);
-                      }
-                    });
-
-                    final int activeIndex =
-                    displayAds.isEmpty ? 0 : _currentPage % displayAds.length;
-
-                    return Column(
-                      children: [
-                        SizedBox(
-                          height: 160,
-                          child: Listener(
-                            onPointerDown: (_) => _stopAutoPlay(),
-                            onPointerUp: (_) => _startAutoPlay(),
-                            onPointerCancel: (_) => _startAutoPlay(),
-                            child: PageView.builder(
-                              controller: _pageController,
-                              onPageChanged: (index) =>
-                                  setState(() => _currentPage = index),
-                              itemBuilder: (context, index) {
-                                if (displayAds.isEmpty) {
-                                  return const SizedBox.shrink();
-                                }
-
-                                final actualIndex = index % displayAds.length;
-                                final data = displayAds[actualIndex]
-                                as Map<String, dynamic>;
-
-                                final String rawTitle =
-                                (data['title'] ?? '').toString();
-                                final String rawTitleAr =
-                                (data['titleAr'] ?? '').toString();
-                                final String rawTitleEn =
-                                (data['titleEn'] ?? '').toString();
-                                final String title = isArabic
-                                    ? (rawTitleAr.isNotEmpty
-                                    ? rawTitleAr
-                                    : rawTitle)
-                                    : (rawTitleEn.isNotEmpty
-                                    ? rawTitleEn
-                                    : rawTitle);
-
-                                final String rawSub =
-                                (data['subtitle'] ?? '').toString();
-                                final String rawSubAr =
-                                (data['subtitleAr'] ?? '').toString();
-                                final String rawSubEn =
-                                (data['subtitleEn'] ?? '').toString();
-                                final String subtitle = isArabic
-                                    ? (rawSubAr.isNotEmpty ? rawSubAr : rawSub)
-                                    : (rawSubEn.isNotEmpty ? rawSubEn : rawSub);
-
-                                final String imageUrl =
-                                (data['imageUrl'] ?? '').toString();
-
-                                final bool isActivePage = index == _currentPage;
-
-                                return AnimatedContainer(
-                                  duration: const Duration(milliseconds: 400),
-                                  curve: Curves.easeOutCubic,
-                                  margin: EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: isActivePage ? 2 : 10),
-                                  decoration: BoxDecoration(
-                                    gradient: imageUrl.isEmpty
-                                        ? LinearGradient(
-                                      colors: [
-                                        primaryNavy,
-                                        const Color(0xFF1B263B)
-                                      ],
-                                      begin: Alignment.topRight,
-                                      end: Alignment.bottomLeft,
-                                    )
-                                        : null,
-                                    borderRadius: BorderRadius.circular(16),
-                                    boxShadow: isActivePage
-                                        ? [
-                                      BoxShadow(
-                                        color: Colors.black
-                                            .withValues(alpha: 0.1),
-                                        blurRadius: 8,
-                                        offset: const Offset(0, 4),
-                                      )
-                                    ]
-                                        : [],
-                                  ),
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(16),
-                                    child: imageUrl.isEmpty
-                                        ? Stack(
-                                      children: [
-                                        PositionedDirectional(
-                                          end: -20,
-                                          bottom: -20,
-                                          child: CircleAvatar(
-                                            radius: 60,
-                                            backgroundColor: brandOrange
-                                                .withValues(alpha: 0.15),
-                                          ),
-                                        ),
-                                        Padding(
-                                          padding: const EdgeInsets.all(
-                                              20.0),
-                                          child: Directionality(
-                                            textDirection:
-                                            context.appDirection,
-                                            child: Column(
-                                              crossAxisAlignment:
-                                              CrossAxisAlignment
-                                                  .start,
-                                              mainAxisAlignment:
-                                              MainAxisAlignment
-                                                  .center,
-                                              children: [
-                                                Text(
-                                                  title,
-                                                  style: const TextStyle(
-                                                    color: Colors.white,
-                                                    fontSize: 18,
-                                                    fontWeight:
-                                                    FontWeight.bold,
-                                                    fontFamily: 'Cairo',
-                                                  ),
-                                                  maxLines: 1,
-                                                ),
-                                                const SizedBox(height: 8),
-                                                Text(
-                                                  subtitle,
-                                                  style: const TextStyle(
-                                                    color: Colors.white70,
-                                                    fontSize: 13,
-                                                    fontFamily: 'Cairo',
-                                                  ),
-                                                  maxLines: 2,
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    )
-                                        : Image.network(
-                                      imageUrl,
-                                      fit: BoxFit.cover,
-                                      loadingBuilder:
-                                          (context, child, loadingProgress) {
-                                        if (loadingProgress == null) {
-                                          return child;
-                                        }
-                                        return _buildBannerShimmer();
-                                      },
-                                      errorBuilder:
-                                          (context, error, stackTrace) =>
-                                      const Icon(
-                                        Icons.broken_image,
-                                        color: Colors.grey,
-                                        size: 50,
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: List.generate(
-                            displayAds.length,
-                                (index) => AnimatedContainer(
-                              duration: const Duration(milliseconds: 300),
-                              margin: const EdgeInsets.symmetric(horizontal: 4),
-                              height: 6,
-                              width: activeIndex == index ? 24 : 8,
-                              decoration: BoxDecoration(
-                                color: activeIndex == index
-                                    ? brandOrange
-                                    : Colors.grey.shade300,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                      ],
-                    );
-                  },
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: BlocBuilder<HomeCubit, HomeState>(
-                  builder: (context, state) {
-                    if (state is HomeLoaded && state.categories.isNotEmpty) {
-                      final categories = state.categories;
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsetsDirectional.only(
-                                start: 16, end: 16, top: 4, bottom: 10),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  context.tr(
-                                      'تسوق حسب القسم', 'Shop by Category'),
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                    fontFamily: 'Cairo',
-                                    color: Colors.black87,
-                                  ),
-                                ),
-                                Text(
-                                  context.fmtNum('${categories.length}'),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                    fontFamily: 'Cairo',
-                                    color: brandOrange,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Directionality(
-                            textDirection: context.appDirection,
-                            child: SizedBox(
-                              height: 86,
-                              child: ListView.builder(
-                                scrollDirection: Axis.horizontal,
-                                padding:
-                                const EdgeInsets.symmetric(horizontal: 14),
-                                itemCount: categories.length,
-                                itemBuilder: (context, index) {
-                                  final cat = categories[index];
-                                  final currentCat =
-                                      context.read<HomeCubit>().currentCategory;
-                                  final isSelected = (cat.name == 'الكل' &&
-                                      (currentCat == null ||
-                                          currentCat == 'الكل')) ||
-                                      currentCat == cat.name;
-
-                                  return GestureDetector(
-                                    onTap: () {
-                                      HapticFeedback.selectionClick();
-                                      context
+                                    itemCount: categories.length,
+                                    itemBuilder: (context, index) {
+                                      final cat = categories[index];
+                                      final currentCat = context
                                           .read<HomeCubit>()
-                                          .applyAdvancedFilters(
-                                          category: cat.name);
-                                      setState(() {
-                                        _isFilterActive = cat.name != 'الكل';
-                                      });
-                                    },
-                                    child: Container(
-                                      width: 96,
-                                      margin: const EdgeInsetsDirectional.only(
-                                          end: 10),
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 8, vertical: 8),
-                                      decoration: BoxDecoration(
-                                        color: isSelected
-                                            ? primaryNavy
-                                            : _softCardSurface,
-                                        borderRadius: BorderRadius.circular(14),
-                                        border: Border.all(
-                                          color: isSelected
-                                              ? brandOrange
-                                              : brandOrange.withValues(
-                                              alpha: 0.45),
-                                          width: isSelected ? 1.8 : 1.1,
+                                          .currentCategory;
+                                      final isSelected = (cat.name == 'الكل' &&
+                                          (currentCat == null ||
+                                              currentCat == 'الكل')) ||
+                                          currentCat == cat.name;
+
+                                      return GestureDetector(
+                                        onTap: () {
+                                          HapticFeedback.selectionClick();
+                                          context
+                                              .read<HomeCubit>()
+                                              .applyAdvancedFilters(
+                                            category: cat.name,
+                                          );
+                                          setState(() {
+                                            _isFilterActive =
+                                                cat.name != 'الكل';
+                                          });
+                                        },
+                                        child: Container(
+                                          width: 96,
+                                          margin:
+                                          const EdgeInsetsDirectional.only(
+                                            end: 10,
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 8,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: isSelected
+                                                ? primaryNavy
+                                                : _softCardSurface,
+                                            borderRadius:
+                                            BorderRadius.circular(14),
+                                            border: Border.all(
+                                              color: isSelected
+                                                  ? brandOrange
+                                                  : brandOrange.withValues(
+                                                alpha: 0.45,
+                                              ),
+                                              width: isSelected ? 1.8 : 1.1,
+                                            ),
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: Colors.black.withValues(
+                                                  alpha: 0.04,
+                                                ),
+                                                blurRadius: 6,
+                                                offset: const Offset(0, 2),
+                                              ),
+                                            ],
+                                          ),
+                                          child: Column(
+                                            mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                            children: [
+                                              Container(
+                                                width: 34,
+                                                height: 34,
+                                                decoration: BoxDecoration(
+                                                  color: brandOrange.withValues(
+                                                    alpha:
+                                                    isSelected ? 0.2 : 0.14,
+                                                  ),
+                                                  borderRadius:
+                                                  BorderRadius.circular(
+                                                    10,
+                                                  ),
+                                                ),
+                                                child: Icon(
+                                                  _iconForCategory(cat),
+                                                  color: isSelected
+                                                      ? brandOrange
+                                                      : primaryNavy,
+                                                  size: 19,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 6),
+                                              Text(
+                                                cat.localizedName(isArabic),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                  color: isSelected
+                                                      ? Colors.white
+                                                      : primaryNavy,
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: 11,
+                                                  fontFamily: 'Cairo',
+                                                ),
+                                              ),
+                                            ],
+                                          ),
                                         ),
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: Colors.black
-                                                .withValues(alpha: 0.04),
-                                            blurRadius: 6,
-                                            offset: const Offset(0, 2),
-                                          ),
-                                        ],
-                                      ),
-                                      child: Column(
-                                        mainAxisAlignment:
-                                        MainAxisAlignment.center,
-                                        children: [
-                                          Container(
-                                            width: 34,
-                                            height: 34,
-                                            decoration: BoxDecoration(
-                                              color: isSelected
-                                                  ? brandOrange
-                                                  .withValues(alpha: 0.2)
-                                                  : brandOrange
-                                                  .withValues(alpha: 0.14),
-                                              borderRadius:
-                                              BorderRadius.circular(10),
-                                            ),
-                                            child: Icon(
-                                              _iconForCategory(cat),
-                                              color: isSelected
-                                                  ? brandOrange
-                                                  : primaryNavy,
-                                              size: 19,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 6),
-                                          Text(
-                                            cat.localizedName(isArabic),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            textAlign: TextAlign.center,
-                                            style: TextStyle(
-                                              color: isSelected
-                                                  ? Colors.white
-                                                  : primaryNavy,
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 11,
-                                              fontFamily: 'Cairo',
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                },
+                                      );
+                                    },
+                                  ),
+                                ),
                               ),
-                            ),
+                            ],
+                          );
+                        }
+                        return const SizedBox.shrink();
+                      },
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.only(
+                        start: 16,
+                        top: 20,
+                        bottom: 12,
+                      ),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Text(
+                          context.tr('وصل حديثاً', 'New Arrivals'),
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            fontFamily: 'Cairo',
+                            color: Colors.black87,
                           ),
-                        ],
-                      );
-                    }
-                    return const SizedBox.shrink();
-                  },
-                ),
-              ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(
-                      start: 16, top: 20, bottom: 12),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Text(
-                      context.tr('وصل حديثاً', 'New Arrivals'),
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        fontFamily: 'Cairo',
-                        color: Colors.black87,
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ),
-              BlocBuilder<HomeCubit, HomeState>(
-                builder: (context, state) {
-                  if (state is HomeLoading) {
-                    return const SliverToBoxAdapter(
-                        child: Center(child: CircularProgressIndicator()));
-                  }
+                  BlocBuilder<HomeCubit, HomeState>(
+                    builder: (context, state) {
+                      if (state is HomeLoading) {
+                        return const SliverToBoxAdapter(
+                          child: Center(child: CircularProgressIndicator()),
+                        );
+                      }
 
-                  if (state is HomeLoaded) {
-                    final products = state.products;
-                    return SliverPadding(
-                      padding: const EdgeInsets.only(
-                          left: 12, right: 12, bottom: 140),
-                      sliver: SliverGrid(
-                        gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2,
-                          childAspectRatio: 0.70,
-                          crossAxisSpacing: 10,
-                          mainAxisSpacing: 10,
-                        ),
-                        delegate: SliverChildBuilderDelegate(
-                              (context, index) => InteractiveProductCard(
-                            key: ValueKey(products[index].id),
-                            product: products[index],
+                      if (state is HomeLoaded) {
+                        final products = state.products;
+                        return SliverPadding(
+                          padding: const EdgeInsets.only(
+                            left: 12,
+                            right: 12,
+                            bottom: 140,
                           ),
-                          childCount: products.length,
-                          addAutomaticKeepAlives: true,
-                          addRepaintBoundaries: true,
-                        ),
-                      ),
-                    );
-                  }
-                  return const SliverToBoxAdapter(child: SizedBox.shrink());
-                },
+                          sliver: SliverGrid(
+                            gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              childAspectRatio: 0.70,
+                              crossAxisSpacing: 10,
+                              mainAxisSpacing: 10,
+                            ),
+                            delegate: SliverChildBuilderDelegate(
+                                  (context, index) => InteractiveProductCard(
+                                key: ValueKey(products[index].id),
+                                product: products[index],
+                                storeConfig: storeConfig,
+                              ),
+                              childCount: products.length,
+                              addAutomaticKeepAlives: true,
+                              addRepaintBoundaries: true,
+                            ),
+                          ),
+                        );
+                      }
+                      return const SliverToBoxAdapter(child: SizedBox.shrink());
+                    },
+                  ),
+                ],
               ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
   }
 }
 
+class _CardBadgeData {
+  final String label;
+  final Color color;
+  final IconData icon;
+
+  const _CardBadgeData({
+    required this.label,
+    required this.color,
+    required this.icon,
+  });
+}
+
 class InteractiveProductCard extends StatelessWidget {
   final ProductModel product;
-  const InteractiveProductCard({super.key, required this.product});
+  final OnDemandConfigModel? storeConfig;
+
+  const InteractiveProductCard({
+    super.key,
+    required this.product,
+    this.storeConfig,
+  });
 
   Color _parseBadgeHex(String hex, Color fallback) {
     final cleaned = hex.trim().replaceFirst('#', '');
@@ -972,7 +1118,7 @@ class InteractiveProductCard extends StatelessWidget {
     return fallback;
   }
 
-  int _resolveMaxOrderableQty(ProductModel prod) {
+  int _resolveMaxOrderableQty(ProductModel prod, OnDemandConfigModel cfg) {
     int rawStock = 0;
     try {
       rawStock = ((prod as dynamic).stockQuantity ?? 0).toInt();
@@ -982,37 +1128,103 @@ class InteractiveProductCard extends StatelessWidget {
 
     if (prod.isOnDemand) {
       if (rawStock > 0) return rawStock;
-      return prod.inStock ? 5 : 0;
+      return prod.inStock ? cfg.defaultOnDemandOrderLimit : 0;
     }
 
     if (rawStock > 0) return rawStock;
     return prod.inStock ? 999 : 0;
   }
 
+  _CardBadgeData? _resolveDynamicBadge({
+    required OnDemandConfigModel cfg,
+    required bool isArabic,
+    required bool isOutOfStock,
+    required Color primaryNavy,
+    required Color brandOrange,
+  }) {
+    if (!cfg.showOnDemandBadgeOnHomeCard || !product.showAvailabilityBadge) {
+      return null;
+    }
+
+    if (product.isOnDemand) {
+      final rawLabel = product.localizedAvailabilityBadge(isArabic).trim();
+      if (product.isConsignment) {
+        final lower = rawLabel.toLowerCase();
+        final isBanned = lower == 'شحن فوري' || lower == 'instant ship';
+        final label = (rawLabel.isNotEmpty && !isBanned)
+            ? rawLabel
+            : (isArabic ? cfg.consignmentBadgeAr : cfg.consignmentBadgeEn);
+        final hex = product.availabilityBadgeColorHex.trim().isNotEmpty
+            ? product.availabilityBadgeColorHex
+            : cfg.consignmentBadgeColorHex;
+        return _CardBadgeData(
+          label: label,
+          color: _parseBadgeHex(hex, primaryNavy),
+          icon: Icons.bolt_rounded,
+        );
+      } else {
+        final lower = rawLabel.toLowerCase();
+        final isBanned = lower.contains('24-48') ||
+            lower.contains('٢٤-٤٨') ||
+            lower.contains('24 - 48') ||
+            lower.contains('٢٤ - ٤٨');
+        final label = (rawLabel.isNotEmpty && !isBanned)
+            ? rawLabel
+            : (isArabic ? cfg.onDemandBadgeAr : cfg.onDemandBadgeEn);
+        final hex = product.availabilityBadgeColorHex.trim().isNotEmpty
+            ? product.availabilityBadgeColorHex
+            : cfg.onDemandBadgeColorHex;
+        return _CardBadgeData(
+          label: label,
+          color: _parseBadgeHex(hex, brandOrange),
+          icon: Icons.schedule_send_rounded,
+        );
+      }
+    }
+
+    if (!isOutOfStock) {
+      final label = isArabic ? cfg.ownedStockBadgeAr : cfg.ownedStockBadgeEn;
+      if (label.trim().isNotEmpty) {
+        return _CardBadgeData(
+          label: label.trim(),
+          color: _parseBadgeHex(
+            cfg.ownedStockBadgeColorHex,
+            Colors.green.shade700,
+          ),
+          icon: Icons.verified_rounded,
+        );
+      }
+    }
+
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isArabic = context.isArabic;
-    String displayImage =
+    final cfg = storeConfig ?? OnDemandConfigModel.defaults();
+    final String displayImage =
     product.images.isNotEmpty ? product.images.first : product.imageUrl;
     final brandOrange = Colors.orange.shade600;
     final primaryNavy = const Color(0xFF0D1B2A);
 
-    final int maxOrderableQty = _resolveMaxOrderableQty(product);
+    final int maxOrderableQty = _resolveMaxOrderableQty(product, cfg);
     final bool isOutOfStock = maxOrderableQty <= 0 && !product.inStock;
 
     int sales = 0;
     try {
       sales = ((product as dynamic).salesCount ?? 0).toInt();
     } catch (_) {}
-    bool isBestSeller = sales >= 10;
+    final bool isBestSeller = sales >= 10;
 
     double oldPrice = 0;
     try {
       oldPrice = (product as dynamic).oldPrice ?? 0;
     } catch (_) {}
-    bool hasDiscount = oldPrice > product.price;
-    int discountPerc =
-    hasDiscount ? (((oldPrice - product.price) / oldPrice) * 100).toInt() : 0;
+    final bool hasDiscount = oldPrice > product.price;
+    final int discountPerc = hasDiscount
+        ? (((oldPrice - product.price) / oldPrice) * 100).toInt()
+        : 0;
 
     double actualRating = 0.0;
     int actualReviewsCount = 0;
@@ -1026,8 +1238,16 @@ class InteractiveProductCard extends StatelessWidget {
               0;
     } catch (_) {}
 
-    bool hasReviews = actualRating > 0 && actualReviewsCount > 0;
-    bool isNewProduct = !hasReviews && !isBestSeller;
+    final bool hasReviews = actualRating > 0 && actualReviewsCount > 0;
+    final bool isNewProduct = !hasReviews && !isBestSeller;
+
+    final dynamicBadge = _resolveDynamicBadge(
+      cfg: cfg,
+      isArabic: isArabic,
+      isOutOfStock: isOutOfStock,
+      primaryNavy: primaryNavy,
+      brandOrange: brandOrange,
+    );
 
     return GestureDetector(
       onTap: () {
@@ -1061,8 +1281,9 @@ class InteractiveProductCard extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 12, bottom: 4),
                     decoration: const BoxDecoration(
                       color: _softCardSurface,
-                      borderRadius:
-                      BorderRadius.vertical(top: Radius.circular(12)),
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(12),
+                      ),
                     ),
                     child: displayImage.isNotEmpty
                         ? Image.network(
@@ -1070,8 +1291,10 @@ class InteractiveProductCard extends StatelessWidget {
                       fit: BoxFit.contain,
                       alignment: Alignment.center,
                       errorBuilder: (context, error, stackTrace) =>
-                      const Icon(Icons.broken_image,
-                          color: Colors.grey),
+                      const Icon(
+                        Icons.broken_image,
+                        color: Colors.grey,
+                      ),
                     )
                         : const Icon(Icons.image, color: Colors.grey, size: 40),
                   ),
@@ -1100,33 +1323,44 @@ class InteractiveProductCard extends StatelessWidget {
                         if (hasReviews)
                           Row(
                             children: [
-                              Icon(Icons.star_rounded,
-                                  color: Colors.amber.shade600, size: 14),
+                              Icon(
+                                Icons.star_rounded,
+                                color: Colors.amber.shade600,
+                                size: 14,
+                              ),
                               const SizedBox(width: 2),
                               Text(
                                 context.fmtNum(actualRating.toStringAsFixed(1)),
                                 style: const TextStyle(
-                                    fontWeight: FontWeight.bold, fontSize: 11),
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 11,
+                                ),
                               ),
                               Text(
                                 context.fmtNum(' ($actualReviewsCount)'),
                                 style: const TextStyle(
-                                    color: Colors.grey, fontSize: 10),
+                                  color: Colors.grey,
+                                  fontSize: 10,
+                                ),
                               ),
                             ],
                           )
                         else
                           Row(
                             children: [
-                              Icon(Icons.star_outline_rounded,
-                                  color: Colors.grey.shade400, size: 14),
+                              Icon(
+                                Icons.star_outline_rounded,
+                                color: Colors.grey.shade400,
+                                size: 14,
+                              ),
                               const SizedBox(width: 2),
                               Text(
                                 context.tr('بدون تقييمات', 'No reviews'),
                                 style: TextStyle(
-                                    color: Colors.grey.shade500,
-                                    fontSize: 10,
-                                    fontFamily: 'Cairo'),
+                                  color: Colors.grey.shade500,
+                                  fontSize: 10,
+                                  fontFamily: 'Cairo',
+                                ),
                               ),
                             ],
                           ),
@@ -1162,8 +1396,9 @@ class InteractiveProductCard extends StatelessWidget {
                                         const SizedBox(width: 4),
                                         Text(
                                           context.tr(
-                                              '${context.fmtNum(discountPerc)}% خصم',
-                                              '$discountPerc% OFF'),
+                                            '${context.fmtNum(discountPerc)}% خصم',
+                                            '$discountPerc% OFF',
+                                          ),
                                           style: TextStyle(
                                             color: Colors.green.shade600,
                                             fontSize: 10,
@@ -1186,54 +1421,54 @@ class InteractiveProductCard extends StatelessWidget {
                 ),
               ],
             ),
-            if (product.isOnDemand &&
-                product.showAvailabilityBadge &&
-                product.localizedAvailabilityBadge(isArabic).isNotEmpty)
+            if (dynamicBadge != null && dynamicBadge.label.isNotEmpty)
               Builder(
                 builder: (_) {
-                  final badgeBg = _parseBadgeHex(
-                    product.availabilityBadgeColorHex,
-                    product.isConsignment ? primaryNavy : brandOrange,
-                  );
+                  final badgeBg = dynamicBadge.color;
                   final bool isLightBg = badgeBg.computeLuminance() > 0.55;
                   final Color badgeFg = isLightBg ? primaryNavy : Colors.white;
 
                   return PositionedDirectional(
                     top: 0,
                     start: 0,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: badgeBg,
-                        borderRadius: const BorderRadiusDirectional.only(
-                          topStart: Radius.circular(12),
-                          bottomEnd: Radius.circular(12),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 132),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 4,
                         ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            product.isConsignment
-                                ? Icons.bolt_rounded
-                                : Icons.local_shipping_outlined,
-                            color: badgeFg,
-                            size: 11,
+                        decoration: BoxDecoration(
+                          color: badgeBg,
+                          borderRadius: const BorderRadiusDirectional.only(
+                            topStart: Radius.circular(12),
+                            bottomEnd: Radius.circular(12),
                           ),
-                          const SizedBox(width: 3),
-                          Text(
-                            product.localizedAvailabilityBadge(isArabic),
-                            style: TextStyle(
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              dynamicBadge.icon,
                               color: badgeFg,
-                              fontSize: 9,
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'Cairo',
+                              size: 11,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 3),
+                            Flexible(
+                              child: Text(
+                                dynamicBadge.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: badgeFg,
+                                  fontSize: 8.8,
+                                  fontWeight: FontWeight.bold,
+                                  fontFamily: 'Cairo',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   );
@@ -1244,8 +1479,10 @@ class InteractiveProductCard extends StatelessWidget {
                 top: 0,
                 start: 0,
                 child: Container(
-                  padding:
-                  const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
                   decoration: const BoxDecoration(
                     color: Color(0xFF0056D2),
                     borderRadius: BorderRadiusDirectional.only(
@@ -1256,10 +1493,11 @@ class InteractiveProductCard extends StatelessWidget {
                   child: Text(
                     context.tr('الأكثر مبيعاً', 'Best Seller'),
                     style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 9,
-                        fontWeight: FontWeight.bold,
-                        fontFamily: 'Cairo'),
+                      color: Colors.white,
+                      fontSize: 9,
+                      fontWeight: FontWeight.bold,
+                      fontFamily: 'Cairo',
+                    ),
                   ),
                 ),
               )
@@ -1268,8 +1506,10 @@ class InteractiveProductCard extends StatelessWidget {
                   top: 0,
                   start: 0,
                   child: Container(
-                    padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: Colors.red.shade600,
                       borderRadius: const BorderRadiusDirectional.only(
@@ -1280,16 +1520,20 @@ class InteractiveProductCard extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.local_fire_department_rounded,
-                            color: Colors.white, size: 10),
+                        const Icon(
+                          Icons.local_fire_department_rounded,
+                          color: Colors.white,
+                          size: 10,
+                        ),
                         const SizedBox(width: 2),
                         Text(
                           context.tr('جديد', 'New'),
                           style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 9,
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'Cairo'),
+                            color: Colors.white,
+                            fontSize: 9,
+                            fontWeight: FontWeight.bold,
+                            fontFamily: 'Cairo',
+                          ),
                         ),
                       ],
                     ),
@@ -1450,7 +1694,7 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
     'الأحدث',
     'الأقل سعراً',
     'الأعلى سعراً',
-    'الأكثر مبيعاً'
+    'الأكثر مبيعاً',
   ];
 
   @override
@@ -1465,10 +1709,11 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
   }
 
   bool get _isFilterActive {
-    bool catActive = _selectedCategory != null && _selectedCategory != 'الكل';
-    bool priceActive = _priceRange.start > 0 || _priceRange.end < 100000;
-    bool sortActive = _selectedSort != 'الأحدث';
-    bool ratingActive = _selectedRating > 0;
+    final bool catActive =
+        _selectedCategory != null && _selectedCategory != 'الكل';
+    final bool priceActive = _priceRange.start > 0 || _priceRange.end < 100000;
+    final bool sortActive = _selectedSort != 'الأحدث';
+    final bool ratingActive = _selectedRating > 0;
     return catActive ||
         priceActive ||
         sortActive ||
@@ -1493,7 +1738,11 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
   }
 
   Widget _buildRatingChip(
-      String label, int value, Color primaryNavy, Color brandOrange) {
+      String label,
+      int value,
+      Color primaryNavy,
+      Color brandOrange,
+      ) {
     final isSelected = _selectedRating == value;
     return ChoiceChip(
       label: Text(
@@ -1527,8 +1776,12 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
     return Directionality(
       textDirection: context.appDirection,
       child: Container(
-        padding:
-        const EdgeInsets.only(top: 24, left: 24, right: 24, bottom: 16),
+        padding: const EdgeInsets.only(
+          top: 24,
+          left: 24,
+          right: 24,
+          bottom: 16,
+        ),
         decoration: const BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
@@ -1543,8 +1796,9 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                 height: 4,
                 margin: const EdgeInsets.only(bottom: 24),
                 decoration: BoxDecoration(
-                    color: Colors.grey.shade300,
-                    borderRadius: BorderRadius.circular(2)),
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
             ),
             Row(
@@ -1554,10 +1808,11 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                 Text(
                   context.tr('تصفية متقدمة', 'Advanced Filter'),
                   style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      fontFamily: 'Cairo',
-                      color: primaryNavy),
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    fontFamily: 'Cairo',
+                    color: primaryNavy,
+                  ),
                 ),
               ],
             ),
@@ -1570,26 +1825,30 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                     Text(
                       context.tr('القسم', 'Category'),
                       style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          fontFamily: 'Cairo',
-                          color: Colors.grey.shade800),
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        fontFamily: 'Cairo',
+                        color: Colors.grey.shade800,
+                      ),
                     ),
                     const SizedBox(height: 12),
                     BlocBuilder<HomeCubit, HomeState>(
                       builder: (context, state) {
-                        if (state is HomeLoaded && state.categories.isNotEmpty) {
+                        if (state is HomeLoaded &&
+                            state.categories.isNotEmpty) {
                           return SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
                             physics: const BouncingScrollPhysics(),
                             child: Row(
                               children: state.categories.map((cat) {
-                                final isSelected = _selectedCategory == cat.name ||
-                                    (_selectedCategory == null &&
-                                        cat.name == 'الكل');
+                                final isSelected =
+                                    _selectedCategory == cat.name ||
+                                        (_selectedCategory == null &&
+                                            cat.name == 'الكل');
                                 return Padding(
-                                  padding:
-                                  const EdgeInsetsDirectional.only(end: 8.0),
+                                  padding: const EdgeInsetsDirectional.only(
+                                    end: 8.0,
+                                  ),
                                   child: ChoiceChip(
                                     label: Text(
                                       cat.localizedName(isArabic),
@@ -1608,13 +1867,16 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(20),
                                       side: BorderSide(
-                                          color: isSelected
-                                              ? brandOrange
-                                              : Colors.grey.shade300),
+                                        color: isSelected
+                                            ? brandOrange
+                                            : Colors.grey.shade300,
+                                      ),
                                     ),
                                     onSelected: (selected) {
-                                      setState(() => _selectedCategory =
-                                      selected ? cat.name : null);
+                                      setState(
+                                            () => _selectedCategory =
+                                        selected ? cat.name : null,
+                                      );
                                     },
                                   ),
                                 );
@@ -1624,9 +1886,13 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                         }
                         return Text(
                           context.tr(
-                              'جاري تحميل الأقسام...', 'Loading categories...'),
+                            'جاري تحميل الأقسام...',
+                            'Loading categories...',
+                          ),
                           style: const TextStyle(
-                              fontFamily: 'Cairo', color: Colors.grey),
+                            fontFamily: 'Cairo',
+                            color: Colors.grey,
+                          ),
                         );
                       },
                     ),
@@ -1634,10 +1900,11 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                     Text(
                       context.tr('الترتيب حسب', 'Sort by'),
                       style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          fontFamily: 'Cairo',
-                          color: Colors.grey.shade800),
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        fontFamily: 'Cairo',
+                        color: Colors.grey.shade800,
+                      ),
                     ),
                     const SizedBox(height: 12),
                     Wrap(
@@ -1661,9 +1928,10 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(20),
                             side: BorderSide(
-                                color: isSelected
-                                    ? primaryNavy
-                                    : Colors.grey.shade300),
+                              color: isSelected
+                                  ? primaryNavy
+                                  : Colors.grey.shade300,
+                            ),
                           ),
                           onSelected: (selected) {
                             if (selected) setState(() => _selectedSort = option);
@@ -1678,18 +1946,20 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                         Text(
                           context.tr('نطاق السعر', 'Price Range'),
                           style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'Cairo',
-                              color: Colors.grey.shade800),
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            fontFamily: 'Cairo',
+                            color: Colors.grey.shade800,
+                          ),
                         ),
                         Text(
                           '${context.fmtNum(_priceRange.start.round())} - ${context.fmtNum(_priceRange.end.round())} ${context.currency}',
                           style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'Cairo',
-                              color: brandOrange),
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            fontFamily: 'Cairo',
+                            color: brandOrange,
+                          ),
                         ),
                       ],
                     ),
@@ -1708,28 +1978,35 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                     Text(
                       context.tr('التقييم', 'Rating'),
                       style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          fontFamily: 'Cairo',
-                          color: Colors.grey.shade800),
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        fontFamily: 'Cairo',
+                        color: Colors.grey.shade800,
+                      ),
                     ),
                     const SizedBox(height: 12),
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        _buildRatingChip(context.tr('الكل', 'All'), 0,
-                            primaryNavy, brandOrange),
                         _buildRatingChip(
-                            context.tr('4 نجوم فأكثر ⭐', '4+ Stars ⭐'),
-                            4,
-                            primaryNavy,
-                            brandOrange),
+                          context.tr('الكل', 'All'),
+                          0,
+                          primaryNavy,
+                          brandOrange,
+                        ),
                         _buildRatingChip(
-                            context.tr('3 نجوم فأكثر ⭐', '3+ Stars ⭐'),
-                            3,
-                            primaryNavy,
-                            brandOrange),
+                          context.tr('4 نجوم فأكثر ⭐', '4+ Stars ⭐'),
+                          4,
+                          primaryNavy,
+                          brandOrange,
+                        ),
+                        _buildRatingChip(
+                          context.tr('3 نجوم فأكثر ⭐', '3+ Stars ⭐'),
+                          3,
+                          primaryNavy,
+                          brandOrange,
+                        ),
                       ],
                     ),
                     const Divider(height: 32, thickness: 1),
@@ -1737,15 +2014,17 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                       title: Text(
                         context.tr('عرض التخفيضات فقط', 'Discounts Only'),
                         style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                            fontFamily: 'Cairo',
-                            color: Colors.grey.shade800),
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          fontFamily: 'Cairo',
+                          color: Colors.grey.shade800,
+                        ),
                       ),
                       contentPadding: EdgeInsets.zero,
                       activeThumbColor: brandOrange,
                       value: _discountOnly,
-                      onChanged: (value) => setState(() => _discountOnly = value),
+                      onChanged: (value) =>
+                          setState(() => _discountOnly = value),
                     ),
                     const SizedBox(height: 16),
                   ],
@@ -1774,16 +2053,18 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                       backgroundColor: brandOrange,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                       elevation: 0,
                     ),
                     child: Text(
                       context.tr('إظهار النتائج', 'Show Results'),
                       style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          fontFamily: 'Cairo'),
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        fontFamily: 'Cairo',
+                      ),
                     ),
                   ),
                 ),
@@ -1815,15 +2096,17 @@ class _AdvancedFilterSheetState extends State<AdvancedFilterSheet> {
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       side: BorderSide(color: Colors.grey.shade300, width: 2),
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                     child: Text(
                       context.tr('إعادة ضبط', 'Reset'),
                       style: TextStyle(
-                          color: Colors.grey.shade700,
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          fontFamily: 'Cairo'),
+                        color: Colors.grey.shade700,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        fontFamily: 'Cairo',
+                      ),
                     ),
                   ),
                 ),

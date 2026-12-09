@@ -31,6 +31,7 @@ Laptop Specific Parts -> [Laptop Chargers, Laptop Batteries, Laptop Screens]
 Mobile Accessories -> [Mobile Chargers, Screen Protectors, Mobile Cases, Power Banks]
 Networking -> [Routers & Switches, Network Cables]
 Micro-Components & Maintenance -> [Sockets & Connectors, ICs & Chips, Jumpers & Screws, Thermal Paste & Cleaning]
+Security & Satellite -> [CCTV Cameras, DVR / NVR Recorders, Satellite Receivers, Dishes & LNBs]
 `;
 
 // =======================================================
@@ -272,11 +273,12 @@ async function analyzeCatalogImageWithGemini({
   supplierName = "",
   apiKey,
 }) {
-  const imagesList = Array.isArray(base64Images) && base64Images.length > 0
-    ? base64Images.map((s) => (s || "").toString().trim()).filter(Boolean)
-    : base64Image && base64Image.toString().trim()
-    ? [base64Image.toString().trim()]
-    : [];
+  const imagesList =
+    Array.isArray(base64Images) && base64Images.length > 0
+      ? base64Images.map((s) => (s || "").toString().trim()).filter(Boolean)
+      : base64Image && base64Image.toString().trim()
+      ? [base64Image.toString().trim()]
+      : [];
 
   if (imagesList.length === 0) {
     throw new Error("لا توجد صور صالحة للتحليل");
@@ -285,7 +287,7 @@ async function analyzeCatalogImageWithGemini({
   const isMultiAngle = imagesList.length > 1;
 
   const systemInstruction = `
-You are an expert e-commerce catalog parser for RAMY STORE (computer hardware, laptops, electronics, mobile accessories, networking).
+You are an expert e-commerce catalog parser for RAMY STORE (computer hardware, laptops, electronics, mobile accessories, networking, security & satellite).
 ${
   isMultiAngle
     ? `CRITICAL MULTI-ANGLE RULE: All ${imagesList.length} attached photos belong to the EXACT SAME single product photographed from different angles (front, back, bottom label, specs sticker, box, or price tag). Combine clues from EVERY photo (for example: exact model number from the back label + processor/specs from the front + wholesale price from any sticker) into ONE single unified product record.`
@@ -1089,9 +1091,6 @@ exports.sendAppUpdateNotification = onCall(async (request) => {
 });
 
 // =======================================================
-// 8. [On-Demand] تحليل صورة كتالوج المورد بالـ Vision AI (للأدمن وموظفي المنتجات فقط)
-// =======================================================
-// =======================================================
 // 8. [On-Demand] تحليل صورة أو عدة زوايا لمنتج واحد بالـ Vision AI (للأدمن وموظفي المنتجات فقط)
 // =======================================================
 exports.analyzeOnDemandCatalogImage = onCall(
@@ -1292,39 +1291,142 @@ exports.dispatchOnDemandRunnerBot = onCall(
 );
 
 // =======================================================
-// مساعد داخلي: استقبال وتحليل صور الكتالوجات القادمة من بوت التليجرام
+// مساعدات داخلية: إدارة جلسة الأدمن + استقبال صور تيليجرام وواتساب + الاعتماد الفوري
 // =======================================================
-async function handleTelegramCatalogPhoto(db, message) {
-  const token = getTelegramToken();
-  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
-  const chatId = (message.chat?.id ?? "").toString().trim();
-  if (!token || !chatId) return;
+const TG_ADMIN_SESSION_DOC = "telegram_admin_session";
 
-  // 1. التحقق من هوية المرسل: مورد نشط مسجل في النظام فقط
-  const supSnap = await db
-    .collection(ON_DEMAND_COLLECTIONS.suppliers)
-    .where("telegramChatId", "==", chatId)
-    .limit(5)
+async function getOnDemandMainConfig(db) {
+  const cfgSnap = await db
+    .collection(ON_DEMAND_COLLECTIONS.settings)
+    .doc(ON_DEMAND_COLLECTIONS.mainConfigDoc)
     .get();
+  return cfgSnap.exists ? cfgSnap.data() || {} : {};
+}
 
-  const activeSupplierDoc = supSnap.docs.find((d) => {
-    const s = d.data() || {};
-    return s.isArchived !== true && s.isActive !== false;
-  });
+async function getActiveSuppliersList(db) {
+  const snap = await db.collection(ON_DEMAND_COLLECTIONS.suppliers).get();
+  return snap.docs
+    .map((d) => ({ id: d.id, ...(d.data() || {}) }))
+    .filter((s) => s.isArchived !== true && s.isActive !== false)
+    .sort((a, b) => (a.name || "").localeCompare(b.name || "", "ar"));
+}
 
-  if (!activeSupplierDoc) {
-    await sendTelegramMessage(
-      chatId,
-      "⚠️ هذا الحساب غير مربوط كمورد نشط في <b>RAMY STORE</b>.\nأرسل <code>/id</code> للحصول على رقم الربط وأرسله للإدارة."
-    ).catch(() => {});
-    return;
+async function getAdminBotSession(db) {
+  const snap = await db
+    .collection(ON_DEMAND_COLLECTIONS.settings)
+    .doc(TG_ADMIN_SESSION_DOC)
+    .get();
+  return snap.exists ? snap.data() || {} : {};
+}
+
+async function setAdminActiveSupplier(db, supplier) {
+  const ref = db
+    .collection(ON_DEMAND_COLLECTIONS.settings)
+    .doc(TG_ADMIN_SESSION_DOC);
+  await ref.set(
+    {
+      activeSupplierId: supplier ? supplier.id : "",
+      activeSupplierName: supplier ? (supplier.name || "").toString().trim() : "",
+      updatedAt: admin.firestore.Timestamp.now(),
+    },
+    { merge: true }
+  );
+}
+
+function buildSuppliersKeyboard(suppliers, callbackPrefix) {
+  const rows = [];
+  for (let i = 0; i < suppliers.length; i += 2) {
+    const pair = suppliers.slice(i, i + 2).map((s) => ({
+      text: `🏪 ${(s.name || "مورد").toString().slice(0, 24)}`,
+      callback_data: `${callbackPrefix}:${s.id}`,
+    }));
+    rows.push(pair);
+  }
+  return { inline_keyboard: rows };
+}
+
+function extractForwardHints(message) {
+  const ids = new Set();
+  const usernames = new Set();
+  const titles = new Set();
+
+  const addVal = (set, v) => {
+    const clean = (v ?? "").toString().trim();
+    if (clean) set.add(clean);
+  };
+
+  const origin = message.forward_origin;
+  if (origin && typeof origin === "object") {
+    if (origin.chat) {
+      addVal(ids, origin.chat.id);
+      addVal(usernames, (origin.chat.username || "").replace(/^@/, "").toLowerCase());
+      addVal(titles, origin.chat.title);
+    }
+    if (origin.sender_chat) {
+      addVal(ids, origin.sender_chat.id);
+      addVal(usernames, (origin.sender_chat.username || "").replace(/^@/, "").toLowerCase());
+      addVal(titles, origin.sender_chat.title);
+    }
+    if (origin.sender_user) {
+      addVal(ids, origin.sender_user.id);
+      addVal(usernames, (origin.sender_user.username || "").replace(/^@/, "").toLowerCase());
+      const fullName = `${origin.sender_user.first_name || ""} ${origin.sender_user.last_name || ""}`.trim();
+      addVal(titles, fullName);
+    }
+    if (origin.sender_user_name) {
+      addVal(titles, origin.sender_user_name);
+    }
   }
 
-  const supplierId = activeSupplierDoc.id;
-  const supplier = activeSupplierDoc.data() || {};
-  const rawCaption = (message.caption || "").toString().trim().slice(0, 600);
+  if (message.forward_from_chat) {
+    addVal(ids, message.forward_from_chat.id);
+    addVal(usernames, (message.forward_from_chat.username || "").replace(/^@/, "").toLowerCase());
+    addVal(titles, message.forward_from_chat.title);
+  }
+  if (message.forward_from) {
+    addVal(ids, message.forward_from.id);
+    addVal(usernames, (message.forward_from.username || "").replace(/^@/, "").toLowerCase());
+    const fullName = `${message.forward_from.first_name || ""} ${message.forward_from.last_name || ""}`.trim();
+    addVal(titles, fullName);
+  }
 
-  // استخراج أعلى دقة للصورة أو ملف صورة مرفق
+  return {
+    ids: [...ids],
+    usernames: [...usernames],
+    titles: [...titles],
+  };
+}
+
+function matchSupplierFromForward(suppliers, hints) {
+  if (!hints || (hints.ids.length === 0 && hints.usernames.length === 0 && hints.titles.length === 0)) {
+    return null;
+  }
+
+  for (const s of suppliers) {
+    const chId = (s.telegramSourceChannelId || "").toString().trim();
+    const chatId = (s.telegramChatId || "").toString().trim();
+    const cleanChUser = chId.replace(/^@/, "").toLowerCase();
+
+    if (chId && hints.ids.includes(chId)) return s;
+    if (chatId && hints.ids.includes(chatId)) return s;
+    if (cleanChUser && hints.usernames.includes(cleanChUser)) return s;
+  }
+
+  for (const s of suppliers) {
+    const sName = (s.name || "").toString().trim().toLowerCase();
+    if (sName.length < 3) continue;
+    for (const t of hints.titles) {
+      const tLow = t.toLowerCase();
+      if (tLow === sName || tLow.includes(sName) || sName.includes(tLow)) {
+        return s;
+      }
+    }
+  }
+
+  return null;
+}
+
+function extractPhotoPayloadFromMessage(message) {
   let fileId = "";
   let fileUniqueId = "";
   let fileSize = 0;
@@ -1343,21 +1445,64 @@ async function handleTelegramCatalogPhoto(db, message) {
     fileSize = Number(message.document.file_size || 0);
   }
 
-  if (!fileId) return;
+  return {
+    fileId,
+    fileUniqueId,
+    fileSize,
+    rawCaption: (message.caption || "").toString().trim().slice(0, 600),
+  };
+}
+
+async function generateQuickDescriptionAr(productName, apiKey) {
+  if (!apiKey || !productName) return "";
+  try {
+    const promptText = `اكتب وصف تسويقي احترافي وجذاب باللغة العربية لمنتج اسمه "${productName}". الوصف يكون في حدود 3 سطور، يبرز مميزات المنتج ويقنع العميل بالشراء، بدون ذكر أي أسعار أو أسماء موردين أو أرقام فواتير.`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=${apiKey}`;
+    const res = await axios.post(
+      url,
+      { contents: [{ parts: [{ text: promptText }] }] },
+      { headers: { "Content-Type": "application/json" }, timeout: 25000 }
+    );
+    return (res.data?.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
+  } catch (_) {
+    return "";
+  }
+}
+
+async function processTelegramPhotoForSupplier({
+  db,
+  supplier,
+  fileId,
+  fileUniqueId,
+  fileSize,
+  rawCaption,
+  replyChatId,
+  adminChatId,
+  isSentByAdmin,
+  autoDetectedSource = false,
+}) {
+  const token = getTelegramToken();
+  const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+  const supplierId = supplier.id;
 
   if (fileSize > 8 * 1024 * 1024) {
-    await sendTelegramMessage(chatId, "⚠️ حجم الصورة أكبر من 8 ميجابايت، يرجى إرسالها بحجم أصغر.").catch(() => {});
+    await sendTelegramMessage(
+      replyChatId,
+      "⚠️ حجم الصورة أكبر من 8 ميجابايت، يرجى إرسالها بحجم أصغر."
+    ).catch(() => {});
     return;
   }
 
-  // 2. فحص التكرار بالبصمة قبل التحميل واستدعاء الـ AI لتوفير التكلفة
   const messageHash = odComputeHash(`tg|${supplierId}|${fileUniqueId}|${rawCaption}`);
   if (await isStagingHashActive(db, messageHash)) {
-    await sendTelegramMessage(chatId, "ℹ️ هذه الصورة موجودة بالفعل في صندوق المراجعة (تم تخطّي التكرار).").catch(() => {});
+    await sendTelegramMessage(
+      replyChatId,
+      `ℹ️ هذه الصورة موجودة بالفعل في صندوق المراجعة للمورد <b>${escapeHtml(supplier.name || "")}</b> (تم تخطّي التكرار).`
+    ).catch(() => {});
     return;
   }
 
-  // 3. جلب مسار الملف من تليجرام وتحميل الصورة
+  // جلب الصورة من تيليجرام
   const fileInfoRes = await axios.get(
     `https://api.telegram.org/bot${token}/getFile`,
     { params: { file_id: fileId }, timeout: 15000 }
@@ -1380,7 +1525,7 @@ async function handleTelegramCatalogPhoto(db, message) {
     throw new Error("ملف الصورة غير صالح أو يتجاوز الحد المسموح");
   }
 
-  // 4. رفع الصورة إلى Storage داخل on_demand_staging بـ contentType: image/jpeg وتوكن تحميل رسمي
+  // رفع الصورة إلى Firebase Storage داخل on_demand_staging
   const bucket = admin.storage().bucket();
   const safeUid = fileUniqueId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32) || "img";
   const storagePath = `on_demand_staging/${supplierId}/tg_${Date.now()}_${safeUid}.jpg`;
@@ -1399,12 +1544,7 @@ async function handleTelegramCatalogPhoto(db, message) {
   const sourceImageUrl =
     `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(storagePath)}?alt=media&token=${downloadToken}`;
 
-  // 5. تحليل الصورة بالـ Vision AI وفحص التكرار والحجر الصحي
-  const cfgSnap = await db
-    .collection(ON_DEMAND_COLLECTIONS.settings)
-    .doc(ON_DEMAND_COLLECTIONS.mainConfigDoc)
-    .get();
-  const config = cfgSnap.exists ? cfgSnap.data() || {} : {};
+  const config = await getOnDemandMainConfig(db);
   const maxChangePct = Number(config.priceSanityMaxChangePercent ?? 25);
 
   let aiData = null;
@@ -1450,12 +1590,14 @@ async function handleTelegramCatalogPhoto(db, message) {
 
   let itemType = "newItem";
   let previousWholesale = 0;
+  let isSameSupplierMatch = false;
   if (matchedDoc) {
     const pd = matchedDoc.data() || {};
     itemType = "duplicateCandidate";
     const offers = Array.isArray(pd.supplierOffers) ? pd.supplierOffers : [];
     const existingOffer = offers.find((o) => o.supplierId === supplierId);
     if (existingOffer) {
+      isSameSupplierMatch = true;
       previousWholesale = Number(existingOffer.wholesalePrice || 0);
       const isAnomaly =
         previousWholesale > 0 &&
@@ -1490,6 +1632,7 @@ async function handleTelegramCatalogPhoto(db, message) {
     rawCaption,
     messageHash,
     sourceImageUrl,
+    extraSourceImages: [],
     cleanImages: [],
     aiNameSuggestions: suggestions.length > 0 ? suggestions : aiFailed ? [] : [selectedName],
     selectedName,
@@ -1510,16 +1653,400 @@ async function handleTelegramCatalogPhoto(db, message) {
     matchedExistingBestWholesale: matchedDoc
       ? Number(matchedDoc.data()?.cachedBestWholesalePrice || 0)
       : 0,
+    isSameSupplierMatch,
     notes: aiErrorNote,
     createdAt: nowTs,
     updatedAt: nowTs,
   });
 
-  const confirmMsg = aiFailed
-    ? `📥 تم استلام الصورة وحفظها في صندوق المراجعة (تحتاج مراجعة يدوية).`
-    : `✅ تم استلام الكتالوج وإرساله لصندوق المراجعة:\n• المنتج: <b>${escapeHtml(selectedName)}</b>\n• الجملة المستخرجة: <b>${extractedWholesale}</b> ج.م`;
+  // 1. لو اللي بعت الصورة هو المورد مباشرة، نرد عليه برسالة تأكيد بسيطة
+  if (!isSentByAdmin) {
+    await sendTelegramMessage(
+      replyChatId,
+      aiFailed
+        ? "📥 تم استلام الصورة وإرسالها لإدارة <b>RAMY STORE</b>."
+        : `✅ تم استلام الكتالوج بنجاح:\n• <b>${escapeHtml(selectedName)}</b>`
+    ).catch(() => {});
+  }
 
-  await sendTelegramMessage(chatId, confirmMsg).catch(() => {});
+  // 2. إرسال كارت الاعتماد السريع للأدمن (مع أزرار الاعتماد/الدمج/الرفض المباشرة)
+  const targetAdminChat = isSentByAdmin ? replyChatId : adminChatId;
+  if (!targetAdminChat) return;
+
+  let statusTag = "🆕 منتج جديد";
+  if (itemType === "priceUpdate") {
+    statusTag = `🔄 تحديث سعر لنفس المورد (السابق: ${previousWholesale} ج.م)`;
+  } else if (itemType === "quarantinePriceAnomaly") {
+    statusTag = `⚠️ حجر صحي: فرق سعر كبير (السابق: ${previousWholesale} ج.م)`;
+  } else if (itemType === "duplicateCandidate") {
+    statusTag = `🔗 مورد بديل لمنتج موجود (${escapeHtml(matchedDoc?.data()?.name || "")})`;
+  }
+
+  const adminMsg = aiFailed
+    ? `⚠️ <b>تم حفظ الصورة في صندوق المراجعة (تحتاج مراجعة يدوية)</b>\n` +
+      `🏪 المورد: <b>${escapeHtml(supplier.name || "")}</b>\n` +
+      `السبب: ${escapeHtml(aiErrorNote)}`
+    : `📦 <b>تم تحليل صورة الكتالوج وحفظها في صندوق المراجعة</b>\n` +
+      `🏪 المورد: <b>${escapeHtml(supplier.name || "")}</b>${autoDetectedSource ? " <i>(تعرّف تلقائي)</i>" : ""}\n` +
+      `📌 الحالة: ${statusTag}\n` +
+      `-----------------\n` +
+      `• الاسم: <b>${escapeHtml(selectedName)}</b>\n` +
+      `${brand ? `• الماركة: <b>${escapeHtml(brand)}</b>\n` : ""}` +
+      `${modelNumber ? `• الموديل: <b>${escapeHtml(modelNumber)}</b>\n` : ""}` +
+      `• القسم: <b>${escapeHtml(aiData?.mainCategory || "Uncategorized")}</b> / ${escapeHtml(aiData?.subCategory || "Uncategorized")}\n` +
+      `• سعر الجملة: <b>${extractedWholesale > 0 ? `${extractedWholesale} ج.م` : "غير مكتوب في الصورة"}</b>\n` +
+      `${calculatedSelling > 0 ? `• سعر البيع المقترح: <b>${calculatedSelling} ج.م</b>\n` : ""}` +
+      `-----------------\n` +
+      `${extractedWholesale > 0 ? "اختر الاعتماد المباشر أو راجعها وعدّلها من تطبيق الإدارة:" : "⚠️ أدخل سعر الجملة واعتمدها من صندوق الاستيراد في تطبيق الإدارة:"}`;
+
+  const buttonsRow = [];
+  if (!aiFailed && extractedWholesale > 0) {
+    if (matchedDoc) {
+      buttonsRow.push({
+        text: isSameSupplierMatch ? "🔄 تحديث السعر بالكتالوج" : "🔗 دمج كمورد بديل",
+        callback_data: `od_stg_mrg:${docRef.id}`,
+      });
+    } else {
+      buttonsRow.push({
+        text: "✅ اعتماد ونشر بالكتالوج",
+        callback_data: `od_stg_ok:${docRef.id}`,
+      });
+    }
+  }
+  buttonsRow.push({
+    text: "🗑️ رفض وحذف",
+    callback_data: `od_stg_no:${docRef.id}`,
+  });
+
+  await sendTelegramMessage(targetAdminChat, adminMsg, {
+    inline_keyboard: [
+      buttonsRow,
+      [{ text: "🏪 تغيير المورد النشط", callback_data: "od_adm_menu" }],
+    ],
+  }).catch(() => {});
+}
+
+async function handleTelegramCatalogPhoto(db, message, config) {
+  const chatId = (message.chat?.id ?? "").toString().trim();
+  if (!chatId) return;
+
+  const adminChatId = (config.telegramAdminChatId || "").toString().trim();
+  const isSentByAdmin = adminChatId !== "" && chatId === adminChatId;
+  const payload = extractPhotoPayloadFromMessage(message);
+  if (!payload.fileId) return;
+
+  const activeSuppliers = await getActiveSuppliersList(db);
+
+  // مسار (أ): المرسل هو الأدمن (صور محوّلة من تيليجرام أو مشاركة من واتساب)
+  if (isSentByAdmin) {
+    if (activeSuppliers.length === 0) {
+      await sendTelegramMessage(
+        chatId,
+        "⚠️ لا يوجد موردون نشطون مسجلون في التطبيق حالياً. أضف أول مورد من شاشة الموردين أولاً."
+      ).catch(() => {});
+      return;
+    }
+
+    // 1. محاولة التعرف التلقائي من مصدر الـ Forward في تيليجرام
+    const forwardHints = extractForwardHints(message);
+    let chosenSupplier = matchSupplierFromForward(activeSuppliers, forwardHints);
+    let autoDetected = false;
+
+    if (chosenSupplier) {
+      autoDetected = true;
+    } else {
+      // 2. استخدام «المورد النشط» المثبّت في جلسة الأدمن (مثالي لصور واتساب المتتالية)
+      const session = await getAdminBotSession(db);
+      const activeId = (session.activeSupplierId || "").toString().trim();
+      if (activeId) {
+        chosenSupplier = activeSuppliers.find((s) => s.id === activeId) || null;
+      }
+    }
+
+    // 3. لو مفيش مورد محدد: نحجز الصورة مؤقتاً ونطلع أزرار الموردين تحتها فوراً
+    if (!chosenSupplier) {
+      const pendingKey = crypto.randomBytes(4).toString("hex");
+      const sessionRef = db
+        .collection(ON_DEMAND_COLLECTIONS.settings)
+        .doc(TG_ADMIN_SESSION_DOC);
+
+      await sessionRef.set(
+        {
+          pendingPhotos: {
+            [pendingKey]: {
+              fileId: payload.fileId,
+              fileUniqueId: payload.fileUniqueId,
+              fileSize: payload.fileSize,
+              rawCaption: payload.rawCaption,
+              createdAtMs: Date.now(),
+            },
+          },
+          updatedAt: admin.firestore.Timestamp.now(),
+        },
+        { merge: true }
+      );
+
+      const kb = buildSuppliersKeyboard(activeSuppliers, `od_adm_p:${pendingKey}`);
+      await sendTelegramMessage(
+        chatId,
+        "🏪 <b>الصورة دي تبع أنهي مورد؟</b>\nاختر المورد الآن وسيتم تحليلها فوراً وتثبيته للصور التالية:",
+        kb
+      ).catch(() => {});
+      return;
+    }
+
+    await processTelegramPhotoForSupplier({
+      db,
+      supplier: chosenSupplier,
+      fileId: payload.fileId,
+      fileUniqueId: payload.fileUniqueId,
+      fileSize: payload.fileSize,
+      rawCaption: payload.rawCaption,
+      replyChatId: chatId,
+      adminChatId,
+      isSentByAdmin: true,
+      autoDetectedSource: autoDetected,
+    });
+    return;
+  }
+
+  // مسار (ب): المرسل هو مورد مسجل مباشرة في النظام
+  const matchedSupplier = activeSuppliers.find(
+    (s) => (s.telegramChatId || "").toString().trim() === chatId
+  );
+
+  if (!matchedSupplier) {
+    await sendTelegramMessage(
+      chatId,
+      "⚠️ هذا الحساب غير مربوط في <b>RAMY STORE</b>.\nأرسل <code>/id</code> للحصول على رقم الربط وأدخله في التطبيق (إعدادات التوريد للأدمن أو ملف المورد)."
+    ).catch(() => {});
+    return;
+  }
+
+  await processTelegramPhotoForSupplier({
+    db,
+    supplier: matchedSupplier,
+    fileId: payload.fileId,
+    fileUniqueId: payload.fileUniqueId,
+    fileSize: payload.fileSize,
+    rawCaption: payload.rawCaption,
+    replyChatId: chatId,
+    adminChatId,
+    isSentByAdmin: false,
+    autoDetectedSource: true,
+  });
+}
+
+async function handleAdminStagingCallback({ db, action, stagingId, config }) {
+  const stagingRef = db.collection(ON_DEMAND_COLLECTIONS.staging).doc(stagingId);
+  const snap = await stagingRef.get();
+  if (!snap.exists) {
+    return { message: "العنصر غير موجود في صندوق المراجعة", clearButtons: true };
+  }
+
+  const item = snap.data() || {};
+  if (item.status !== "pending") {
+    return { message: "ℹ️ تم التعامل مع هذا العنصر مسبقاً", clearButtons: true };
+  }
+
+  const nowTs = admin.firestore.Timestamp.now();
+
+  if (action === "od_stg_no") {
+    const sourceUrl = (item.sourceImageUrl || "").toString().trim();
+    if (sourceUrl.includes("on_demand_staging")) {
+      try {
+        const match = /\/o\/([^?]+)/.exec(sourceUrl);
+        if (match && match[1]) {
+          await admin.storage().bucket().file(decodeURIComponent(match[1])).delete();
+        }
+      } catch (_) {}
+    }
+
+    await stagingRef.update({
+      status: "rejected",
+      notes: "تم الرفض والحذف من بوت تيليجرام",
+      updatedAt: nowTs,
+    });
+    return { message: "🗑️ تم رفض العنصر وحذفه من صندوق المراجعة", clearButtons: true };
+  }
+
+  const wholesale = Number(item.extractedWholesalePrice || 0);
+  if (wholesale <= 0) {
+    return {
+      message: "⚠️ سعر الجملة غير محدد — راجعه واعتمده من التطبيق",
+      clearButtons: false,
+    };
+  }
+
+  const supSnap = item.supplierId
+    ? await db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(item.supplierId).get()
+    : null;
+  const supplier = supSnap && supSnap.exists ? supSnap.data() || {} : {};
+
+  if (action === "od_stg_ok") {
+    const selectedName = (item.selectedName || "").toString().trim();
+    if (!selectedName) {
+      return { message: "⚠️ اسم المنتج فارغ — راجعه من التطبيق", clearButtons: false };
+    }
+
+    const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+    let description = (item.aiGeneratedDescription || "").toString().trim();
+    if (!description && apiKey) {
+      description = await generateQuickDescriptionAr(selectedName, apiKey);
+    }
+
+    const sellingPrice = odCalculateSelling(
+      wholesale,
+      config,
+      supplier.customProfitPercent ?? null,
+      supplier.customMinProfitFloorEgp ?? null
+    );
+
+    const images = [];
+    if (Array.isArray(item.cleanImages) && item.cleanImages.length > 0) {
+      images.push(...item.cleanImages);
+    } else if (item.sourceImageUrl) {
+      images.push(item.sourceImageUrl);
+    }
+
+    const prodRef = db.collection(ON_DEMAND_COLLECTIONS.products).doc();
+    const offer = {
+      supplierId: item.supplierId || "",
+      supplierName: supplier.name || item.supplierName || "",
+      wholesalePrice: odRoundMoney(wholesale),
+      previousWholesalePrice: 0,
+      supplierReliabilityScore: Number(supplier.reliabilityScore ?? 85),
+      isAvailable: true,
+      isSupplierActive: supplier.isActive !== false,
+      lastSyncedAt: nowTs,
+      isConsignment: false,
+      consignmentQty: 0,
+      consignmentReceivedAt: null,
+      consignmentReceiptPhotoUrl: "",
+    };
+
+    const batch = db.batch();
+    batch.set(prodRef, {
+      id: prodRef.id,
+      name: selectedName,
+      nameAr: (item.selectedNameAr || selectedName).toString().trim(),
+      nameEn: (item.selectedNameEn || selectedName).toString().trim(),
+      description,
+      descriptionAr: description,
+      descriptionEn: "",
+      brand: (item.brand || "").toString().trim(),
+      modelNumber: (item.modelNumber || "").toString().trim(),
+      normalizedMatchKey:
+        item.normalizedMatchKey || odNormalizeKey(item.brand, item.modelNumber),
+      category: item.suggestedCategory || "Uncategorized",
+      subCategory: item.suggestedSubCategory || "Uncategorized",
+      imageUrl: images[0] || "",
+      images,
+      variations: [],
+      barcodes: [],
+      supplierOffers: [offer],
+      manualPriceOverride: null,
+      cachedBestSellingPrice: sellingPrice,
+      cachedBestWholesalePrice: odRoundMoney(wholesale),
+      cachedBestSupplierId: offer.supplierId,
+      cachedBestSupplierName: offer.supplierName,
+      isFrozen: false,
+      isActive: true,
+      isArchived: false,
+      totalSoldUnits: 0,
+      totalReturnedUnits: 0,
+      uniqueBuyerIds: [],
+      totalNetProfitGenerated: 0,
+      lastSyncedAt: nowTs,
+      createdAt: nowTs,
+      updatedAt: nowTs,
+    });
+
+    batch.update(stagingRef, {
+      status: "approved",
+      aiGeneratedDescription: description,
+      matchedExistingProductId: prodRef.id,
+      updatedAt: nowTs,
+    });
+
+    await batch.commit();
+    return {
+      message: `✅ تم اعتماد ونشر «${selectedName}» بالكتالوج (${sellingPrice} ج.م)`,
+      clearButtons: true,
+    };
+  }
+
+  if (action === "od_stg_mrg") {
+    const targetProductId = (item.matchedExistingProductId || "").toString().trim();
+    if (!targetProductId) {
+      return { message: "⚠️ المنتج المطابق غير محدد — راجعه من التطبيق", clearButtons: false };
+    }
+
+    const prodRef = db.collection(ON_DEMAND_COLLECTIONS.products).doc(targetProductId);
+    const txRes = await db.runTransaction(async (tx) => {
+      const pSnap = await tx.get(prodRef);
+      if (!pSnap.exists) {
+        return { ok: false, message: "المنتج الأصلي غير موجود" };
+      }
+
+      const pd = pSnap.data() || {};
+      const offers = Array.isArray(pd.supplierOffers) ? [...pd.supplierOffers] : [];
+      const idx = offers.findIndex((o) => o.supplierId === item.supplierId);
+      const prevPrice = idx >= 0 ? Number(offers[idx].wholesalePrice || 0) : 0;
+
+      const nextOffer = {
+        ...(idx >= 0 ? offers[idx] : {}),
+        supplierId: item.supplierId || "",
+        supplierName: supplier.name || item.supplierName || "",
+        wholesalePrice: odRoundMoney(wholesale),
+        previousWholesalePrice: prevPrice > 0 ? prevPrice : odRoundMoney(wholesale),
+        supplierReliabilityScore: Number(supplier.reliabilityScore ?? 85),
+        isAvailable: true,
+        isSupplierActive: supplier.isActive !== false,
+        lastSyncedAt: nowTs,
+      };
+      if (idx >= 0) offers[idx] = nextOffer;
+      else offers.push(nextOffer);
+
+      const bestOffer = pickBestOffer(offers) || nextOffer;
+      const bestWholesale = Number(bestOffer.wholesalePrice || wholesale);
+      const bestIsCurrent = bestOffer.supplierId === item.supplierId;
+      const bestSell = odCalculateSelling(
+        bestWholesale,
+        config,
+        bestIsCurrent ? supplier.customProfitPercent ?? null : null,
+        bestIsCurrent ? supplier.customMinProfitFloorEgp ?? null : null
+      );
+
+      tx.update(prodRef, {
+        supplierOffers: offers,
+        cachedBestWholesalePrice: odRoundMoney(bestWholesale),
+        cachedBestSellingPrice:
+          pd.manualPriceOverride && Number(pd.manualPriceOverride) > 0
+            ? Number(pd.manualPriceOverride)
+            : bestSell,
+        cachedBestSupplierId: bestOffer.supplierId || item.supplierId || "",
+        cachedBestSupplierName: bestOffer.supplierName || supplier.name || "",
+        isFrozen: false,
+        lastSyncedAt: nowTs,
+        updatedAt: nowTs,
+      });
+
+      tx.update(stagingRef, {
+        status: "merged",
+        updatedAt: nowTs,
+      });
+
+      return {
+        ok: true,
+        message: `🔄 تم الدمج/التحديث في «${pd.name || item.selectedName}» (سعر البيع: ${bestSell} ج.م)`,
+      };
+    });
+
+    return { message: txRes.message, clearButtons: txRes.ok };
+  }
+
+  return { message: "إجراء غير معروف", clearButtons: false };
 }
 
 // =======================================================
@@ -1528,7 +2055,7 @@ async function handleTelegramCatalogPhoto(db, message) {
 exports.onDemandTelegramWebhook = onRequest(
   {
     secrets: ["TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "GEMINI_API_KEY"],
-    timeoutSeconds: 60,
+    timeoutSeconds: 120,
   },
   async (req, res) => {
     if (req.method !== "POST") {
@@ -1550,17 +2077,78 @@ exports.onDemandTelegramWebhook = onRequest(
       const token = getTelegramToken();
       const update = req.body || {};
       const db = admin.firestore();
+      const config = await getOnDemandMainConfig(db);
+      const adminChatId = (config.telegramAdminChatId || "").toString().trim();
 
-      // 2. معالجة الرسائل الواردة (أوامر /start و /id + صور كتالوجات الموردين)
+      // 2. معالجة الرسائل الواردة (أوامر الأدمن + /start و /id + صور الكتالوجات)
       if (update.message && update.message.chat && update.message.chat.id) {
         const msg = update.message;
         const chatId = msg.chat.id.toString();
         const text = (msg.text || "").toString().trim();
+        const isAdmin = adminChatId !== "" && chatId === adminChatId;
 
-        if (text.startsWith("/start") || text.startsWith("/id")) {
+        if (text.startsWith("/id")) {
           await sendTelegramMessage(
             chatId,
-            `👋 أهلاً بك في بوت تشغيل <b>RAMY STORE</b>\nرقم الـ Chat ID الخاص بك هو:\n<code>${escapeHtml(chatId)}</code>\nانسخ الرقم وأرسله لإدارة المتجر لربط حسابك.`
+            `🆔 رقم الـ Chat ID الخاص بك هو:\n<code>${escapeHtml(chatId)}</code>`
+          ).catch(() => {});
+          res.status(200).send("OK");
+          return;
+        }
+
+        if (text.startsWith("/start")) {
+          if (isAdmin) {
+            const session = await getAdminBotSession(db);
+            const activeSupName = (session.activeSupplierName || "").toString().trim();
+            await sendTelegramMessage(
+              chatId,
+              `👋 أهلاً بك يا باشمهندس في بوت تشغيل <b>RAMY STORE</b>\n` +
+                `🏪 المورد النشط حالياً: <b>${escapeHtml(activeSupName || "غير محدد")}</b>\n\n` +
+                `• لصور واتساب: اختر المورد النشط مرة واحدة ثم حوّل أي عدد صور.\n` +
+                `• لصور تيليجرام: حوّلها مباشرة وسيتعرف البوت على المورد تلقائياً.`,
+              {
+                inline_keyboard: [
+                  [{ text: "🏪 اختيار / تغيير المورد النشط", callback_data: "od_adm_menu" }],
+                  [{ text: "❌ إلغاء تثبيت المورد النشط", callback_data: "od_adm_clear" }],
+                ],
+              }
+            ).catch(() => {});
+          } else {
+            await sendTelegramMessage(
+              chatId,
+              `👋 أهلاً بك في بوت تشغيل <b>RAMY STORE</b>\nرقم الـ Chat ID الخاص بك هو:\n<code>${escapeHtml(chatId)}</code>\nانسخ الرقم وأرسله لإدارة المتجر لربط حسابك.`
+            ).catch(() => {});
+          }
+          res.status(200).send("OK");
+          return;
+        }
+
+        if (isAdmin && (text.startsWith("/supplier") || text.startsWith("/s"))) {
+          const suppliers = await getActiveSuppliersList(db);
+          if (suppliers.length === 0) {
+            await sendTelegramMessage(chatId, "⚠️ لا يوجد موردون نشطون حالياً.").catch(() => {});
+          } else {
+            const session = await getAdminBotSession(db);
+            const cur = (session.activeSupplierName || "").toString().trim();
+            const kb = buildSuppliersKeyboard(suppliers, "od_adm_sup");
+            kb.inline_keyboard.push([
+              { text: "❌ إلغاء تثبيت المورد", callback_data: "od_adm_clear" },
+            ]);
+            await sendTelegramMessage(
+              chatId,
+              `🏪 <b>اختر المورد النشط للصور القادمة:</b>\n${cur ? `الحالي: <b>${escapeHtml(cur)}</b>` : "لا يوجد مورد مثبّت حالياً"}`,
+              kb
+            ).catch(() => {});
+          }
+          res.status(200).send("OK");
+          return;
+        }
+
+        if (isAdmin && text.startsWith("/clear")) {
+          await setAdminActiveSupplier(db, null);
+          await sendTelegramMessage(
+            chatId,
+            "✅ تم إلغاء تثبيت المورد النشط. سيسألك البوت عن المورد مع الصورة القادمة."
           ).catch(() => {});
           res.status(200).send("OK");
           return;
@@ -1572,149 +2160,264 @@ exports.onDemandTelegramWebhook = onRequest(
             (msg.document.mime_type || "").toString().startsWith("image/"));
 
         if (hasPhoto) {
-          await handleTelegramCatalogPhoto(db, msg);
+          await handleTelegramCatalogPhoto(db, msg, config);
         }
 
         res.status(200).send("OK");
         return;
       }
 
-      // 3. معالجة أزرار التأكيد والاعتذار والاستلام داخل Transaction مقاوم للتكرار والتزوير
+      // 3. معالجة الأزرار التفاعلية (تحديد المورد + اعتماد المسودات + تأكيد الأوردرات)
       const cb = update.callback_query;
       if (!cb || !cb.data) {
         res.status(200).send("OK");
         return;
       }
 
-      const parts = cb.data.toString().split(":");
+      const dataStr = cb.data.toString();
+      const parts = dataStr.split(":");
       const action = parts[0] || "";
-      const orderId = (parts[1] || "").trim();
-      const supplierId = (parts[2] || "").trim();
       const senderChatId = (cb.message?.chat?.id ?? cb.from?.id ?? "").toString().trim();
+      const isAdmin = adminChatId !== "" && senderChatId === adminChatId;
 
       let answerText = "طلب غير صالح";
       let shouldRemoveKeyboard = false;
+      let suppressFooterMessage = false;
 
-      if (orderId && senderChatId) {
-        const orderRef = db.collection(ON_DEMAND_COLLECTIONS.orders).doc(orderId);
-
-        const txResult = await db.runTransaction(async (tx) => {
-          const orderSnap = await tx.get(orderRef);
-          if (!orderSnap.exists) {
-            return { message: "الأوردر غير موجود", clearButtons: true };
+      // أزرار الأدمن لإدارة المورد النشط واعتماد المسودات
+      if (
+        action === "od_adm_menu" ||
+        action === "od_adm_clear" ||
+        action === "od_adm_sup" ||
+        action === "od_adm_p"
+      ) {
+        if (!isAdmin) {
+          answerText = "⛔ غير مصرح لك بهذا الإجراء";
+        } else if (action === "od_adm_menu") {
+          const suppliers = await getActiveSuppliersList(db);
+          if (suppliers.length === 0) {
+            answerText = "لا يوجد موردون نشطون حالياً";
+          } else {
+            const kb = buildSuppliersKeyboard(suppliers, "od_adm_sup");
+            kb.inline_keyboard.push([
+              { text: "❌ إلغاء تثبيت المورد", callback_data: "od_adm_clear" },
+            ]);
+            await sendTelegramMessage(
+              senderChatId,
+              "🏪 <b>اختر المورد النشط للصور القادمة:</b>",
+              kb
+            ).catch(() => {});
+            answerText = "تم عرض قائمة الموردين";
+            suppressFooterMessage = true;
           }
-
-          const order = orderSnap.data() || {};
-          const code = order.orderNumber ? `OD-${order.orderNumber}` : orderId.slice(0, 8);
-          const nowTs = admin.firestore.Timestamp.now();
-
-          if (action === "od_sup_ok" || action === "od_sup_no") {
-            if (!supplierId || order.activeSupplierId !== supplierId) {
-              return { message: "هذا الطلب لم يعد مسنداً لهذا المورد", clearButtons: true };
-            }
-
-            const supRef = db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(supplierId);
-            const supSnap = await tx.get(supRef);
-            if (!supSnap.exists) {
-              return { message: "حساب المورد غير موجود", clearButtons: false };
-            }
-
-            const registeredChatId = (supSnap.data()?.telegramChatId || "").toString().trim();
-            if (!registeredChatId || registeredChatId !== senderChatId) {
-              return { message: "⛔ غير مصرح لك بالرد على هذا الطلب", clearButtons: false };
-            }
-
-            // صمام منع تكرار العملية ومضاعفة رصيد المورد (Idempotency Guard)
-            const allowedStatuses = ["pending", "awaitingSupplier", "escalatedToBackup"];
-            if (!allowedStatuses.includes(order.status)) {
-              return {
-                message: `ℹ️ تم تسجيل رد سابق للطلب ${code} بالفعل`,
-                clearButtons: true,
-              };
-            }
-
-            if (action === "od_sup_ok") {
-              const nextStatus = order.assignedRunnerId
-                ? "runnerAssigned"
-                : "supplierConfirmed";
-              const wholesaleAmount = odRoundMoney(order.totalWholesaleCost || 0);
-
-              tx.update(orderRef, {
-                status: nextStatus,
-                slaExpiresAt: null,
-                supplierConfirmedAt: nowTs,
-                updatedAt: nowTs,
-              });
-
-              tx.update(supRef, {
-                totalOrdersConfirmed: admin.firestore.FieldValue.increment(1),
-                pendingBalance: admin.firestore.FieldValue.increment(wholesaleAmount),
-                updatedAt: nowTs,
-              });
-
-              return { message: `✅ تم تأكيد حجز ${code}`, clearButtons: true };
-            } else {
-              tx.update(orderRef, {
-                status: "rescueNeeded",
-                slaExpiresAt: null,
-                updatedAt: nowTs,
-              });
-
-              tx.update(supRef, {
-                totalOrdersRejected: admin.firestore.FieldValue.increment(1),
-                updatedAt: nowTs,
-              });
-
-              return { message: `تم تسجيل اعتذار المورد لـ ${code}`, clearButtons: true };
-            }
+        } else if (action === "od_adm_clear") {
+          await setAdminActiveSupplier(db, null);
+          answerText = "تم إلغاء تثبيت المورد النشط";
+          shouldRemoveKeyboard = true;
+        } else if (action === "od_adm_sup") {
+          const pickedSupId = (parts[1] || "").trim();
+          const suppliers = await getActiveSuppliersList(db);
+          const picked = suppliers.find((s) => s.id === pickedSupId);
+          if (!picked) {
+            answerText = "المورد غير موجود أو موقوف";
+          } else {
+            await setAdminActiveSupplier(db, picked);
+            answerText = `✅ المورد النشط الآن: ${picked.name} — ابعت الصور الآن`;
+            shouldRemoveKeyboard = true;
           }
+        } else if (action === "od_adm_p") {
+          const pendingKey = (parts[1] || "").trim();
+          const pickedSupId = (parts[2] || "").trim();
+          const suppliers = await getActiveSuppliersList(db);
+          const picked = suppliers.find((s) => s.id === pickedSupId);
+          const session = await getAdminBotSession(db);
+          const pendingPhoto = session.pendingPhotos?.[pendingKey];
 
-          if (action === "od_run_pickup") {
-            const runnerId = (order.assignedRunnerId || "").toString().trim();
-            if (!runnerId) {
-              return { message: "لا يوجد مندوب مسند لهذا الطلب", clearButtons: true };
+          if (!picked || !pendingPhoto) {
+            answerText = "انتهت صلاحية الصورة المعلّقة، أعد إرسالها بعد اختيار المورد";
+            shouldRemoveKeyboard = true;
+          } else {
+            await setAdminActiveSupplier(db, picked);
+            await db
+              .collection(ON_DEMAND_COLLECTIONS.settings)
+              .doc(TG_ADMIN_SESSION_DOC)
+              .update({
+                [`pendingPhotos.${pendingKey}`]: admin.firestore.FieldValue.delete(),
+              })
+              .catch(() => {});
+
+            if (cb.message?.chat?.id && cb.message?.message_id) {
+              await clearTelegramInlineKeyboard(cb.message.chat.id, cb.message.message_id);
+            }
+            if (token && cb.id) {
+              await axios
+                .post(
+                  `https://api.telegram.org/bot${token}/answerCallbackQuery`,
+                  {
+                    callback_query_id: cb.id,
+                    text: `⏳ جاري تحليل الصورة للمورد ${picked.name}...`,
+                  },
+                  { timeout: 10000 }
+                )
+                .catch(() => {});
             }
 
-            const runRef = db.collection(ON_DEMAND_COLLECTIONS.runners).doc(runnerId);
-            const runSnap = await tx.get(runRef);
-            if (!runSnap.exists) {
-              return { message: "حساب المندوب غير موجود", clearButtons: false };
-            }
-
-            const registeredChatId = (runSnap.data()?.telegramChatId || "").toString().trim();
-            if (!registeredChatId || registeredChatId !== senderChatId) {
-              return { message: "⛔ غير مصرح لك بتحديث هذا الطلب", clearButtons: false };
-            }
-
-            const allowedPickupStatuses = ["runnerAssigned", "supplierConfirmed"];
-            if (!allowedPickupStatuses.includes(order.status)) {
-              return {
-                message: `ℹ️ تم تسجيل استلام ${code} مسبقاً أو تغيّرت حالته`,
-                clearButtons: true,
-              };
-            }
-
-            tx.update(orderRef, {
-              status: "pickedUpFromSupplier",
-              pickedUpAt: nowTs,
-              updatedAt: nowTs,
+            await processTelegramPhotoForSupplier({
+              db,
+              supplier: picked,
+              fileId: pendingPhoto.fileId,
+              fileUniqueId: pendingPhoto.fileUniqueId,
+              fileSize: Number(pendingPhoto.fileSize || 0),
+              rawCaption: (pendingPhoto.rawCaption || "").toString(),
+              replyChatId: senderChatId,
+              adminChatId,
+              isSentByAdmin: true,
+              autoDetectedSource: false,
             });
-
-            return { message: `📥 تم تسجيل استلام ${code}`, clearButtons: true };
+            res.status(200).send("OK");
+            return;
           }
+        }
+      } else if (action === "od_stg_ok" || action === "od_stg_mrg" || action === "od_stg_no") {
+        if (!isAdmin) {
+          answerText = "⛔ غير مصرح لك بهذا الإجراء";
+        } else {
+          const stagingId = (parts[1] || "").trim();
+          const stgRes = await handleAdminStagingCallback({
+            db,
+            action,
+            stagingId,
+            config,
+          });
+          answerText = stgRes.message;
+          shouldRemoveKeyboard = stgRes.clearButtons;
+        }
+      } else {
+        // أزرار الأوردرات الحالية (تأكيد المورد / اعتذار المورد / استلام المندوب)
+        const orderId = (parts[1] || "").trim();
+        const supplierId = (parts[2] || "").trim();
 
-          return { message: "إجراء غير معروف", clearButtons: false };
-        });
+        if (orderId && senderChatId) {
+          const orderRef = db.collection(ON_DEMAND_COLLECTIONS.orders).doc(orderId);
 
-        answerText = txResult.message;
-        shouldRemoveKeyboard = txResult.clearButtons;
+          const txResult = await db.runTransaction(async (tx) => {
+            const orderSnap = await tx.get(orderRef);
+            if (!orderSnap.exists) {
+              return { message: "الأوردر غير موجود", clearButtons: true };
+            }
+
+            const order = orderSnap.data() || {};
+            const code = order.orderNumber ? `OD-${order.orderNumber}` : orderId.slice(0, 8);
+            const nowTs = admin.firestore.Timestamp.now();
+
+            if (action === "od_sup_ok" || action === "od_sup_no") {
+              if (!supplierId || order.activeSupplierId !== supplierId) {
+                return { message: "هذا الطلب لم يعد مسنداً لهذا المورد", clearButtons: true };
+              }
+
+              const supRef = db.collection(ON_DEMAND_COLLECTIONS.suppliers).doc(supplierId);
+              const supSnap = await tx.get(supRef);
+              if (!supSnap.exists) {
+                return { message: "حساب المورد غير موجود", clearButtons: false };
+              }
+
+              const registeredChatId = (supSnap.data()?.telegramChatId || "").toString().trim();
+              if (!registeredChatId || registeredChatId !== senderChatId) {
+                return { message: "⛔ غير مصرح لك بالرد على هذا الطلب", clearButtons: false };
+              }
+
+              // صمام منع تكرار العملية ومضاعفة رصيد المورد (Idempotency Guard)
+              const allowedStatuses = ["pending", "awaitingSupplier", "escalatedToBackup"];
+              if (!allowedStatuses.includes(order.status)) {
+                return {
+                  message: `ℹ️ تم تسجيل رد سابق للطلب ${code} بالفعل`,
+                  clearButtons: true,
+                };
+              }
+
+              if (action === "od_sup_ok") {
+                const nextStatus = order.assignedRunnerId
+                  ? "runnerAssigned"
+                  : "supplierConfirmed";
+                const wholesaleAmount = odRoundMoney(order.totalWholesaleCost || 0);
+
+                tx.update(orderRef, {
+                  status: nextStatus,
+                  slaExpiresAt: null,
+                  supplierConfirmedAt: nowTs,
+                  updatedAt: nowTs,
+                });
+
+                tx.update(supRef, {
+                  totalOrdersConfirmed: admin.firestore.FieldValue.increment(1),
+                  pendingBalance: admin.firestore.FieldValue.increment(wholesaleAmount),
+                  updatedAt: nowTs,
+                });
+
+                return { message: `✅ تم تأكيد حجز ${code}`, clearButtons: true };
+              } else {
+                tx.update(orderRef, {
+                  status: "rescueNeeded",
+                  slaExpiresAt: null,
+                  updatedAt: nowTs,
+                });
+
+                tx.update(supRef, {
+                  totalOrdersRejected: admin.firestore.FieldValue.increment(1),
+                  updatedAt: nowTs,
+                });
+
+                return { message: `تم تسجيل اعتذار المورد لـ ${code}`, clearButtons: true };
+              }
+            }
+
+            if (action === "od_run_pickup") {
+              const runnerId = (order.assignedRunnerId || "").toString().trim();
+              if (!runnerId) {
+                return { message: "لا يوجد مندوب مسند لهذا الطلب", clearButtons: true };
+              }
+
+              const runRef = db.collection(ON_DEMAND_COLLECTIONS.runners).doc(runnerId);
+              const runSnap = await tx.get(runRef);
+              if (!runSnap.exists) {
+                return { message: "حساب المندوب غير موجود", clearButtons: false };
+              }
+
+              const registeredChatId = (runSnap.data()?.telegramChatId || "").toString().trim();
+              if (!registeredChatId || registeredChatId !== senderChatId) {
+                return { message: "⛔ غير مصرح لك بتحديث هذا الطلب", clearButtons: false };
+              }
+
+              const allowedPickupStatuses = ["runnerAssigned", "supplierConfirmed"];
+              if (!allowedPickupStatuses.includes(order.status)) {
+                return {
+                  message: `ℹ️ تم تسجيل استلام ${code} مسبقاً أو تغيّرت حالته`,
+                  clearButtons: true,
+                };
+              }
+
+              tx.update(orderRef, {
+                status: "pickedUpFromSupplier",
+                pickedUpAt: nowTs,
+                updatedAt: nowTs,
+              });
+
+              return { message: `📥 تم تسجيل استلام ${code}`, clearButtons: true };
+            }
+
+            return { message: "إجراء غير معروف", clearButtons: false };
+          });
+
+          answerText = txResult.message;
+          shouldRemoveKeyboard = txResult.clearButtons;
+        }
       }
 
       if (token && cb.id) {
         await axios
           .post(
             `https://api.telegram.org/bot${token}/answerCallbackQuery`,
-            { callback_query_id: cb.id, text: answerText },
+            { callback_query_id: cb.id, text: answerText.slice(0, 190) },
             { timeout: 10000 }
           )
           .catch(() => {});
@@ -1723,7 +2426,7 @@ exports.onDemandTelegramWebhook = onRequest(
           await clearTelegramInlineKeyboard(cb.message.chat.id, cb.message.message_id);
         }
 
-        if (cb.message?.chat?.id) {
+        if (!suppressFooterMessage && cb.message?.chat?.id) {
           await sendTelegramMessage(
             cb.message.chat.id,
             `✔️ <b>${escapeHtml(answerText)}</b>`
@@ -1942,7 +2645,6 @@ exports.syncOnDemandSupplierSheet = onCall({ timeoutSeconds: 60 }, async (reques
       if (idx >= 0) offers[idx] = newOffer;
       else offers.push(newOffer);
 
-      // إعادة حساب أرخص وأفضل مورد فعلي بدلاً من الكتابة العمياء فوق مورد أرخص
       const bestOffer = pickBestOffer(offers) || newOffer;
       const bestWholesale = Number(bestOffer.wholesalePrice || price);
       const bestIsCurrentSupplier = bestOffer.supplierId === supplierId;
@@ -2120,7 +2822,6 @@ exports.sweepOnDemandSlaAndTtl = onSchedule(
               : it
           );
 
-          // جمع الجملة الإجمالية لكل الأصناف وليس الصنف الأول فقط
           const newTotalWholesale = odRoundMoney(
             updatedItems.reduce(
               (sum, it) =>

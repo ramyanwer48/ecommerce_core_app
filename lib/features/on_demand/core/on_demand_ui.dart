@@ -68,11 +68,11 @@ DateTime? odParseNullableDate(dynamic value) {
 }
 
 // =======================================================
-// 2. شجرة الأقسام الرسمية (مطابقة 100% لـ Cloud Functions)
+// 2. شجرة الأقسام الديناميكية (الافتراضية + المضافة من المستخدم)
 // =======================================================
 
 class OnDemandTaxonomy {
-  static const Map<String, List<String>> categories = {
+  static const Map<String, List<String>> defaultCategories = {
     'Computers & Systems': [
       'Desktops',
       'Laptops',
@@ -135,10 +135,79 @@ class OnDemandTaxonomy {
     'Uncategorized': ['Uncategorized'],
   };
 
+  static final Map<String, List<String>> _customCategories = {};
+
+  /// دمج الأقسام الافتراضية مع الأقسام الرئيسية والفرعية المضافة ديناميكياً
+  static Map<String, List<String>> get categories {
+    final Map<String, List<String>> merged = {};
+    defaultCategories.forEach((key, value) {
+      merged[key] = List<String>.from(value);
+    });
+
+    _customCategories.forEach((key, value) {
+      final cleanMain = key.trim();
+      if (cleanMain.isEmpty) return;
+      final list = merged.putIfAbsent(cleanMain, () => <String>[]);
+      for (final sub in value) {
+        final cleanSub = sub.trim();
+        if (cleanSub.isNotEmpty && !list.contains(cleanSub)) {
+          list.add(cleanSub);
+        }
+      }
+      if (list.isEmpty) {
+        list.add('Uncategorized');
+      }
+    });
+
+    return merged;
+  }
+
   static List<String> get mainCategories => categories.keys.toList();
 
   static List<String> subCategoriesFor(String mainCategory) {
-    return categories[mainCategory] ?? const ['Uncategorized'];
+    final list = categories[mainCategory];
+    if (list == null || list.isEmpty) return const ['Uncategorized'];
+    return list;
+  }
+
+  static Map<String, List<String>> get customCategoriesSnapshot {
+    final Map<String, List<String>> copy = {};
+    _customCategories.forEach((k, v) {
+      copy[k] = List<String>.from(v);
+    });
+    return copy;
+  }
+
+  static void syncCustomCategories(dynamic raw) {
+    _customCategories.clear();
+    if (raw is! Map) return;
+    raw.forEach((key, value) {
+      final cleanMain = key.toString().trim();
+      if (cleanMain.isEmpty) return;
+      final subs = <String>[];
+      if (value is List) {
+        for (final item in value) {
+          final s = (item ?? '').toString().trim();
+          if (s.isNotEmpty && !subs.contains(s)) {
+            subs.add(s);
+          }
+        }
+      }
+      _customCategories[cleanMain] = subs;
+    });
+  }
+
+  static void registerCustomCategory({
+    required String mainCategory,
+    String? subCategory,
+  }) {
+    final cleanMain = mainCategory.trim();
+    if (cleanMain.isEmpty) return;
+    final list = _customCategories.putIfAbsent(cleanMain, () => <String>[]);
+    final cleanSub = (subCategory ?? '').trim();
+    if (cleanSub.isNotEmpty && !list.contains(cleanSub)) {
+      list.add(cleanSub);
+    }
   }
 }
 
@@ -641,105 +710,116 @@ class OnDemandUI {
     );
   }
 
-  /// نافذة اختيار موحدة (تستبدل جميع القوائم المنسدلة Dropdowns)
+  /// نافذة اختيار موحدة (تستبدل جميع القوائم المنسدلة Dropdowns وتدعم زر إضافة علوي)
   static Future<T?> showOptionPickerModal<T>({
     required BuildContext context,
     required String title,
     required List<OnDemandPickerOption<T>> options,
     T? selectedValue,
     bool isLight = false,
+    Widget? topAction,
   }) {
     return showDarkModal<T>(
       context: context,
       title: title,
-      maxHeightFactor: 0.72,
+      maxHeightFactor: 0.76,
       isLight: isLight,
       builder: (sheetContext) {
         return Column(
           mainAxisSize: MainAxisSize.min,
-          children: options.map((opt) {
-            final bool isSelected = opt.value == selectedValue;
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: InkWell(
-                onTap: () => Navigator.of(sheetContext).pop(opt.value),
-                borderRadius: BorderRadius.circular(14),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isLight
-                        ? (isSelected
-                        ? brandOrange.withValues(alpha: 0.12)
-                        : lightCard)
-                        : (isSelected
-                        ? brandOrange.withValues(alpha: 0.14)
-                        : cardPetrol),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: isSelected
-                          ? brandOrange
-                          : (isLight ? lightBorder : borderPetrol),
-                      width: isSelected ? 1.6 : 1,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (topAction != null) ...[
+              topAction,
+              const SizedBox(height: 12),
+            ],
+            ...options.map((opt) {
+              final bool isSelected = opt.value == selectedValue;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: InkWell(
+                  onTap: () => Navigator.of(sheetContext).pop(opt.value),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
                     ),
-                  ),
-                  child: Row(
-                    children: [
-                      if (opt.icon != null) ...[
-                        Icon(
-                          opt.icon,
-                          color: isSelected
-                              ? brandOrange
-                              : (isLight ? brandNavy : Colors.white70),
-                          size: 20,
-                        ),
-                        const SizedBox(width: 12),
-                      ],
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              opt.label,
-                              style: TextStyle(
-                                fontFamily: fontFamily,
-                                color: isLight
-                                    ? brandNavy
-                                    : (isSelected ? brandOrange : Colors.white),
-                                fontSize: 14,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            if (opt.subtitle != null &&
-                                opt.subtitle!.isNotEmpty) ...[
-                              const SizedBox(height: 2),
+                    decoration: BoxDecoration(
+                      color: isLight
+                          ? (isSelected
+                          ? brandOrange.withValues(alpha: 0.12)
+                          : lightCard)
+                          : (isSelected
+                          ? brandOrange.withValues(alpha: 0.14)
+                          : cardPetrol),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: isSelected
+                            ? brandOrange
+                            : (isLight ? lightBorder : borderPetrol),
+                        width: isSelected ? 1.6 : 1,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        if (opt.icon != null) ...[
+                          Icon(
+                            opt.icon,
+                            color: isSelected
+                                ? brandOrange
+                                : (isLight ? brandNavy : Colors.white70),
+                            size: 20,
+                          ),
+                          const SizedBox(width: 12),
+                        ],
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                               Text(
-                                opt.subtitle!,
+                                opt.label,
                                 style: TextStyle(
                                   fontFamily: fontFamily,
-                                  color:
-                                  isLight ? lightMutedText : Colors.white60,
-                                  fontSize: 11,
+                                  color: isLight
+                                      ? brandNavy
+                                      : (isSelected
+                                      ? brandOrange
+                                      : Colors.white),
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
                                 ),
                               ),
+                              if (opt.subtitle != null &&
+                                  opt.subtitle!.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  opt.subtitle!,
+                                  style: TextStyle(
+                                    fontFamily: fontFamily,
+                                    color: isLight
+                                        ? lightMutedText
+                                        : Colors.white60,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
-                      ),
-                      if (isSelected)
-                        const Icon(
-                          Icons.check_circle_rounded,
-                          color: brandOrange,
-                          size: 22,
-                        ),
-                    ],
+                        if (isSelected)
+                          const Icon(
+                            Icons.check_circle_rounded,
+                            color: brandOrange,
+                            size: 22,
+                          ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            );
-          }).toList(),
+              );
+            }),
+          ],
         );
       },
     );
@@ -753,6 +833,7 @@ class OnDemandUI {
     bool isError = false,
     IconData? iconOverride,
   }) async {
+    if (!context.mounted) return;
     final bool isArabic = context.isArabicRead;
     final hasMessage = message != null && message.trim().isNotEmpty;
 
@@ -761,6 +842,7 @@ class OnDemandUI {
 
     await showDialog<void>(
       context: context,
+      useRootNavigator: false,
       barrierDismissible: false,
       barrierColor: Colors.black.withValues(alpha: 0.65),
       builder: (dialogContext) {

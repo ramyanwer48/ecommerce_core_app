@@ -58,7 +58,11 @@ class OnDemandCoreRepo {
       if (!snap.exists || snap.data() == null) {
         return OnDemandConfigModel.defaults();
       }
-      return OnDemandConfigModel.fromJson(snap.data()!);
+      final data = snap.data()!;
+      if (data.containsKey('customCategories')) {
+        OnDemandTaxonomy.syncCustomCategories(data['customCategories']);
+      }
+      return OnDemandConfigModel.fromJson(data);
     });
   }
 
@@ -85,7 +89,11 @@ class OnDemandCoreRepo {
     if (!snap.exists || snap.data() == null) {
       return OnDemandConfigModel.defaults();
     }
-    return OnDemandConfigModel.fromJson(snap.data()!);
+    final data = snap.data()!;
+    if (data.containsKey('customCategories')) {
+      OnDemandTaxonomy.syncCustomCategories(data['customCategories']);
+    }
+    return OnDemandConfigModel.fromJson(data);
   }
 
   /// حفظ الإعدادات الكاملة + نسخ الإعدادات العامة للواجهة في WriteBatch واحد
@@ -95,6 +103,31 @@ class OnDemandCoreRepo {
     batch.set(_configRef, updated.toJson(), SetOptions(merge: true));
     batch.set(_publicConfigRef, updated.toPublicJson(), SetOptions(merge: true));
     await batch.commit();
+  }
+
+  /// إضافة قسم رئيسي أو فرعي ديناميكياً وحفظه في Firestore ليظهر في كل الشاشات
+  Future<void> addCustomCategory({
+    required String mainCategory,
+    String? subCategory,
+  }) async {
+    final cleanMain = mainCategory.trim();
+    if (cleanMain.isEmpty) {
+      throw Exception('برجاء إدخال اسم القسم الرئيسي');
+    }
+    final cleanSub = (subCategory ?? '').trim();
+
+    OnDemandTaxonomy.registerCustomCategory(
+      mainCategory: cleanMain,
+      subCategory: cleanSub.isNotEmpty ? cleanSub : null,
+    );
+
+    await _configRef.set(
+      {
+        'customCategories': OnDemandTaxonomy.customCategoriesSnapshot,
+        'updatedAt': Timestamp.fromDate(DateTime.now()),
+      },
+      SetOptions(merge: true),
+    );
   }
 
   // =======================================================
@@ -509,7 +542,7 @@ class OnDemandCoreRepo {
   }
 
   // =======================================================
-  // 4. إدارة منتجات الموردين المتعددين + الأمانة + TTL + 80/20
+  // 4. إدارة منتجات الموردين المتعددين + الأمانة + TTL + 80/20 + الأرشيف والحذف
   // =======================================================
 
   Stream<List<OnDemandProductModel>> watchProducts({
@@ -522,6 +555,21 @@ class OnDemandCoreRepo {
       final list = snap.docs
           .map((d) => OnDemandProductModel.fromJson(d.data(), d.id))
           .where((p) => includeArchived || !p.isArchived)
+          .toList();
+      list.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      return list;
+    });
+  }
+
+  /// الاستماع اللحظي للمنتجات المؤرشفة فقط (لاستعادتها أو حذفها من داخل التطبيق)
+  Stream<List<OnDemandProductModel>> watchArchivedProducts() {
+    return _firestore
+        .collection(OnDemandCollections.products)
+        .where('isArchived', isEqualTo: true)
+        .snapshots()
+        .map((snap) {
+      final list = snap.docs
+          .map((d) => OnDemandProductModel.fromJson(d.data(), d.id))
           .toList();
       list.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
       return list;
@@ -730,6 +778,28 @@ class OnDemandCoreRepo {
     });
   }
 
+  Future<void> batchToggleProductFreeze(
+      List<String> productIds,
+      bool isFrozen,
+      ) async {
+    final ids = productIds.where((id) => id.trim().isNotEmpty).toSet().toList();
+    if (ids.isEmpty) return;
+    final nowTs = Timestamp.fromDate(DateTime.now());
+    final col = _firestore.collection(OnDemandCollections.products);
+
+    for (int i = 0; i < ids.length; i += 400) {
+      final chunk = ids.sublist(i, (i + 400).clamp(0, ids.length));
+      final batch = _firestore.batch();
+      for (final id in chunk) {
+        batch.update(col.doc(id), {
+          'isFrozen': isFrozen,
+          'updatedAt': nowTs,
+        });
+      }
+      await batch.commit();
+    }
+  }
+
   Future<void> archiveProduct(String productId) async {
     await _firestore
         .collection(OnDemandCollections.products)
@@ -739,6 +809,85 @@ class OnDemandCoreRepo {
       'isArchived': true,
       'updatedAt': Timestamp.fromDate(DateTime.now()),
     });
+  }
+
+  Future<void> batchArchiveProducts(List<String> productIds) async {
+    final ids = productIds.where((id) => id.trim().isNotEmpty).toSet().toList();
+    if (ids.isEmpty) return;
+    final nowTs = Timestamp.fromDate(DateTime.now());
+    final col = _firestore.collection(OnDemandCollections.products);
+
+    for (int i = 0; i < ids.length; i += 400) {
+      final chunk = ids.sublist(i, (i + 400).clamp(0, ids.length));
+      final batch = _firestore.batch();
+      for (final id in chunk) {
+        batch.update(col.doc(id), {
+          'isActive': false,
+          'isArchived': true,
+          'updatedAt': nowTs,
+        });
+      }
+      await batch.commit();
+    }
+  }
+
+  /// استعادة منتج مؤرشف وتنشيطه مجدداً
+  Future<void> restoreProduct(String productId) async {
+    await _firestore
+        .collection(OnDemandCollections.products)
+        .doc(productId)
+        .update({
+      'isActive': true,
+      'isArchived': false,
+      'isFrozen': false,
+      'updatedAt': Timestamp.fromDate(DateTime.now()),
+    });
+  }
+
+  Future<void> batchRestoreProducts(List<String> productIds) async {
+    final ids = productIds.where((id) => id.trim().isNotEmpty).toSet().toList();
+    if (ids.isEmpty) return;
+    final nowTs = Timestamp.fromDate(DateTime.now());
+    final col = _firestore.collection(OnDemandCollections.products);
+
+    for (int i = 0; i < ids.length; i += 400) {
+      final chunk = ids.sublist(i, (i + 400).clamp(0, ids.length));
+      final batch = _firestore.batch();
+      for (final id in chunk) {
+        batch.update(col.doc(id), {
+          'isActive': true,
+          'isArchived': false,
+          'isFrozen': false,
+          'updatedAt': nowTs,
+        });
+      }
+      await batch.commit();
+    }
+  }
+
+  /// حذف منتج نهائياً من كتالوج التوريد أو الأرشيف
+  Future<void> deleteProduct(String productId) async {
+    if (productId.trim().isEmpty) return;
+    await _firestore
+        .collection(OnDemandCollections.products)
+        .doc(productId)
+        .delete();
+  }
+
+  /// حذف مجموعة منتجات نهائياً بضغطة واحدة
+  Future<void> batchDeleteProducts(List<String> productIds) async {
+    final ids = productIds.where((id) => id.trim().isNotEmpty).toSet().toList();
+    if (ids.isEmpty) return;
+    final col = _firestore.collection(OnDemandCollections.products);
+
+    for (int i = 0; i < ids.length; i += 400) {
+      final chunk = ids.sublist(i, (i + 400).clamp(0, ids.length));
+      final batch = _firestore.batch();
+      for (final id in chunk) {
+        batch.delete(col.doc(id));
+      }
+      await batch.commit();
+    }
   }
 
   /// فحص الصلاحية المتدرجة حسب القسم (Tiered TTL Sweep)
@@ -811,12 +960,14 @@ class OnDemandCoreRepo {
     final now = DateTime.now();
     return snap.docs
         .map((d) => OnDemandProductModel.fromJson(d.data(), d.id))
-        .where((p) => p.supplierOffers.any(
-          (o) => o.needsConsignmentReview(
-        effectiveConfig.consignmentAlertDays,
-        now: now,
+        .where(
+          (p) => p.supplierOffers.any(
+            (o) => o.needsConsignmentReview(
+          effectiveConfig.consignmentAlertDays,
+          now: now,
+        ),
       ),
-    ))
+    )
         .toList();
   }
 

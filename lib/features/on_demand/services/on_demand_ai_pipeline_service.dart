@@ -26,6 +26,33 @@ class GoogleImageCandidate {
   });
 }
 
+/// نتيجة التحليل المباشر لصور منتج داخل نافذة إضافة/تعديل منتج جديد
+class DirectProductPhotoExtractionResult {
+  final String selectedName;
+  final List<String> nameSuggestions;
+  final String brand;
+  final String modelNumber;
+  final String mainCategory;
+  final String subCategory;
+  final double extractedWholesalePrice;
+  final String generatedDescription;
+  final List<String> uploadedImageUrls;
+  final List<GoogleImageCandidate> googleImageCandidates;
+
+  const DirectProductPhotoExtractionResult({
+    required this.selectedName,
+    required this.nameSuggestions,
+    required this.brand,
+    required this.modelNumber,
+    required this.mainCategory,
+    required this.subCategory,
+    required this.extractedWholesalePrice,
+    required this.generatedDescription,
+    required this.uploadedImageUrls,
+    required this.googleImageCandidates,
+  });
+}
+
 /// سجل تفصيلي لصورة تم تخطّيها كمكررة في تقرير الدفعة
 class SkippedDuplicateEntry extends Equatable {
   final String localFilePath;
@@ -88,9 +115,8 @@ class CatalogBatchSummary extends Equatable {
   int get skippedDuplicatesCount => skippedDuplicates.length;
 
   CatalogBatchSummary withoutSkippedFile(String filePath) {
-    final remaining = skippedDuplicates
-        .where((e) => e.localFilePath != filePath)
-        .toList();
+    final remaining =
+    skippedDuplicates.where((e) => e.localFilePath != filePath).toList();
     return CatalogBatchSummary(
       batchId: batchId,
       supplierId: supplierId,
@@ -291,7 +317,6 @@ class OnDemandAiPipelineService {
     final List<OnDemandStagingItemModel> createdItems = [];
     final List<SkippedDuplicateEntry> skippedDuplicates = [];
 
-    // جلب العناصر المعلّقة حالياً لنفس المورد لفحص التكرار الحرفي والبصري وبالموديل
     final pendingSnap = await _firestore
         .collection(OnDemandCollections.staging)
         .where('status', isEqualTo: StagingStatus.pending.name)
@@ -340,7 +365,6 @@ class OnDemandAiPipelineService {
           continue;
         }
 
-        // 1. ضغط الصورة وحساب بصمتها البصرية (dHash) داخل Isolate
         Uint8List compressedBytes;
         String visualHash = '';
         try {
@@ -361,7 +385,6 @@ class OnDemandAiPipelineService {
           compressedBytes,
         );
 
-        // 2. فحص التكرار (الحرفي + البصري) مع تسجيل تفاصيل المطابقة للتقرير
         if (!skipDuplicateCheck) {
           _VisualReference? matchedRef;
           String dupReason = '';
@@ -414,7 +437,6 @@ class OnDemandAiPipelineService {
         );
         activeVisualRefs.add(currentRef);
 
-        // 3. رفع صورة المورد المضغوطة إلى فولدر المسودات المؤقت
         final storageRef = _storage.ref().child(
           'on_demand_staging/${supplier.id}/${batchId}_$i.jpg',
         );
@@ -429,7 +451,6 @@ class OnDemandAiPipelineService {
           await Future.delayed(const Duration(milliseconds: 280));
         }
 
-        // 4. تحليل الصورة بالـ Vision AI عبر Cloud Function
         final base64Img = base64Encode(compressedBytes);
         OnDemandJsonMap aiData = {};
         bool aiFailed = false;
@@ -542,7 +563,6 @@ class OnDemandAiPipelineService {
     int uploadFailedCount = 0;
     String? firstUploadError;
 
-    // 1. ضغط ورفع كل زوايا المنتج مع تخطّي التكرار العرضي لنفس الصورة داخل الاختيار
     for (int i = 0; i < imageFiles.length; i++) {
       onProgress?.call(i + 1, imageFiles.length);
 
@@ -657,7 +677,6 @@ class OnDemandAiPipelineService {
       );
     }
 
-    // 2. إرسال جميع الزوايا معاً في طلب Gemini Vision واحد لدمج الموديل والمواصفات والسعر
     OnDemandJsonMap aiData = {};
     bool aiFailed = false;
     String aiErrorMessage = '';
@@ -681,7 +700,6 @@ class OnDemandAiPipelineService {
           e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
     }
 
-    // فحص الموديلات المعلّقة حالياً لنفس المورد
     final pendingSnap = await _firestore
         .collection(OnDemandCollections.staging)
         .where('status', isEqualTo: StagingStatus.pending.name)
@@ -724,6 +742,144 @@ class OnDemandAiPipelineService {
       aiFailedCount: aiFailed ? 1 : 0,
       uploadFailedCount: uploadFailedCount,
       firstUploadError: firstUploadError,
+    );
+  }
+
+  // =======================================================
+  // 2C. التحليل المباشر من صورة داخل نافذة «منتج توريد جديد»
+  // (استخراج الاسم + الماركة + الموديل + القسم + الجملة + الوصف + صور جوجل)
+  // =======================================================
+
+  Future<DirectProductPhotoExtractionResult> analyzeProductImagesForForm({
+    required List<File> imageFiles,
+    String supplierName = '',
+    bool generateDescription = true,
+    bool fetchGoogleImages = true,
+  }) async {
+    if (imageFiles.isEmpty) {
+      throw Exception('برجاء اختيار صورة واحدة على الأقل للتحليل');
+    }
+
+    final limitedFiles = imageFiles.take(6).toList();
+    final List<String> base64Images = [];
+    final List<String> uploadedUrls = [];
+    final int batchTs = DateTime.now().millisecondsSinceEpoch;
+
+    for (int i = 0; i < limitedFiles.length; i++) {
+      final rawBytes = await limitedFiles[i].readAsBytes();
+      if (rawBytes.isEmpty) continue;
+
+      Uint8List compressedBytes;
+      try {
+        compressedBytes = await GoogleImageService.compressToJpegBytes(
+          rawBytes,
+          maxDimension: 1200,
+          quality: 80,
+          maxOutputBytes: 2 * 1024 * 1024,
+        );
+      } catch (_) {
+        compressedBytes = rawBytes;
+      }
+
+      base64Images.add(base64Encode(compressedBytes));
+
+      try {
+        final ref = _storage.ref().child(
+          'on_demand_staging/direct_form/${batchTs}_$i.jpg',
+        );
+        await ref.putData(
+          compressedBytes,
+          SettableMetadata(contentType: 'image/jpeg'),
+        );
+        final url = await ref.getDownloadURL();
+        uploadedUrls.add(url);
+      } catch (_) {
+        // نكمل التحليل حتى لو تعذر رفع صورة معينة
+      }
+    }
+
+    if (base64Images.isEmpty) {
+      throw Exception('الصورة المختارة فارغة أو غير صالحة');
+    }
+
+    final callable = _functions.httpsCallable('analyzeOnDemandCatalogImage');
+    final res = await callable.call({
+      if (base64Images.length > 1) 'imagesBase64': base64Images,
+      if (base64Images.length == 1) 'imageBase64': base64Images.first,
+      'rawCaption': '',
+      'supplierName': supplierName.trim(),
+    });
+
+    if (res.data is! Map) {
+      throw Exception('استجابة غير متوقعة من خادم الذكاء الاصطناعي');
+    }
+
+    final aiData = OnDemandJsonMap.from(res.data as Map);
+    final suggestions = odParseStringList(aiData['nameSuggestions']);
+    final String selectedName = suggestions.isNotEmpty
+        ? suggestions.first
+        : (aiData['nameAr'] ?? aiData['nameEn'] ?? '').toString().trim();
+    final String brand = (aiData['brand'] ?? '').toString().trim();
+    final String modelNumber = (aiData['modelNumber'] ?? '').toString().trim();
+    final String mainCategory =
+    (aiData['mainCategory'] ?? 'Uncategorized').toString().trim();
+    final String subCategory =
+    (aiData['subCategory'] ?? 'Uncategorized').toString().trim();
+    final double extractedWholesale =
+    odParseDouble(aiData['extractedWholesalePrice']);
+
+    // تجهيز جملة بحث دقيقة لتوليد الوصف وجلب صور جوجل بالتوازي
+    final queryParts = <String>[
+      if (selectedName.isNotEmpty) selectedName,
+      if (brand.isNotEmpty &&
+          !selectedName.toLowerCase().contains(brand.toLowerCase()))
+        brand,
+      if (modelNumber.isNotEmpty &&
+          !selectedName.toLowerCase().contains(modelNumber.toLowerCase()))
+        modelNumber,
+    ];
+    final String searchQuery = queryParts.join(' ').trim();
+
+    String generatedDesc = '';
+    List<GoogleImageCandidate> googleImages = const [];
+
+    if (searchQuery.isNotEmpty) {
+      final futures = <Future<void>>[];
+
+      if (generateDescription) {
+        futures.add(
+          generateDescriptionViaExistingFunction(searchQuery)
+              .then((val) => generatedDesc = val)
+              .catchError((_) => ''),
+        );
+      }
+
+      if (fetchGoogleImages) {
+        futures.add(
+          searchGoogleImagesViaExistingFunction(searchQuery)
+              .then((val) => googleImages = val)
+              .catchError((_) => const <GoogleImageCandidate>[]),
+        );
+      }
+
+      if (futures.isNotEmpty) {
+        await Future.wait(futures);
+      }
+    }
+
+    return DirectProductPhotoExtractionResult(
+      selectedName: selectedName,
+      nameSuggestions: suggestions.isNotEmpty
+          ? suggestions
+          : (selectedName.isNotEmpty ? [selectedName] : const []),
+      brand: brand,
+      modelNumber: modelNumber,
+      mainCategory: mainCategory.isNotEmpty ? mainCategory : 'Uncategorized',
+      subCategory: subCategory.isNotEmpty ? subCategory : 'Uncategorized',
+      extractedWholesalePrice: extractedWholesale,
+      generatedDescription: generatedDesc,
+      uploadedImageUrls: uploadedUrls,
+      googleImageCandidates: googleImages,
     );
   }
 
@@ -871,11 +1027,9 @@ class OnDemandAiPipelineService {
     required OnDemandConfigModel config,
     bool reanalyzeWithAi = false,
   }) async {
-    final others =
-    secondaryItems.where((i) => i.id != primaryItem.id).toList();
+    final others = secondaryItems.where((i) => i.id != primaryItem.id).toList();
     if (others.isEmpty) return primaryItem;
 
-    // 1. تجميع جميع صور المورد والصور النظيفة بدون تكرار
     final List<String> allSources = [...primaryItem.allSourceImages];
     final Set<String> sourceSet = allSources.toSet();
     final List<String> allClean = [...primaryItem.cleanImages];
