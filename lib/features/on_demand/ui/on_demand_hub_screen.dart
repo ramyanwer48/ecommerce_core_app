@@ -8,7 +8,6 @@ import 'package:ecommerce_core_app/features/on_demand/logic/on_demand_state.dart
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_orders_screen.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_products_screen.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_runners_screen.dart';
-import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_settings_screen.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_staging_inbox_screen.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_suppliers_screen.dart';
 
@@ -136,36 +135,6 @@ class _OnDemandHubViewState extends State<_OnDemandHubView> {
                 'إدارة التوريد عند الطلب (On-Demand)',
                 'On-Demand Operations Hub',
               ),
-              extraActions: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: InkWell(
-                    onTap: () => OnDemandUI.pushSlideUp(
-                      context,
-                      BlocProvider.value(
-                        value: cubit,
-                        child: const OnDemandSettingsScreen(),
-                      ),
-                    ),
-                    borderRadius: BorderRadius.circular(10),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      decoration: BoxDecoration(
-                        color: OnDemandUI.cardPetrol,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: OnDemandUI.brandOrange.withValues(alpha: 0.6),
-                        ),
-                      ),
-                      child: const Icon(
-                        Icons.settings_rounded,
-                        color: OnDemandUI.brandOrange,
-                        size: 20,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
             ),
             body: state.isInitialLoading &&
                 state.orders.isEmpty &&
@@ -219,43 +188,8 @@ class _OnDemandHubViewState extends State<_OnDemandHubView> {
 
                   // 4. ملخص أرصدة الموردين والمناديب
                   _buildFinancialBalancesCard(context, state),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
 
-                  SizedBox(
-                    height: 48,
-                    child: OutlinedButton.icon(
-                      onPressed: () => OnDemandUI.pushSlideUp(
-                        context,
-                        BlocProvider.value(
-                          value: cubit,
-                          child: const OnDemandSettingsScreen(),
-                        ),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: OnDemandUI.brandOrange,
-                        side: BorderSide(
-                          color: OnDemandUI.brandOrange
-                              .withValues(alpha: 0.7),
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                      icon: const Icon(Icons.tune_rounded),
-                      label: Text(
-                        context.tr(
-                          'إعدادات التسعير والـ TTL والبوتات (صفر ثوابت)',
-                          'Pricing, TTL & Bot Settings',
-                        ),
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
                   Text(
                     context.tr(
                       'المبيعات المُسلمة: ${OnDemandUI.formatMoney(context, p.totalSales)} • الجملة: ${OnDemandUI.formatMoney(context, p.totalWholesaleCost)} • مصاريف: ${OnDemandUI.formatMoney(context, odRoundMoney(p.totalRunnerExpenses + p.totalShippingExpenses + p.totalOtherExpenses))}',

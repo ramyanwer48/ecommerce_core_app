@@ -2,6 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:ecommerce_core_app/core/localization/locale_cubit.dart';
+import 'package:ecommerce_core_app/features/admin/ui/admin_dashboard_screen.dart';
+import 'package:ecommerce_core_app/features/admin/ui/app_update_admin_screen.dart';
+import 'package:ecommerce_core_app/features/admin/ui/widgets/naaseh_control_sheet.dart';
+import 'package:ecommerce_core_app/features/admin/ui/widgets/selective_firebase_reset_sheet.dart';
 import 'package:ecommerce_core_app/features/on_demand/core/on_demand_ui.dart';
 import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_config_model.dart';
 import 'package:ecommerce_core_app/features/on_demand/logic/on_demand_cubit.dart';
@@ -17,1153 +21,1154 @@ class OnDemandSettingsScreen extends StatefulWidget {
 }
 
 class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
-  final _slaController = TextEditingController();
-  final _defaultTtlController = TextEditingController();
-  final _sanityPercentController = TextEditingController();
-  final _aiConfidenceController = TextEditingController();
-  final _marginGuardrailController = TextEditingController();
-  final _runnerFeeController = TextEditingController();
-  final _consignmentAlertController = TextEditingController();
-  final _gradBuyersController = TextEditingController();
-  final _gradSoldController = TextEditingController();
-  final _gradReturnRateController = TextEditingController();
-  final _botUsernameController = TextEditingController();
-  final _adminChatIdController = TextEditingController();
-  final _magicLinkUrlController = TextEditingController();
-  final _simulatorWholesaleController = TextEditingController(text: '1000');
+final _slaController = TextEditingController();
+final _defaultTtlController = TextEditingController();
+final _sanityPercentController = TextEditingController();
+final _aiConfidenceController = TextEditingController();
+final _marginGuardrailController = TextEditingController();
+final _runnerFeeController = TextEditingController();
+final _consignmentAlertController = TextEditingController();
+final _gradBuyersController = TextEditingController();
+final _gradSoldController = TextEditingController();
+final _gradReturnRateController = TextEditingController();
+final _botUsernameController = TextEditingController();
+final _adminChatIdController = TextEditingController();
+final _magicLinkUrlController = TextEditingController();
+final _simulatorWholesaleController = TextEditingController(text: '1000');
 
-  // متحكمات الظهور والشارات (العربي أساسي والإنجليزي اختياري)
-  final _orderLimitController = TextEditingController();
-  final _ownedBadgeArController = TextEditingController();
-  final _ownedBadgeEnController = TextEditingController();
-  final _consignBadgeArController = TextEditingController();
-  final _consignBadgeEnController = TextEditingController();
-  final _onDemandBadgeArController = TextEditingController();
-  final _onDemandBadgeEnController = TextEditingController();
+// متحكمات الظهور والشارات (العربي أساسي والإنجليزي اختياري)
+final _orderLimitController = TextEditingController();
+final _ownedBadgeArController = TextEditingController();
+final _ownedBadgeEnController = TextEditingController();
+final _consignBadgeArController = TextEditingController();
+final _consignBadgeEnController = TextEditingController();
+final _onDemandBadgeArController = TextEditingController();
+final _onDemandBadgeEnController = TextEditingController();
 
-  // متحكمات الدفعات والعربون والسلة المختلطة
-  final _urgentThresholdController = TextEditingController();
-  final _depositThresholdController = TextEditingController();
-  final _depositValueController = TextEditingController();
-  final _extraSplitShipFeeController = TextEditingController();
+// متحكمات الدفعات والعربون والسلة المختلطة
+final _urgentThresholdController = TextEditingController();
+final _depositThresholdController = TextEditingController();
+final _depositValueController = TextEditingController();
+final _extraSplitShipFeeController = TextEditingController();
 
-  // نصوص المصداقية وقوالب الرسائل (تُعدّل عبر Modals منظمة)
-  late String _productTrustNoteAr;
-  late String _productTrustNoteEn;
-  late String _howWeWorkPolicyAr;
-  late String _howWeWorkPolicyEn;
-  late String _batchOrderPendingNoteAr;
-  late String _batchOrderPendingNoteEn;
-  late String _depositTransferInstructionsAr;
-  late String _whatsappCustomerConfirmTemplateAr;
-  late String _whatsappSupplierBatchTemplateAr;
+// نصوص المصداقية وقوالب الرسائل (تُعدّل عبر Modals منظمة)
+late String _productTrustNoteAr;
+late String _productTrustNoteEn;
+late String _howWeWorkPolicyAr;
+late String _howWeWorkPolicyEn;
+late String _batchOrderPendingNoteAr;
+late String _batchOrderPendingNoteEn;
+late String _depositTransferInstructionsAr;
+late String _whatsappCustomerConfirmTemplateAr;
+late String _whatsappSupplierBatchTemplateAr;
 
-  late bool _isModuleEnabled;
-  late bool _autoApplySafePriceUpdates;
-  late bool _autoFreezeDisappearedItems;
-  late bool _whatsappFallbackEnabled;
-  late bool _showOnDemandInHome;
-  late bool _mergeOnDemandCategoriesInHome;
-  late bool _showOnDemandBadgeOnHomeCard;
-  late String _ownedStockBadgeColorHex;
-  late String _consignmentBadgeColorHex;
-  late String _onDemandBadgeColorHex;
+late bool _isModuleEnabled;
+late bool _autoApplySafePriceUpdates;
+late bool _autoFreezeDisappearedItems;
+late bool _whatsappFallbackEnabled;
+late bool _showOnDemandInHome;
+late bool _mergeOnDemandCategoriesInHome;
+late bool _showOnDemandBadgeOnHomeCard;
+late String _ownedStockBadgeColorHex;
+late String _consignmentBadgeColorHex;
+late String _onDemandBadgeColorHex;
 
-  late bool _enableSupplierBatching;
-  late List<String> _defaultBatchSlots;
-  late bool _enableSmartDeposit;
-  late String _depositType; // 'percent' | 'fixed' | 'shipping'
-  late bool _enablePaymobCheckout;
-  late bool _defaultCombineMixedCartShipment;
-  late bool _allowSplitShipmentChoice;
+late bool _enableSupplierBatching;
+late List<String> _defaultBatchSlots;
+late bool _enableSmartDeposit;
+late String _depositType; // 'percent' | 'fixed' | 'shipping'
+late bool _enablePaymobCheckout;
+late bool _defaultCombineMixedCartShipment;
+late bool _allowSplitShipmentChoice;
 
-  bool _showOptionalEnglishFields = false;
+bool _showOptionalEnglishFields = false;
 
-  late List<PricingTierModel> _pricingTiers;
-  late _TtlMap _categoryTtlHours;
-  late DateTime _lastUpdatedAt;
+late List<PricingTierModel> _pricingTiers;
+late _TtlMap _categoryTtlHours;
+late DateTime _lastUpdatedAt;
 
-  int _lastHandledNonce = -1;
+int _lastHandledNonce = -1;
 
-  static final TextInputFormatter _decimalFormatter =
-  FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'));
+static final TextInputFormatter _decimalFormatter =
+FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'));
 
-  static const List<String> _badgePresetHexes = [
-    '#15803D', // أخضر
-    '#0B1E3F', // كحلي
-    '#FF9F0A', // برتقالي
-    '#0284C7', // أزرق
-    '#B91C1C', // أحمر
-    '#7C3AED', // بنفسجي
-  ];
+static const List<String> _badgePresetHexes = [
+'#15803D', // أخضر
+'#0B1E3F', // كحلي
+'#FF9F0A', // برتقالي
+'#0284C7', // أزرق
+'#B91C1C', // أحمر
+'#7C3AED', // بنفسجي
+];
 
-  @override
-  void initState() {
-    super.initState();
-    final config = context.read<OnDemandCubit>().state.config;
-    _lastHandledNonce = context.read<OnDemandCubit>().state.feedbackNonce;
-    _populateFromConfig(config);
-  }
+@override
+void initState() {
+super.initState();
+final config = context.read<OnDemandCubit>().state.config;
+_lastHandledNonce = context.read<OnDemandCubit>().state.feedbackNonce;
+_populateFromConfig(config);
+}
 
-  void _populateFromConfig(OnDemandConfigModel config) {
-    _isModuleEnabled = config.isModuleEnabled;
-    _autoApplySafePriceUpdates = config.autoApplySafePriceUpdates;
-    _autoFreezeDisappearedItems = config.autoFreezeDisappearedItems;
-    _whatsappFallbackEnabled = config.whatsappFallbackEnabled;
-    _showOnDemandInHome = config.showOnDemandInHome;
-    _mergeOnDemandCategoriesInHome = config.mergeOnDemandCategoriesInHome;
-    _showOnDemandBadgeOnHomeCard = config.showOnDemandBadgeOnHomeCard;
-    _ownedStockBadgeColorHex = config.ownedStockBadgeColorHex;
-    _consignmentBadgeColorHex = config.consignmentBadgeColorHex;
-    _onDemandBadgeColorHex = config.onDemandBadgeColorHex;
+void _populateFromConfig(OnDemandConfigModel config) {
+_isModuleEnabled = config.isModuleEnabled;
+_autoApplySafePriceUpdates = config.autoApplySafePriceUpdates;
+_autoFreezeDisappearedItems = config.autoFreezeDisappearedItems;
+_whatsappFallbackEnabled = config.whatsappFallbackEnabled;
+_showOnDemandInHome = config.showOnDemandInHome;
+_mergeOnDemandCategoriesInHome = config.mergeOnDemandCategoriesInHome;
+_showOnDemandBadgeOnHomeCard = config.showOnDemandBadgeOnHomeCard;
+_ownedStockBadgeColorHex = config.ownedStockBadgeColorHex;
+_consignmentBadgeColorHex = config.consignmentBadgeColorHex;
+_onDemandBadgeColorHex = config.onDemandBadgeColorHex;
 
-    _enableSupplierBatching = config.enableSupplierBatching;
-    _defaultBatchSlots = List<String>.from(config.defaultBatchSlots);
-    _enableSmartDeposit = config.enableSmartDeposit;
-    _depositType = config.depositType;
-    _enablePaymobCheckout = config.enablePaymobCheckout;
-    _defaultCombineMixedCartShipment = config.defaultCombineMixedCartShipment;
-    _allowSplitShipmentChoice = config.allowSplitShipmentChoice;
+_enableSupplierBatching = config.enableSupplierBatching;
+_defaultBatchSlots = List<String>.from(config.defaultBatchSlots);
+_enableSmartDeposit = config.enableSmartDeposit;
+_depositType = config.depositType;
+_enablePaymobCheckout = config.enablePaymobCheckout;
+_defaultCombineMixedCartShipment = config.defaultCombineMixedCartShipment;
+_allowSplitShipmentChoice = config.allowSplitShipmentChoice;
 
-    _productTrustNoteAr = config.productTrustNoteAr;
-    _productTrustNoteEn = config.productTrustNoteEn;
-    _howWeWorkPolicyAr = config.howWeWorkPolicyAr;
-    _howWeWorkPolicyEn = config.howWeWorkPolicyEn;
-    _batchOrderPendingNoteAr = config.batchOrderPendingNoteAr;
-    _batchOrderPendingNoteEn = config.batchOrderPendingNoteEn;
-    _depositTransferInstructionsAr = config.depositTransferInstructionsAr;
-    _whatsappCustomerConfirmTemplateAr =
-        config.whatsappCustomerConfirmTemplateAr;
-    _whatsappSupplierBatchTemplateAr = config.whatsappSupplierBatchTemplateAr;
+_productTrustNoteAr = config.productTrustNoteAr;
+_productTrustNoteEn = config.productTrustNoteEn;
+_howWeWorkPolicyAr = config.howWeWorkPolicyAr;
+_howWeWorkPolicyEn = config.howWeWorkPolicyEn;
+_batchOrderPendingNoteAr = config.batchOrderPendingNoteAr;
+_batchOrderPendingNoteEn = config.batchOrderPendingNoteEn;
+_depositTransferInstructionsAr = config.depositTransferInstructionsAr;
+_whatsappCustomerConfirmTemplateAr =
+config.whatsappCustomerConfirmTemplateAr;
+_whatsappSupplierBatchTemplateAr = config.whatsappSupplierBatchTemplateAr;
 
-    _pricingTiers = List<PricingTierModel>.from(config.pricingTiers);
-    _categoryTtlHours = _TtlMap.from(config.categoryTtlHours);
-    _lastUpdatedAt = config.updatedAt;
+_pricingTiers = List<PricingTierModel>.from(config.pricingTiers);
+_categoryTtlHours = _TtlMap.from(config.categoryTtlHours);
+_lastUpdatedAt = config.updatedAt;
 
-    _slaController.text = config.supplierSlaMinutes.toString();
-    _defaultTtlController.text = config.defaultTtlHours.toString();
-    _sanityPercentController.text =
-        _cleanNum(config.priceSanityMaxChangePercent);
-    _aiConfidenceController.text =
-        (config.aiConfidenceThreshold * 100).round().toString();
-    _marginGuardrailController.text = _cleanNum(config.minMarginGuardrailEgp);
-    _runnerFeeController.text = _cleanNum(config.defaultRunnerFeeEgp);
-    _consignmentAlertController.text = config.consignmentAlertDays.toString();
-    _gradBuyersController.text = config.graduationMinUniqueBuyers.toString();
-    _gradSoldController.text = config.graduationMinTotalSold.toString();
-    _gradReturnRateController.text =
-        _cleanNum(config.graduationMaxReturnRatePercent);
-    _botUsernameController.text = config.telegramBotUsername;
-    _adminChatIdController.text = config.telegramAdminChatId;
-    _magicLinkUrlController.text = config.magicLinkBaseUrl;
+_slaController.text = config.supplierSlaMinutes.toString();
+_defaultTtlController.text = config.defaultTtlHours.toString();
+_sanityPercentController.text =
+_cleanNum(config.priceSanityMaxChangePercent);
+_aiConfidenceController.text =
+(config.aiConfidenceThreshold * 100).round().toString();
+_marginGuardrailController.text = _cleanNum(config.minMarginGuardrailEgp);
+_runnerFeeController.text = _cleanNum(config.defaultRunnerFeeEgp);
+_consignmentAlertController.text = config.consignmentAlertDays.toString();
+_gradBuyersController.text = config.graduationMinUniqueBuyers.toString();
+_gradSoldController.text = config.graduationMinTotalSold.toString();
+_gradReturnRateController.text =
+_cleanNum(config.graduationMaxReturnRatePercent);
+_botUsernameController.text = config.telegramBotUsername;
+_adminChatIdController.text = config.telegramAdminChatId;
+_magicLinkUrlController.text = config.magicLinkBaseUrl;
 
-    _orderLimitController.text = config.defaultOnDemandOrderLimit.toString();
-    _ownedBadgeArController.text = config.ownedStockBadgeAr;
-    _ownedBadgeEnController.text = config.ownedStockBadgeEn;
-    _consignBadgeArController.text = config.consignmentBadgeAr;
-    _consignBadgeEnController.text = config.consignmentBadgeEn;
-    _onDemandBadgeArController.text = config.onDemandBadgeAr;
-    _onDemandBadgeEnController.text = config.onDemandBadgeEn;
+_orderLimitController.text = config.defaultOnDemandOrderLimit.toString();
+_ownedBadgeArController.text = config.ownedStockBadgeAr;
+_ownedBadgeEnController.text = config.ownedStockBadgeEn;
+_consignBadgeArController.text = config.consignmentBadgeAr;
+_consignBadgeEnController.text = config.consignmentBadgeEn;
+_onDemandBadgeArController.text = config.onDemandBadgeAr;
+_onDemandBadgeEnController.text = config.onDemandBadgeEn;
 
-    _urgentThresholdController.text =
-        _cleanNum(config.urgentInquiryThresholdEgp);
-    _depositThresholdController.text = _cleanNum(config.depositThresholdEgp);
-    _depositValueController.text = _cleanNum(config.depositValue);
-    _extraSplitShipFeeController.text =
-        _cleanNum(config.extraSplitShipmentFeeEgp);
-  }
+_urgentThresholdController.text =
+_cleanNum(config.urgentInquiryThresholdEgp);
+_depositThresholdController.text = _cleanNum(config.depositThresholdEgp);
+_depositValueController.text = _cleanNum(config.depositValue);
+_extraSplitShipFeeController.text =
+_cleanNum(config.extraSplitShipmentFeeEgp);
+}
 
-  String _cleanNum(double value) {
-    return odRoundMoney(value)
-        .toStringAsFixed(2)
-        .replaceAll(RegExp(r'\.00$'), '');
-  }
+String _cleanNum(double value) {
+return odRoundMoney(value)
+.toStringAsFixed(2)
+.replaceAll(RegExp(r'\.00$'), '');
+}
 
-  void _disposeControllersSafe(List<TextEditingController> ctrls) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      for (final c in ctrls) {
-        c.dispose();
-      }
-    });
-  }
+void _disposeControllersSafe(List<TextEditingController> ctrls) {
+WidgetsBinding.instance.addPostFrameCallback((_) {
+for (final c in ctrls) {
+c.dispose();
+}
+});
+}
 
-  @override
-  void dispose() {
-    _slaController.dispose();
-    _defaultTtlController.dispose();
-    _sanityPercentController.dispose();
-    _aiConfidenceController.dispose();
-    _marginGuardrailController.dispose();
-    _runnerFeeController.dispose();
-    _consignmentAlertController.dispose();
-    _gradBuyersController.dispose();
-    _gradSoldController.dispose();
-    _gradReturnRateController.dispose();
-    _botUsernameController.dispose();
-    _adminChatIdController.dispose();
-    _magicLinkUrlController.dispose();
-    _simulatorWholesaleController.dispose();
-    _orderLimitController.dispose();
-    _ownedBadgeArController.dispose();
-    _ownedBadgeEnController.dispose();
-    _consignBadgeArController.dispose();
-    _consignBadgeEnController.dispose();
-    _onDemandBadgeArController.dispose();
-    _onDemandBadgeEnController.dispose();
-    _urgentThresholdController.dispose();
-    _depositThresholdController.dispose();
-    _depositValueController.dispose();
-    _extraSplitShipFeeController.dispose();
-    super.dispose();
-  }
+@override
+void dispose() {
+_slaController.dispose();
+_defaultTtlController.dispose();
+_sanityPercentController.dispose();
+_aiConfidenceController.dispose();
+_marginGuardrailController.dispose();
+_runnerFeeController.dispose();
+_consignmentAlertController.dispose();
+_gradBuyersController.dispose();
+_gradSoldController.dispose();
+_gradReturnRateController.dispose();
+_botUsernameController.dispose();
+_adminChatIdController.dispose();
+_magicLinkUrlController.dispose();
+_simulatorWholesaleController.dispose();
+_orderLimitController.dispose();
+_ownedBadgeArController.dispose();
+_ownedBadgeEnController.dispose();
+_consignBadgeArController.dispose();
+_consignBadgeEnController.dispose();
+_onDemandBadgeArController.dispose();
+_onDemandBadgeEnController.dispose();
+_urgentThresholdController.dispose();
+_depositThresholdController.dispose();
+_depositValueController.dispose();
+_extraSplitShipFeeController.dispose();
+super.dispose();
+}
 
-  OnDemandConfigModel _buildDraftConfig() {
-    final defaults = OnDemandConfigModel.defaults();
-    final sortedTiers = List<PricingTierModel>.from(_pricingTiers)
-      ..sort((a, b) => a.minWholesale.compareTo(b.minWholesale));
+OnDemandConfigModel _buildDraftConfig() {
+final defaults = OnDemandConfigModel.defaults();
+final sortedTiers = List<PricingTierModel>.from(_pricingTiers)
+..sort((a, b) => a.minWholesale.compareTo(b.minWholesale));
 
-    final int confidenceInt =
-    odParseInt(_aiConfidenceController.text, defaultValue: 85)
-        .clamp(50, 99);
+final int confidenceInt =
+odParseInt(_aiConfidenceController.text, defaultValue: 85)
+.clamp(50, 99);
 
-    final sortedSlots = List<String>.from(_defaultBatchSlots)..sort();
+final sortedSlots = List<String>.from(_defaultBatchSlots)..sort();
 
-    return OnDemandConfigModel(
-      isModuleEnabled: _isModuleEnabled,
-      pricingTiers: sortedTiers,
-      categoryTtlHours: _TtlMap.from(_categoryTtlHours),
-      defaultTtlHours:
-      odParseInt(_defaultTtlController.text, defaultValue: 72)
-          .clamp(6, 720),
-      supplierSlaMinutes:
-      odParseInt(_slaController.text, defaultValue: 25).clamp(5, 240),
-      priceSanityMaxChangePercent: odParseDouble(
-        _sanityPercentController.text,
-        defaultValue: 25.0,
-      ).clamp(5.0, 200.0).toDouble(),
-      aiConfidenceThreshold: confidenceInt / 100.0,
-      autoApplySafePriceUpdates: _autoApplySafePriceUpdates,
-      autoFreezeDisappearedItems: _autoFreezeDisappearedItems,
-      minMarginGuardrailEgp: odParseDouble(
-        _marginGuardrailController.text,
-        defaultValue: 50.0,
-      ).clamp(0.0, 100000.0).toDouble(),
-      defaultRunnerFeeEgp: odParseDouble(
-        _runnerFeeController.text,
-        defaultValue: 35.0,
-      ).clamp(0.0, 5000.0).toDouble(),
-      consignmentAlertDays:
-      odParseInt(_consignmentAlertController.text, defaultValue: 25)
-          .clamp(5, 90),
-      graduationMinUniqueBuyers:
-      odParseInt(_gradBuyersController.text, defaultValue: 3).clamp(1, 100),
-      graduationMinTotalSold:
-      odParseInt(_gradSoldController.text, defaultValue: 5).clamp(1, 500),
-      graduationMaxReturnRatePercent: odParseDouble(
-        _gradReturnRateController.text,
-        defaultValue: 10.0,
-      ).clamp(0.0, 100.0).toDouble(),
-      telegramBotUsername:
-      _botUsernameController.text.trim().replaceAll('@', ''),
-      telegramAdminChatId: _adminChatIdController.text.trim(),
-      magicLinkBaseUrl: _magicLinkUrlController.text.trim(),
-      whatsappFallbackEnabled: _whatsappFallbackEnabled,
-      showOnDemandInHome: _showOnDemandInHome,
-      mergeOnDemandCategoriesInHome: _mergeOnDemandCategoriesInHome,
-      defaultOnDemandOrderLimit:
-      odParseInt(_orderLimitController.text, defaultValue: 5).clamp(1, 99),
-      showOnDemandBadgeOnHomeCard: _showOnDemandBadgeOnHomeCard,
-      ownedStockBadgeAr: _ownedBadgeArController.text.trim().isNotEmpty
-          ? _ownedBadgeArController.text.trim()
-          : defaults.ownedStockBadgeAr,
-      ownedStockBadgeEn: _ownedBadgeEnController.text.trim().isNotEmpty
-          ? _ownedBadgeEnController.text.trim()
-          : defaults.ownedStockBadgeEn,
-      ownedStockBadgeColorHex: _ownedStockBadgeColorHex,
-      consignmentBadgeAr: _consignBadgeArController.text.trim().isNotEmpty
-          ? _consignBadgeArController.text.trim()
-          : defaults.consignmentBadgeAr,
-      consignmentBadgeEn: _consignBadgeEnController.text.trim().isNotEmpty
-          ? _consignBadgeEnController.text.trim()
-          : defaults.consignmentBadgeEn,
-      onDemandBadgeAr: _onDemandBadgeArController.text.trim().isNotEmpty
-          ? _onDemandBadgeArController.text.trim()
-          : defaults.onDemandBadgeAr,
-      onDemandBadgeEn: _onDemandBadgeEnController.text.trim().isNotEmpty
-          ? _onDemandBadgeEnController.text.trim()
-          : defaults.onDemandBadgeEn,
-      consignmentBadgeColorHex: _consignmentBadgeColorHex,
-      onDemandBadgeColorHex: _onDemandBadgeColorHex,
-      productTrustNoteAr: _productTrustNoteAr.trim().isNotEmpty
-          ? _productTrustNoteAr.trim()
-          : defaults.productTrustNoteAr,
-      productTrustNoteEn: _productTrustNoteEn.trim().isNotEmpty
-          ? _productTrustNoteEn.trim()
-          : defaults.productTrustNoteEn,
-      howWeWorkPolicyAr: _howWeWorkPolicyAr.trim().isNotEmpty
-          ? _howWeWorkPolicyAr.trim()
-          : defaults.howWeWorkPolicyAr,
-      howWeWorkPolicyEn: _howWeWorkPolicyEn.trim().isNotEmpty
-          ? _howWeWorkPolicyEn.trim()
-          : defaults.howWeWorkPolicyEn,
-      enableSupplierBatching: _enableSupplierBatching,
-      defaultBatchSlots:
-      sortedSlots.isNotEmpty ? sortedSlots : defaults.defaultBatchSlots,
-      urgentInquiryThresholdEgp: odParseDouble(
-        _urgentThresholdController.text,
-        defaultValue: defaults.urgentInquiryThresholdEgp,
-      ).clamp(0.0, 500000.0).toDouble(),
-      batchOrderPendingNoteAr: _batchOrderPendingNoteAr.trim().isNotEmpty
-          ? _batchOrderPendingNoteAr.trim()
-          : defaults.batchOrderPendingNoteAr,
-      batchOrderPendingNoteEn: _batchOrderPendingNoteEn.trim().isNotEmpty
-          ? _batchOrderPendingNoteEn.trim()
-          : defaults.batchOrderPendingNoteEn,
-      enableSmartDeposit: _enableSmartDeposit,
-      depositThresholdEgp: odParseDouble(
-        _depositThresholdController.text,
-        defaultValue: defaults.depositThresholdEgp,
-      ).clamp(0.0, 500000.0).toDouble(),
-      depositType: _depositType,
-      depositValue: odParseDouble(
-        _depositValueController.text,
-        defaultValue: defaults.depositValue,
-      ).clamp(0.0, 100000.0).toDouble(),
-      depositTransferInstructionsAr:
-      _depositTransferInstructionsAr.trim().isNotEmpty
-          ? _depositTransferInstructionsAr.trim()
-          : defaults.depositTransferInstructionsAr,
-      enablePaymobCheckout: _enablePaymobCheckout,
-      defaultCombineMixedCartShipment: _defaultCombineMixedCartShipment,
-      allowSplitShipmentChoice: _allowSplitShipmentChoice,
-      extraSplitShipmentFeeEgp: odParseDouble(
-        _extraSplitShipFeeController.text,
-        defaultValue: defaults.extraSplitShipmentFeeEgp,
-      ).clamp(0.0, 5000.0).toDouble(),
-      whatsappCustomerConfirmTemplateAr:
-      _whatsappCustomerConfirmTemplateAr.trim().isNotEmpty
-          ? _whatsappCustomerConfirmTemplateAr.trim()
-          : defaults.whatsappCustomerConfirmTemplateAr,
-      whatsappSupplierBatchTemplateAr:
-      _whatsappSupplierBatchTemplateAr.trim().isNotEmpty
-          ? _whatsappSupplierBatchTemplateAr.trim()
-          : defaults.whatsappSupplierBatchTemplateAr,
-      updatedAt: DateTime.now(),
-    );
-  }
+return OnDemandConfigModel(
+isModuleEnabled: _isModuleEnabled,
+pricingTiers: sortedTiers,
+categoryTtlHours: _TtlMap.from(_categoryTtlHours),
+defaultTtlHours:
+odParseInt(_defaultTtlController.text, defaultValue: 72)
+.clamp(6, 720),
+supplierSlaMinutes:
+odParseInt(_slaController.text, defaultValue: 25).clamp(5, 240),
+priceSanityMaxChangePercent: odParseDouble(
+_sanityPercentController.text,
+defaultValue: 25.0,
+).clamp(5.0, 200.0).toDouble(),
+aiConfidenceThreshold: confidenceInt / 100.0,
+autoApplySafePriceUpdates: _autoApplySafePriceUpdates,
+autoFreezeDisappearedItems: _autoFreezeDisappearedItems,
+minMarginGuardrailEgp: odParseDouble(
+_marginGuardrailController.text,
+defaultValue: 50.0,
+).clamp(0.0, 100000.0).toDouble(),
+defaultRunnerFeeEgp: odParseDouble(
+_runnerFeeController.text,
+defaultValue: 35.0,
+).clamp(0.0, 5000.0).toDouble(),
+consignmentAlertDays:
+odParseInt(_consignmentAlertController.text, defaultValue: 25)
+.clamp(5, 90),
+graduationMinUniqueBuyers:
+odParseInt(_gradBuyersController.text, defaultValue: 3).clamp(1, 100),
+graduationMinTotalSold:
+odParseInt(_gradSoldController.text, defaultValue: 5).clamp(1, 500),
+graduationMaxReturnRatePercent: odParseDouble(
+_gradReturnRateController.text,
+defaultValue: 10.0,
+).clamp(0.0, 100.0).toDouble(),
+telegramBotUsername:
+_botUsernameController.text.trim().replaceAll('@', ''),
+telegramAdminChatId: _adminChatIdController.text.trim(),
+magicLinkBaseUrl: _magicLinkUrlController.text.trim(),
+whatsappFallbackEnabled: _whatsappFallbackEnabled,
+showOnDemandInHome: _showOnDemandInHome,
+mergeOnDemandCategoriesInHome: _mergeOnDemandCategoriesInHome,
+defaultOnDemandOrderLimit:
+odParseInt(_orderLimitController.text, defaultValue: 5).clamp(1, 99),
+showOnDemandBadgeOnHomeCard: _showOnDemandBadgeOnHomeCard,
+ownedStockBadgeAr: _ownedBadgeArController.text.trim().isNotEmpty
+? _ownedBadgeArController.text.trim()
+: defaults.ownedStockBadgeAr,
+ownedStockBadgeEn: _ownedBadgeEnController.text.trim().isNotEmpty
+? _ownedBadgeEnController.text.trim()
+: defaults.ownedStockBadgeEn,
+ownedStockBadgeColorHex: _ownedStockBadgeColorHex,
+consignmentBadgeAr: _consignBadgeArController.text.trim().isNotEmpty
+? _consignBadgeArController.text.trim()
+: defaults.consignmentBadgeAr,
+consignmentBadgeEn: _consignBadgeEnController.text.trim().isNotEmpty
+? _consignBadgeEnController.text.trim()
+: defaults.consignmentBadgeEn,
+onDemandBadgeAr: _onDemandBadgeArController.text.trim().isNotEmpty
+? _onDemandBadgeArController.text.trim()
+: defaults.onDemandBadgeAr,
+onDemandBadgeEn: _onDemandBadgeEnController.text.trim().isNotEmpty
+? _onDemandBadgeEnController.text.trim()
+: defaults.onDemandBadgeEn,
+consignmentBadgeColorHex: _consignmentBadgeColorHex,
+onDemandBadgeColorHex: _onDemandBadgeColorHex,
+productTrustNoteAr: _productTrustNoteAr.trim().isNotEmpty
+? _productTrustNoteAr.trim()
+: defaults.productTrustNoteAr,
+productTrustNoteEn: _productTrustNoteEn.trim().isNotEmpty
+? _productTrustNoteEn.trim()
+: defaults.productTrustNoteEn,
+howWeWorkPolicyAr: _howWeWorkPolicyAr.trim().isNotEmpty
+? _howWeWorkPolicyAr.trim()
+: defaults.howWeWorkPolicyAr,
+howWeWorkPolicyEn: _howWeWorkPolicyEn.trim().isNotEmpty
+? _howWeWorkPolicyEn.trim()
+: defaults.howWeWorkPolicyEn,
+enableSupplierBatching: _enableSupplierBatching,
+defaultBatchSlots:
+sortedSlots.isNotEmpty ? sortedSlots : defaults.defaultBatchSlots,
+urgentInquiryThresholdEgp: odParseDouble(
+_urgentThresholdController.text,
+defaultValue: defaults.urgentInquiryThresholdEgp,
+).clamp(0.0, 500000.0).toDouble(),
+batchOrderPendingNoteAr: _batchOrderPendingNoteAr.trim().isNotEmpty
+? _batchOrderPendingNoteAr.trim()
+: defaults.batchOrderPendingNoteAr,
+batchOrderPendingNoteEn: _batchOrderPendingNoteEn.trim().isNotEmpty
+? _batchOrderPendingNoteEn.trim()
+: defaults.batchOrderPendingNoteEn,
+enableSmartDeposit: _enableSmartDeposit,
+depositThresholdEgp: odParseDouble(
+_depositThresholdController.text,
+defaultValue: defaults.depositThresholdEgp,
+).clamp(0.0, 500000.0).toDouble(),
+depositType: _depositType,
+depositValue: odParseDouble(
+_depositValueController.text,
+defaultValue: defaults.depositValue,
+).clamp(0.0, 100000.0).toDouble(),
+depositTransferInstructionsAr:
+_depositTransferInstructionsAr.trim().isNotEmpty
+? _depositTransferInstructionsAr.trim()
+: defaults.depositTransferInstructionsAr,
+enablePaymobCheckout: _enablePaymobCheckout,
+defaultCombineMixedCartShipment: _defaultCombineMixedCartShipment,
+allowSplitShipmentChoice: _allowSplitShipmentChoice,
+extraSplitShipmentFeeEgp: odParseDouble(
+_extraSplitShipFeeController.text,
+defaultValue: defaults.extraSplitShipmentFeeEgp,
+).clamp(0.0, 5000.0).toDouble(),
+whatsappCustomerConfirmTemplateAr:
+_whatsappCustomerConfirmTemplateAr.trim().isNotEmpty
+? _whatsappCustomerConfirmTemplateAr.trim()
+: defaults.whatsappCustomerConfirmTemplateAr,
+whatsappSupplierBatchTemplateAr:
+_whatsappSupplierBatchTemplateAr.trim().isNotEmpty
+? _whatsappSupplierBatchTemplateAr.trim()
+: defaults.whatsappSupplierBatchTemplateAr,
+updatedAt: DateTime.now(),
+);
+}
 
-  Future<void> _saveSettings() async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    if (_pricingTiers.isEmpty) {
-      await OnDemandUI.showStatusDialog(
-        context: context,
-        title: context.tr('تنبيه', 'Notice'),
-        message: context.tr(
-          'يجب وجود شريحة تسعير واحدة على الأقل',
-          'At least one pricing tier is required',
-        ),
-        isError: true,
-      );
-      return;
-    }
+Future<void> _saveSettings() async {
+FocusManager.instance.primaryFocus?.unfocus();
+if (_pricingTiers.isEmpty) {
+await OnDemandUI.showStatusDialog(
+context: context,
+title: context.tr('تنبيه', 'Notice'),
+message: context.tr(
+'يجب وجود شريحة تسعير واحدة على الأقل',
+'At least one pricing tier is required',
+),
+isError: true,
+);
+return;
+}
 
-    final draft = _buildDraftConfig();
-    final saved = await context.read<OnDemandCubit>().saveConfig(draft);
-    if (saved && mounted) {
-      setState(() {
-        _pricingTiers = draft.pricingTiers;
-        _defaultBatchSlots = draft.defaultBatchSlots;
-        _lastUpdatedAt = draft.updatedAt;
-      });
-    }
-  }
+final draft = _buildDraftConfig();
+final saved = await context.read<OnDemandCubit>().saveConfig(draft);
+if (saved && mounted) {
+setState(() {
+_pricingTiers = draft.pricingTiers;
+_defaultBatchSlots = draft.defaultBatchSlots;
+_lastUpdatedAt = draft.updatedAt;
+});
+}
+}
 
-  Future<void> _confirmResetDefaults() async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    final bool isArabic = context.isArabicRead;
-    final confirmed = await OnDemandUI.showDarkModal<bool>(
-      context: context,
-      title: isArabic ? 'استعادة الإعدادات الافتراضية' : 'Restore Defaults',
-      maxHeightFactor: 0.45,
-      builder: (sheetCtx) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              isArabic
-                  ? 'هل تريد استعادة جميع الإعدادات والشارات والمهل للقيم الافتراضية المعتمدة؟ (لن يتم الحفظ إلا بعد الضغط على زر الحفظ)'
-                  : 'Restore all settings, badges, and thresholds to defaults? (Applied only when you save)',
-              style: const TextStyle(
-                fontFamily: OnDemandUI.fontFamily,
-                color: Colors.white70,
-                fontSize: 13.5,
-                height: 1.5,
-              ),
-            ),
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.of(sheetCtx).pop(false),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: OnDemandUI.borderPetrol),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    child: Text(
-                      isArabic ? 'إلغاء' : 'Cancel',
-                      style: const TextStyle(
-                        fontFamily: OnDemandUI.fontFamily,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () => Navigator.of(sheetCtx).pop(true),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: OnDemandUI.brandOrange,
-                      foregroundColor: OnDemandUI.navyBg,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    child: Text(
-                      isArabic ? 'نعم، استعادة' : 'Yes, Restore',
-                      style: const TextStyle(
-                        fontFamily: OnDemandUI.fontFamily,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        );
-      },
-    );
+Future<void> _confirmResetDefaults() async {
+FocusManager.instance.primaryFocus?.unfocus();
+final bool isArabic = context.isArabicRead;
+final confirmed = await OnDemandUI.showDarkModal<bool>(
+context: context,
+title: isArabic ? 'استعادة الإعدادات الافتراضية' : 'Restore Defaults',
+maxHeightFactor: 0.45,
+builder: (sheetCtx) {
+return Column(
+mainAxisSize: MainAxisSize.min,
+crossAxisAlignment: CrossAxisAlignment.stretch,
+children: [
+Text(
+isArabic
+? 'هل تريد استعادة جميع الإعدادات والشارات والمهل للقيم الافتراضية المعتمدة؟ (لن يتم الحفظ إلا بعد الضغط على زر الحفظ)'
+: 'Restore all settings, badges, and thresholds to defaults? (Applied only when you save)',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white70,
+fontSize: 13.5,
+height: 1.5,
+),
+),
+const SizedBox(height: 18),
+Row(
+children: [
+Expanded(
+child: OutlinedButton(
+onPressed: () => Navigator.of(sheetCtx).pop(false),
+style: OutlinedButton.styleFrom(
+side: const BorderSide(color: OnDemandUI.borderPetrol),
+foregroundColor: Colors.white,
+padding: const EdgeInsets.symmetric(vertical: 12),
+shape: RoundedRectangleBorder(
+borderRadius: BorderRadius.circular(12),
+),
+),
+child: Text(
+isArabic ? 'إلغاء' : 'Cancel',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+fontWeight: FontWeight.bold,
+),
+),
+),
+),
+const SizedBox(width: 10),
+Expanded(
+child: ElevatedButton(
+onPressed: () => Navigator.of(sheetCtx).pop(true),
+style: ElevatedButton.styleFrom(
+backgroundColor: OnDemandUI.brandOrange,
+foregroundColor: OnDemandUI.navyBg,
+padding: const EdgeInsets.symmetric(vertical: 12),
+shape: RoundedRectangleBorder(
+borderRadius: BorderRadius.circular(12),
+),
+),
+child: Text(
+isArabic ? 'نعم، استعادة' : 'Yes, Restore',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+fontWeight: FontWeight.bold,
+),
+),
+),
+),
+],
+),
+],
+);
+},
+);
 
-    if (confirmed == true && mounted) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        setState(() {
-          _populateFromConfig(OnDemandConfigModel.defaults());
-        });
-      });
-    }
-  }
+if (confirmed == true && mounted) {
+WidgetsBinding.instance.addPostFrameCallback((_) {
+if (!mounted) return;
+setState(() {
+_populateFromConfig(OnDemandConfigModel.defaults());
+});
+});
+}
+}
 
-  String _depositTypeLabel(bool isArabic) {
-    switch (_depositType) {
-      case 'fixed':
-        return isArabic ? 'مبلغ ثابت (ج.م)' : 'Fixed Amount (EGP)';
-      case 'shipping':
-        return isArabic ? 'قيمة مصاريف الشحن' : 'Shipping Fee Value';
-      case 'percent':
-      default:
-        return isArabic ? 'نسبة مئوية من الطلب (%)' : 'Percentage (%)';
-    }
-  }
+String _depositTypeLabel(bool isArabic) {
+switch (_depositType) {
+case 'fixed':
+return isArabic ? 'مبلغ ثابت (ج.م)' : 'Fixed Amount (EGP)';
+case 'shipping':
+return isArabic ? 'قيمة مصاريف الشحن' : 'Shipping Fee Value';
+case 'percent':
+default:
+return isArabic ? 'نسبة مئوية من الطلب (%)' : 'Percentage (%)';
+}
+}
 
-  Future<void> _openDepositTypeModal() async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    final isArabic = context.isArabicRead;
-    final options = [
-      (
-      'percent',
-      isArabic ? 'نسبة مئوية من الطلب (%)' : 'Percentage (%)',
-      isArabic ? 'مثال: 10% من إجمالي قطع التوريد' : 'e.g. 10% of on-demand total',
-      ),
-      (
-      'fixed',
-      isArabic ? 'مبلغ ثابت (ج.م)' : 'Fixed Amount (EGP)',
-      isArabic ? 'مثال: 200 جنيه عربون جدية' : 'e.g. 200 EGP fixed deposit',
-      ),
-      (
-      'shipping',
-      isArabic ? 'قيمة مصاريف الشحن' : 'Shipping Fee Value',
-      isArabic
-          ? 'تحصيل قيمة الشحن فقط لتأكيد الجدية'
-          : 'Collect shipping fee only as confirmation',
-      ),
-    ];
+Future<void> _openDepositTypeModal() async {
+FocusManager.instance.primaryFocus?.unfocus();
+final isArabic = context.isArabicRead;
+final options = [
+(
+'percent',
+isArabic ? 'نسبة مئوية من الطلب (%)' : 'Percentage (%)',
+isArabic ? 'مثال: 10% من إجمالي قطع التوريد' : 'e.g. 10% of on-demand total',
+),
+(
+'fixed',
+isArabic ? 'مبلغ ثابت (ج.م)' : 'Fixed Amount (EGP)',
+isArabic ? 'مثال: 200 جنيه عربون جدية' : 'e.g. 200 EGP fixed deposit',
+),
+(
+'shipping',
+isArabic ? 'قيمة مصاريف الشحن' : 'Shipping Fee Value',
+isArabic
+? 'تحصيل قيمة الشحن فقط لتأكيد الجدية'
+: 'Collect shipping fee only as confirmation',
+),
+];
 
-    final picked = await OnDemandUI.showDarkModal<String>(
-      context: context,
-      title: isArabic ? 'اختيار طريقة حساب العربون' : 'Select Deposit Type',
-      maxHeightFactor: 0.55,
-      builder: (sheetCtx) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: options.map((opt) {
-            final isSelected = _depositType == opt.$1;
-            return InkWell(
-              onTap: () => Navigator.of(sheetCtx).pop(opt.$1),
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? OnDemandUI.brandOrange.withValues(alpha: 0.14)
-                      : OnDemandUI.navyBg,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: isSelected
-                        ? OnDemandUI.brandOrange
-                        : OnDemandUI.borderPetrol,
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      isSelected
-                          ? Icons.radio_button_checked_rounded
-                          : Icons.radio_button_off_rounded,
-                      color: isSelected
-                          ? OnDemandUI.brandOrange
-                          : Colors.white54,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            opt.$2,
-                            style: const TextStyle(
-                              fontFamily: OnDemandUI.fontFamily,
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13.5,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            opt.$3,
-                            style: const TextStyle(
-                              fontFamily: OnDemandUI.fontFamily,
-                              color: Colors.white60,
-                              fontSize: 11.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }).toList(),
-        );
-      },
-    );
+final picked = await OnDemandUI.showDarkModal<String>(
+context: context,
+title: isArabic ? 'اختيار طريقة حساب العربون' : 'Select Deposit Type',
+maxHeightFactor: 0.55,
+builder: (sheetCtx) {
+return Column(
+mainAxisSize: MainAxisSize.min,
+crossAxisAlignment: CrossAxisAlignment.stretch,
+children: options.map((opt) {
+final isSelected = _depositType == opt.$1;
+return InkWell(
+onTap: () => Navigator.of(sheetCtx).pop(opt.$1),
+borderRadius: BorderRadius.circular(12),
+child: Container(
+margin: const EdgeInsets.only(bottom: 10),
+padding: const EdgeInsets.all(12),
+decoration: BoxDecoration(
+color: isSelected
+? OnDemandUI.brandOrange.withValues(alpha: 0.14)
+: OnDemandUI.navyBg,
+borderRadius: BorderRadius.circular(12),
+border: Border.all(
+color: isSelected
+? OnDemandUI.brandOrange
+: OnDemandUI.borderPetrol,
+),
+),
+child: Row(
+children: [
+Icon(
+isSelected
+? Icons.radio_button_checked_rounded
+: Icons.radio_button_off_rounded,
+color: isSelected
+? OnDemandUI.brandOrange
+: Colors.white54,
+),
+const SizedBox(width: 10),
+Expanded(
+child: Column(
+crossAxisAlignment: CrossAxisAlignment.start,
+children: [
+Text(
+opt.$2,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontWeight: FontWeight.bold,
+fontSize: 13.5,
+),
+),
+const SizedBox(height: 2),
+Text(
+opt.$3,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white60,
+fontSize: 11.5,
+),
+),
+],
+),
+),
+],
+),
+),
+);
+}).toList(),
+);
+},
+);
 
-    if (picked != null && mounted) {
-      setState(() => _depositType = picked);
-    }
-  }
+if (picked != null && mounted) {
+setState(() => _depositType = picked);
+}
+}
 
-  Future<void> _addBatchSlotTime() async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: const TimeOfDay(hour: 13, minute: 0),
-    );
-    if (picked == null || !mounted) return;
-    final formatted =
-        '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
-    if (!_defaultBatchSlots.contains(formatted)) {
-      setState(() {
-        _defaultBatchSlots.add(formatted);
-        _defaultBatchSlots.sort();
-      });
-    }
-  }
+Future<void> _addBatchSlotTime() async {
+FocusManager.instance.primaryFocus?.unfocus();
+final picked = await showTimePicker(
+context: context,
+initialTime: const TimeOfDay(hour: 13, minute: 0),
+);
+if (picked == null || !mounted) return;
+final formatted =
+'${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
+if (!_defaultBatchSlots.contains(formatted)) {
+setState(() {
+_defaultBatchSlots.add(formatted);
+_defaultBatchSlots.sort();
+});
+}
+}
 
-  Future<void> _openPoliciesAndTemplatesModal() async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    final isArabic = context.isArabicRead;
-    final trustArCtrl = TextEditingController(text: _productTrustNoteAr);
-    final howWeWorkArCtrl = TextEditingController(text: _howWeWorkPolicyAr);
-    final batchPendingArCtrl =
-    TextEditingController(text: _batchOrderPendingNoteAr);
-    final depositInstrCtrl =
-    TextEditingController(text: _depositTransferInstructionsAr);
-    final custWaCtrl =
-    TextEditingController(text: _whatsappCustomerConfirmTemplateAr);
-    final supWaCtrl =
-    TextEditingController(text: _whatsappSupplierBatchTemplateAr);
+Future<void> _openPoliciesAndTemplatesModal() async {
+FocusManager.instance.primaryFocus?.unfocus();
+final isArabic = context.isArabicRead;
+final trustArCtrl = TextEditingController(text: _productTrustNoteAr);
+final howWeWorkArCtrl = TextEditingController(text: _howWeWorkPolicyAr);
+final batchPendingArCtrl =
+TextEditingController(text: _batchOrderPendingNoteAr);
+final depositInstrCtrl =
+TextEditingController(text: _depositTransferInstructionsAr);
+final custWaCtrl =
+TextEditingController(text: _whatsappCustomerConfirmTemplateAr);
+final supWaCtrl =
+TextEditingController(text: _whatsappSupplierBatchTemplateAr);
 
-    final applied = await OnDemandUI.showDarkModal<bool>(
-      context: context,
-      title: isArabic
-          ? 'نصوص المصداقية وقوالب رسائل واتساب'
-          : 'Trust Policies & WhatsApp Templates',
-      maxHeightFactor: 0.88,
-      builder: (sheetCtx) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              isArabic
-                  ? 'كل النصوص هنا تتحدث في التطبيق فوراً بدون تعديل كود.\nالمتغيرات المتاحة: {customer_name} • {order_code} • {items_list} • {total_amount} • {deposit_line} • {next_batch_time} • {supplier_name} • {batch_slot}'
-                  : 'All texts update live without app rebuild.',
-              style: const TextStyle(
-                fontFamily: OnDemandUI.fontFamily,
-                color: Colors.white60,
-                fontSize: 11.5,
-                height: 1.45,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: trustArCtrl,
-              maxLines: 2,
-              style: const TextStyle(
-                fontFamily: OnDemandUI.fontFamily,
-                color: Colors.white,
-                fontSize: 12.5,
-              ),
-              decoration: OnDemandUI.fieldDecoration(
-                isArabic
-                    ? 'سطر الثقة في صفحة المنتج'
-                    : 'Product Page Trust Note',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: batchPendingArCtrl,
-              maxLines: 3,
-              style: const TextStyle(
-                fontFamily: OnDemandUI.fontFamily,
-                color: Colors.white,
-                fontSize: 12.5,
-              ),
-              decoration: OnDemandUI.fieldDecoration(
-                isArabic
-                    ? 'رسالة جولة التأكيد بعد طلب التوريد'
-                    : 'Post-Order Batch Check Message',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: howWeWorkArCtrl,
-              maxLines: 4,
-              style: const TextStyle(
-                fontFamily: OnDemandUI.fontFamily,
-                color: Colors.white,
-                fontSize: 12.5,
-              ),
-              decoration: OnDemandUI.fieldDecoration(
-                isArabic
-                    ? 'نص صفحة «كيف نعمل وسياسة الاسترجاع»'
-                    : 'How We Work & Return Policy',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: depositInstrCtrl,
-              maxLines: 2,
-              style: const TextStyle(
-                fontFamily: OnDemandUI.fontFamily,
-                color: Colors.white,
-                fontSize: 12.5,
-              ),
-              decoration: OnDemandUI.fieldDecoration(
-                isArabic
-                    ? 'توضيح سياسة العربون للعميل'
-                    : 'Deposit Policy Explanation',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: custWaCtrl,
-              maxLines: 4,
-              style: const TextStyle(
-                fontFamily: OnDemandUI.fontFamily,
-                color: Colors.white,
-                fontSize: 12.5,
-              ),
-              decoration: OnDemandUI.fieldDecoration(
-                isArabic
-                    ? 'قالب واتساب تأكيد العميل'
-                    : 'Customer WhatsApp Confirm Template',
-              ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: supWaCtrl,
-              maxLines: 4,
-              style: const TextStyle(
-                fontFamily: OnDemandUI.fontFamily,
-                color: Colors.white,
-                fontSize: 12.5,
-              ),
-              decoration: OnDemandUI.fieldDecoration(
-                isArabic
-                    ? 'قالب واتساب دفعة استعلام المورد'
-                    : 'Supplier Batch WhatsApp Template',
-              ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 48,
-              child: ElevatedButton.icon(
-                onPressed: () {
-                  FocusManager.instance.primaryFocus?.unfocus();
-                  Navigator.of(sheetCtx).pop(true);
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: OnDemandUI.brandOrange,
-                  foregroundColor: OnDemandUI.navyBg,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                icon: const Icon(Icons.check_rounded),
-                label: Text(
-                  isArabic ? 'تطبيق النصوص والقوالب' : 'Apply Texts & Templates',
-                  style: const TextStyle(
-                    fontFamily: OnDemandUI.fontFamily,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
+final applied = await OnDemandUI.showDarkModal<bool>(
+context: context,
+title: isArabic
+? 'نصوص المصداقية وقوالب رسائل واتساب'
+: 'Trust Policies & WhatsApp Templates',
+maxHeightFactor: 0.88,
+builder: (sheetCtx) {
+return Column(
+mainAxisSize: MainAxisSize.min,
+crossAxisAlignment: CrossAxisAlignment.stretch,
+children: [
+Text(
+isArabic
+? 'كل النصوص هنا تتحدث في التطبيق فوراً بدون تعديل كود.\nالمتغيرات المتاحة: {customer_name} • {order_code} • {items_list} • {total_amount} • {deposit_line} • {next_batch_time} • {supplier_name} • {batch_slot}'
+: 'All texts update live without app rebuild.',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white60,
+fontSize: 11.5,
+height: 1.45,
+),
+),
+const SizedBox(height: 12),
+TextField(
+controller: trustArCtrl,
+maxLines: 2,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontSize: 12.5,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic
+? 'سطر الثقة في صفحة المنتج'
+: 'Product Page Trust Note',
+),
+),
+const SizedBox(height: 10),
+TextField(
+controller: batchPendingArCtrl,
+maxLines: 3,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontSize: 12.5,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic
+? 'رسالة جولة التأكيد بعد طلب التوريد'
+: 'Post-Order Batch Check Message',
+),
+),
+const SizedBox(height: 10),
+TextField(
+controller: howWeWorkArCtrl,
+maxLines: 4,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontSize: 12.5,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic
+? 'نص صفحة «كيف نعمل وسياسة الاسترجاع»'
+: 'How We Work & Return Policy',
+),
+),
+const SizedBox(height: 10),
+TextField(
+controller: depositInstrCtrl,
+maxLines: 2,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontSize: 12.5,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic
+? 'توضيح سياسة العربون للعميل'
+: 'Deposit Policy Explanation',
+),
+),
+const SizedBox(height: 10),
+TextField(
+controller: custWaCtrl,
+maxLines: 4,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontSize: 12.5,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic
+? 'قالب واتساب تأكيد العميل'
+: 'Customer WhatsApp Confirm Template',
+),
+),
+const SizedBox(height: 10),
+TextField(
+controller: supWaCtrl,
+maxLines: 4,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontSize: 12.5,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic
+? 'قالب واتساب دفعة استعلام المورد'
+: 'Supplier Batch WhatsApp Template',
+),
+),
+const SizedBox(height: 16),
+SizedBox(
+height: 48,
+child: ElevatedButton.icon(
+onPressed: () {
+FocusManager.instance.primaryFocus?.unfocus();
+Navigator.of(sheetCtx).pop(true);
+},
+style: ElevatedButton.styleFrom(
+backgroundColor: OnDemandUI.brandOrange,
+foregroundColor: OnDemandUI.navyBg,
+shape: RoundedRectangleBorder(
+borderRadius: BorderRadius.circular(12),
+),
+),
+icon: const Icon(Icons.check_rounded),
+label: Text(
+isArabic ? 'تطبيق النصوص والقوالب' : 'Apply Texts & Templates',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+fontWeight: FontWeight.bold,
+),
+),
+),
+),
+],
+);
+},
+);
 
-    if (applied == true && mounted) {
-      setState(() {
-        _productTrustNoteAr = trustArCtrl.text.trim();
-        _howWeWorkPolicyAr = howWeWorkArCtrl.text.trim();
-        _batchOrderPendingNoteAr = batchPendingArCtrl.text.trim();
-        _depositTransferInstructionsAr = depositInstrCtrl.text.trim();
-        _whatsappCustomerConfirmTemplateAr = custWaCtrl.text.trim();
-        _whatsappSupplierBatchTemplateAr = supWaCtrl.text.trim();
-      });
-    }
+if (applied == true && mounted) {
+setState(() {
+_productTrustNoteAr = trustArCtrl.text.trim();
+_howWeWorkPolicyAr = howWeWorkArCtrl.text.trim();
+_batchOrderPendingNoteAr = batchPendingArCtrl.text.trim();
+_depositTransferInstructionsAr = depositInstrCtrl.text.trim();
+_whatsappCustomerConfirmTemplateAr = custWaCtrl.text.trim();
+_whatsappSupplierBatchTemplateAr = supWaCtrl.text.trim();
+});
+}
 
-    _disposeControllersSafe([
-      trustArCtrl,
-      howWeWorkArCtrl,
-      batchPendingArCtrl,
-      depositInstrCtrl,
-      custWaCtrl,
-      supWaCtrl,
-    ]);
-  }
+_disposeControllersSafe([
+trustArCtrl,
+howWeWorkArCtrl,
+batchPendingArCtrl,
+depositInstrCtrl,
+custWaCtrl,
+supWaCtrl,
+]);
+}
 
-  Future<void> _openPricingTierModal({
-    PricingTierModel? existing,
-    int? index,
-  }) async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    final bool isArabic = context.isArabicRead;
-    final minCtrl = TextEditingController(
-      text: existing != null ? _cleanNum(existing.minWholesale) : '0',
-    );
-    final maxCtrl = TextEditingController(
-      text: existing?.maxWholesale != null
-          ? _cleanNum(existing!.maxWholesale!)
-          : '',
-    );
-    final percentCtrl = TextEditingController(
-      text: existing != null ? _cleanNum(existing.profitPercent) : '12',
-    );
-    final floorCtrl = TextEditingController(
-      text: existing != null ? _cleanNum(existing.minProfitFloorEgp) : '75',
-    );
-    final roundCtrl = TextEditingController(
-      text: existing != null ? _cleanNum(existing.roundingStepEgp) : '5',
-    );
-    bool isOpenEnded = existing != null && existing.maxWholesale == null;
-    String? validationError;
+Future<void> _openPricingTierModal({
+PricingTierModel? existing,
+int? index,
+}) async {
+FocusManager.instance.primaryFocus?.unfocus();
+final bool isArabic = context.isArabicRead;
+final minCtrl = TextEditingController(
+text: existing != null ? _cleanNum(existing.minWholesale) : '0',
+);
+final maxCtrl = TextEditingController(
+text: existing?.maxWholesale != null
+? _cleanNum(existing!.maxWholesale!)
+: '',
+);
+final percentCtrl = TextEditingController(
+text: existing != null ? _cleanNum(existing.profitPercent) : '12',
+);
+final floorCtrl = TextEditingController(
+text: existing != null ? _cleanNum(existing.minProfitFloorEgp) : '75',
+);
+final roundCtrl = TextEditingController(
+text: existing != null ? _cleanNum(existing.roundingStepEgp) : '5',
+);
+bool isOpenEnded = existing != null && existing.maxWholesale == null;
+String? validationError;
 
-    final result = await OnDemandUI.showDarkModal<PricingTierModel>(
-      context: context,
-      title: existing == null
-          ? (isArabic ? 'إضافة شريحة تسعير جديدة' : 'Add Pricing Tier')
-          : (isArabic ? 'تعديل شريحة التسعير' : 'Edit Pricing Tier'),
-      builder: (sheetCtx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: minCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        inputFormatters: [_decimalFormatter],
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: Colors.white,
-                        ),
-                        decoration: OnDemandUI.fieldDecoration(
-                          isArabic ? 'من سعر جملة (ج)' : 'Min Wholesale',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: maxCtrl,
-                        enabled: !isOpenEnded,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        inputFormatters: [_decimalFormatter],
-                        style: TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: isOpenEnded ? Colors.white38 : Colors.white,
-                        ),
-                        decoration: OnDemandUI.fieldDecoration(
-                          isArabic ? 'إلى سعر جملة (ج)' : 'Max Wholesale',
-                          hint: isOpenEnded
-                              ? (isArabic ? 'بلا حد أقصى' : 'No limit')
-                              : null,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Container(
-                  decoration: BoxDecoration(
-                    color: OnDemandUI.cardPetrol,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: OnDemandUI.borderPetrol),
-                  ),
-                  child: SwitchListTile(
-                    dense: true,
-                    title: Text(
-                      isArabic
-                          ? 'شريحة مفتوحة (إلى ما لا نهاية)'
-                          : 'Open-ended tier (No upper limit)',
-                      style: const TextStyle(
-                        fontFamily: OnDemandUI.fontFamily,
-                        color: Colors.white,
-                        fontSize: 13,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    value: isOpenEnded,
-                    activeThumbColor: OnDemandUI.brandOrange,
-                    activeTrackColor:
-                    OnDemandUI.brandOrange.withValues(alpha: 0.35),
-                    onChanged: (val) {
-                      setModalState(() {
-                        isOpenEnded = val;
-                        validationError = null;
-                        if (val) maxCtrl.clear();
-                      });
-                    },
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: percentCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        inputFormatters: [_decimalFormatter],
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: OnDemandUI.brandOrange,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        decoration: OnDemandUI.fieldDecoration(
-                          isArabic ? 'نسبة الربح %' : 'Profit %',
-                          prefixIcon: Icons.percent_rounded,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: floorCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        inputFormatters: [_decimalFormatter],
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: OnDemandUI.successGreen,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        decoration: OnDemandUI.fieldDecoration(
-                          isArabic ? 'حد أدنى للربح (ج)' : 'Min Profit (EGP)',
-                          prefixIcon: Icons.shield_outlined,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: roundCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  inputFormatters: [_decimalFormatter],
-                  style: const TextStyle(
-                    fontFamily: OnDemandUI.fontFamily,
-                    color: Colors.white,
-                  ),
-                  decoration: OnDemandUI.fieldDecoration(
-                    isArabic
-                        ? 'التقريب لأعلى لأقرب (ج) — مثال 5 أو 10'
-                        : 'Round Up Step (EGP) — e.g. 5 or 10',
-                    prefixIcon: Icons.trending_up_rounded,
-                  ),
-                ),
-                if (validationError != null) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    validationError!,
-                    style: const TextStyle(
-                      fontFamily: OnDemandUI.fontFamily,
-                      color: OnDemandUI.dangerRed,
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 18),
-                SizedBox(
-                  height: 48,
-                  child: ElevatedButton.icon(
-                    onPressed: () {
-                      final minW = odParseDouble(minCtrl.text);
-                      final double? maxW =
-                      isOpenEnded || maxCtrl.text.trim().isEmpty
-                          ? null
-                          : odParseDouble(maxCtrl.text);
-                      if (maxW != null && maxW < minW) {
-                        setModalState(() {
-                          validationError = isArabic
-                              ? 'الحد الأقصى يجب أن يكون أكبر من أو يساوي الحد الأدنى'
-                              : 'Max wholesale must be >= Min wholesale';
-                        });
-                        return;
-                      }
-                      final tier = PricingTierModel(
-                        id: existing?.id ??
-                            'tier_${DateTime.now().millisecondsSinceEpoch}',
-                        minWholesale: minW,
-                        maxWholesale: maxW,
-                        profitPercent: odParseDouble(
-                          percentCtrl.text,
-                          defaultValue: 12.0,
-                        ),
-                        minProfitFloorEgp: odParseDouble(
-                          floorCtrl.text,
-                          defaultValue: 50.0,
-                        ),
-                        roundingStepEgp: odParseDouble(
-                          roundCtrl.text,
-                          defaultValue: 5.0,
-                        ),
-                      );
-                      FocusManager.instance.primaryFocus?.unfocus();
-                      Navigator.of(sheetCtx).pop(tier);
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: OnDemandUI.brandOrange,
-                      foregroundColor: OnDemandUI.navyBg,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    icon: const Icon(Icons.check_rounded),
-                    label: Text(
-                      isArabic ? 'اعتماد الشريحة' : 'Apply Tier',
-                      style: const TextStyle(
-                        fontFamily: OnDemandUI.fontFamily,
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
+final result = await OnDemandUI.showDarkModal<PricingTierModel>(
+context: context,
+title: existing == null
+? (isArabic ? 'إضافة شريحة تسعير جديدة' : 'Add Pricing Tier')
+: (isArabic ? 'تعديل شريحة التسعير' : 'Edit Pricing Tier'),
+builder: (sheetCtx) {
+return StatefulBuilder(
+builder: (ctx, setModalState) {
+return Column(
+mainAxisSize: MainAxisSize.min,
+crossAxisAlignment: CrossAxisAlignment.stretch,
+children: [
+Row(
+children: [
+Expanded(
+child: TextField(
+controller: minCtrl,
+keyboardType: const TextInputType.numberWithOptions(
+decimal: true,
+),
+inputFormatters: [_decimalFormatter],
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic ? 'من سعر جملة (ج)' : 'Min Wholesale',
+),
+),
+),
+const SizedBox(width: 10),
+Expanded(
+child: TextField(
+controller: maxCtrl,
+enabled: !isOpenEnded,
+keyboardType: const TextInputType.numberWithOptions(
+decimal: true,
+),
+inputFormatters: [_decimalFormatter],
+style: TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: isOpenEnded ? Colors.white38 : Colors.white,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic ? 'إلى سعر جملة (ج)' : 'Max Wholesale',
+hint: isOpenEnded
+? (isArabic ? 'بلا حد أقصى' : 'No limit')
+: null,
+),
+),
+),
+],
+),
+const SizedBox(height: 10),
+Container(
+decoration: BoxDecoration(
+color: OnDemandUI.cardPetrol,
+borderRadius: BorderRadius.circular(12),
+border: Border.all(color: OnDemandUI.borderPetrol),
+),
+child: SwitchListTile(
+dense: true,
+title: Text(
+isArabic
+? 'شريحة مفتوحة (إلى ما لا نهاية)'
+: 'Open-ended tier (No upper limit)',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontSize: 13,
+fontWeight: FontWeight.bold,
+),
+),
+value: isOpenEnded,
+activeThumbColor: OnDemandUI.brandOrange,
+activeTrackColor:
+OnDemandUI.brandOrange.withValues(alpha: 0.35),
+onChanged: (val) {
+setModalState(() {
+isOpenEnded = val;
+validationError = null;
+if (val) maxCtrl.clear();
+});
+},
+),
+),
+const SizedBox(height: 12),
+Row(
+children: [
+Expanded(
+child: TextField(
+controller: percentCtrl,
+keyboardType: const TextInputType.numberWithOptions(
+decimal: true,
+),
+inputFormatters: [_decimalFormatter],
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: OnDemandUI.brandOrange,
+fontWeight: FontWeight.bold,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic ? 'نسبة الربح %' : 'Profit %',
+prefixIcon: Icons.percent_rounded,
+),
+),
+),
+const SizedBox(width: 10),
+Expanded(
+child: TextField(
+controller: floorCtrl,
+keyboardType: const TextInputType.numberWithOptions(
+decimal: true,
+),
+inputFormatters: [_decimalFormatter],
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: OnDemandUI.successGreen,
+fontWeight: FontWeight.bold,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic ? 'حد أدنى للربح (ج)' : 'Min Profit (EGP)',
+prefixIcon: Icons.shield_outlined,
+),
+),
+),
+],
+),
+const SizedBox(height: 12),
+TextField(
+controller: roundCtrl,
+keyboardType: const TextInputType.numberWithOptions(
+decimal: true,
+),
+inputFormatters: [_decimalFormatter],
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic
+? 'التقريب لأعلى لأقرب (ج) — مثال 5 أو 10'
+: 'Round Up Step (EGP) — e.g. 5 or 10',
+prefixIcon: Icons.trending_up_rounded,
+),
+),
+if (validationError != null) ...[
+const SizedBox(height: 10),
+Text(
+validationError!,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: OnDemandUI.dangerRed,
+fontSize: 12,
+fontWeight: FontWeight.bold,
+),
+),
+],
+const SizedBox(height: 18),
+SizedBox(
+height: 48,
+child: ElevatedButton.icon(
+onPressed: () {
+final minW = odParseDouble(minCtrl.text);
+final double? maxW =
+isOpenEnded || maxCtrl.text.trim().isEmpty
+? null
+: odParseDouble(maxCtrl.text);
+if (maxW != null && maxW < minW) {
+setModalState(() {
+validationError = isArabic
+? 'الحد الأقصى يجب أن يكون أكبر من أو يساوي الحد الأدنى'
+: 'Max wholesale must be >= Min wholesale';
+});
+return;
+}
+final tier = PricingTierModel(
+id: existing?.id ??
+'tier_${DateTime.now().millisecondsSinceEpoch}',
+minWholesale: minW,
+maxWholesale: maxW,
+profitPercent: odParseDouble(
+percentCtrl.text,
+defaultValue: 12.0,
+),
+minProfitFloorEgp: odParseDouble(
+floorCtrl.text,
+defaultValue: 50.0,
+),
+roundingStepEgp: odParseDouble(
+roundCtrl.text,
+defaultValue: 5.0,
+),
+);
+FocusManager.instance.primaryFocus?.unfocus();
+Navigator.of(sheetCtx).pop(tier);
+},
+style: ElevatedButton.styleFrom(
+backgroundColor: OnDemandUI.brandOrange,
+foregroundColor: OnDemandUI.navyBg,
+shape: RoundedRectangleBorder(
+borderRadius: BorderRadius.circular(12),
+),
+),
+icon: const Icon(Icons.check_rounded),
+label: Text(
+isArabic ? 'اعتماد الشريحة' : 'Apply Tier',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+fontSize: 15,
+fontWeight: FontWeight.bold,
+),
+),
+),
+),
+],
+);
+},
+);
+},
+);
 
-    _disposeControllersSafe([
-      minCtrl,
-      maxCtrl,
-      percentCtrl,
-      floorCtrl,
-      roundCtrl,
-    ]);
+_disposeControllersSafe([
+minCtrl,
+maxCtrl,
+percentCtrl,
+floorCtrl,
+roundCtrl,
+]);
 
-    if (result != null && mounted) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        setState(() {
-          if (index != null && index >= 0 && index < _pricingTiers.length) {
-            _pricingTiers[index] = result;
-          } else {
-            _pricingTiers.add(result);
-          }
-          _pricingTiers.sort((a, b) => a.minWholesale.compareTo(b.minWholesale));
-        });
-      });
-    }
-  }
+if (result != null && mounted) {
+WidgetsBinding.instance.addPostFrameCallback((_) {
+if (!mounted) return;
+setState(() {
+if (index != null && index >= 0 && index < _pricingTiers.length) {
+_pricingTiers[index] = result;
+} else {
+_pricingTiers.add(result);
+}
+_pricingTiers.sort((a, b) => a.minWholesale.compareTo(b.minWholesale));
+});
+});
+}
+}
 
-  Future<void> _openCategoryTtlModal() async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    final bool isArabic = context.isArabicRead;
-    final Map<String, TextEditingController> controllers = {};
-    final int fallbackTtl =
-    odParseInt(_defaultTtlController.text, defaultValue: 72);
+Future<void> _openCategoryTtlModal() async {
+FocusManager.instance.primaryFocus?.unfocus();
+final bool isArabic = context.isArabicRead;
+final Map<String, TextEditingController> controllers = {};
+final int fallbackTtl =
+odParseInt(_defaultTtlController.text, defaultValue: 72);
 
-    for (final cat in OnDemandTaxonomy.mainCategories) {
-      final hours = _categoryTtlHours[cat] ?? fallbackTtl;
-      controllers[cat] = TextEditingController(text: hours.toString());
-    }
+for (final cat in OnDemandTaxonomy.mainCategories) {
+final hours = _categoryTtlHours[cat] ?? fallbackTtl;
+controllers[cat] = TextEditingController(text: hours.toString());
+}
 
-    final savedMap = await OnDemandUI.showDarkModal<_TtlMap>(
-      context: context,
-      title: isArabic
-          ? 'صلاحية الكتالوج المتدرجة حسب القسم (بالساعات)'
-          : 'Tiered Category TTL (Hours)',
-      maxHeightFactor: 0.85,
-      builder: (sheetCtx) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              isArabic
-                  ? 'حدد عدد الساعات المسموح ببقاء المنتج "متاح" خلالها بدون تحديث من المورد قبل تجميده تلقائياً (مثال: 48 للابتوبات، 336 للكابلات).'
-                  : 'Set how many hours a product stays available without supplier sync before auto-freezing.',
-              style: const TextStyle(
-                fontFamily: OnDemandUI.fontFamily,
-                color: Colors.white60,
-                fontSize: 12,
-                height: 1.5,
-              ),
-            ),
-            const SizedBox(height: 14),
-            ...OnDemandTaxonomy.mainCategories.map((cat) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Row(
-                  children: [
-                    Expanded(
-                      flex: 3,
-                      child: Text(
-                        cat,
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      flex: 2,
-                      child: TextField(
-                        controller: controllers[cat],
-                        textAlign: TextAlign.center,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                        ],
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: OnDemandUI.brandOrange,
-                          fontWeight: FontWeight.bold,
-                        ),
-                        decoration: OnDemandUI.fieldDecoration(
-                          isArabic ? 'ساعة' : 'Hours',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 48,
-              child: ElevatedButton.icon(
-                onPressed: () {
-                  final _TtlMap nextMap = {};
-                  controllers.forEach((cat, ctrl) {
-                    nextMap[cat] =
-                        odParseInt(ctrl.text, defaultValue: fallbackTtl)
-                            .clamp(6, 720);
-                  });
-                  FocusManager.instance.primaryFocus?.unfocus();
-                  Navigator.of(sheetCtx).pop(nextMap);
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: OnDemandUI.brandOrange,
-                  foregroundColor: OnDemandUI.navyBg,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                icon: const Icon(Icons.check_rounded),
-                label: Text(
-                  isArabic ? 'تطبيق الصلاحيات' : 'Apply TTL Rules',
-                  style: const TextStyle(
-                    fontFamily: OnDemandUI.fontFamily,
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
+final savedMap = await OnDemandUI.showDarkModal<_TtlMap>(
+context: context,
+title: isArabic
+? 'صلاحية الكتالوج المتدرجة حسب القسم (بالساعات)'
+: 'Tiered Category TTL (Hours)',
+maxHeightFactor: 0.85,
+builder: (sheetCtx) {
+return Column(
+mainAxisSize: MainAxisSize.min,
+crossAxisAlignment: CrossAxisAlignment.stretch,
+children: [
+Text(
+isArabic
+? 'حدد عدد الساعات المسموح ببقاء المنتج "متاح" خلالها بدون تحديث من المورد قبل تجميده تلقائياً (مثال: 48 للابتوبات، 336 للكابلات).'
+: 'Set how many hours a product stays available without supplier sync before auto-freezing.',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white60,
+fontSize: 12,
+height: 1.5,
+),
+),
+const SizedBox(height: 14),
+...OnDemandTaxonomy.mainCategories.map((cat) {
+return Padding(
+padding: const EdgeInsets.only(bottom: 10),
+child: Row(
+children: [
+Expanded(
+flex: 3,
+child: Text(
+cat,
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: Colors.white,
+fontSize: 13,
+fontWeight: FontWeight.w600,
+),
+),
+),
+const SizedBox(width: 10),
+Expanded(
+flex: 2,
+child: TextField(
+controller: controllers[cat],
+textAlign: TextAlign.center,
+keyboardType: TextInputType.number,
+inputFormatters: [
+FilteringTextInputFormatter.digitsOnly,
+],
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+color: OnDemandUI.brandOrange,
+fontWeight: FontWeight.bold,
+),
+decoration: OnDemandUI.fieldDecoration(
+isArabic ? 'ساعة' : 'Hours',
+),
+),
+),
+],
+),
+);
+}),
+const SizedBox(height: 12),
+SizedBox(
+height: 48,
+child: ElevatedButton.icon(
+onPressed: () {
+final _TtlMap nextMap = {};
+controllers.forEach((cat, ctrl) {
+nextMap[cat] =
+odParseInt(ctrl.text, defaultValue: fallbackTtl)
+.clamp(6, 720);
+});
+FocusManager.instance.primaryFocus?.unfocus();
+Navigator.of(sheetCtx).pop(nextMap);
+},
+style: ElevatedButton.styleFrom(
+backgroundColor: OnDemandUI.brandOrange,
+foregroundColor: OnDemandUI.navyBg,
+shape: RoundedRectangleBorder(
+borderRadius: BorderRadius.circular(12),
+),
+),
+icon: const Icon(Icons.check_rounded),
+label: Text(
+isArabic ? 'تطبيق الصلاحيات' : 'Apply TTL Rules',
+style: const TextStyle(
+fontFamily: OnDemandUI.fontFamily,
+fontSize: 15,
+fontWeight: FontWeight.bold,
+),
+),
+),
+),
+],
+);
+},
+);
 
-    _disposeControllersSafe(controllers.values.toList());
+_disposeControllersSafe(controllers.values.toList());
 
-    if (savedMap != null && mounted) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        setState(() {
-          _categoryTtlHours = savedMap;
-        });
-      });
-    }
-  }
+if (savedMap != null && mounted) {
+WidgetsBinding.instance.addPostFrameCallback((_) {
+if (!mounted) return;
+setState(() {
+_categoryTtlHours = savedMap;
+});
+});
+}
+}
 
+// ================= [نهاية الجزء 1 من 2 — الصق الجزء 2 أسفل هذا السطر مباشرة] =================
   @override
   Widget build(BuildContext context) {
     final bool isArabic = context.isArabic;
@@ -1207,8 +1212,8 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
             appBar: OnDemandUI.buildAppBar(
               context,
               title: context.tr(
-                'إعدادات المتجر والأتمتة (صفر ثوابت)',
-                'Master Store & Automation Config',
+                'الإعدادات الشاملة للنظام والمتجر',
+                'Master System & Store Settings',
               ),
             ),
             body: SingleChildScrollView(
@@ -1216,10 +1221,165 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  // 1. الإعدادات العامة للمتجر والنظام
+                  _buildSectionCard(
+                    title: context.tr(
+                      'الإعدادات العامة للمتجر والنظام',
+                      'General Store & System Settings',
+                    ),
+                    icon: Icons.settings_applications_rounded,
+                    children: [
+                      _buildQuickSettingsTile(
+                        title: context.tr(
+                          'طرق الدفع والتحصيل والـ QR',
+                          'Payment Methods & QR',
+                        ),
+                        subtitle: context.tr(
+                          'إنستا باي والمحافظ الإلكترونية',
+                          'InstaPay & E-Wallets',
+                        ),
+                        icon: Icons.qr_code_2_rounded,
+                        onTap: () => showModalBottomSheet(
+                          context: context,
+                          isScrollControlled: true,
+                          backgroundColor: Colors.transparent,
+                          builder: (_) => const PaymentGatewaysBottomSheet(),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      _buildQuickSettingsTile(
+                        title: context.tr(
+                          'إعدادات المساعد الذكي ناصح ✨',
+                          'Naaseh AI Settings ✨',
+                        ),
+                        subtitle: context.tr(
+                          'الدعم الفني، السياسات، وإعدادات الصوت',
+                          'Support, policies & voice settings',
+                        ),
+                        icon: Icons.auto_awesome_rounded,
+                        onTap: () => showModalBottomSheet(
+                          context: context,
+                          isScrollControlled: true,
+                          backgroundColor: Colors.transparent,
+                          builder: (_) => const NaasehControlBottomSheet(),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      _buildQuickSettingsTile(
+                        title: context.tr(
+                          'كاش باك الأمانة والولاء',
+                          'Honest CashBack & Loyalty',
+                        ),
+                        subtitle: context.tr(
+                          'نسبة الكاش باك والحد الأدنى للطلب',
+                          'CashBack rate & limits',
+                        ),
+                        icon: Icons.verified_rounded,
+                        onTap: () => showModalBottomSheet(
+                          context: context,
+                          isScrollControlled: true,
+                          backgroundColor: Colors.transparent,
+                          builder: (_) => const CashbackControlBottomSheet(),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      _buildQuickSettingsTile(
+                        title: context.tr(
+                          'شريط الأخبار الحي والإعلانات',
+                          'Live News Ticker',
+                        ),
+                        subtitle: context.tr(
+                          'التحكم المباشر والإعلان العاجل',
+                          'Live feed & custom notice',
+                        ),
+                        icon: Icons.campaign_rounded,
+                        onTap: () => showModalBottomSheet(
+                          context: context,
+                          isScrollControlled: true,
+                          backgroundColor: Colors.transparent,
+                          builder: (_) => const TickerControlBottomSheet(),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      _buildQuickSettingsTile(
+                        title: context.tr(
+                          'فريق العمل والصلاحيات',
+                          'Staff & Permissions',
+                        ),
+                        subtitle: context.tr(
+                          'تحديد الشاشات المسموحة للموظفين',
+                          'Manage staff screen access',
+                        ),
+                        icon: Icons.group_add_rounded,
+                        onTap: () => showModalBottomSheet(
+                          context: context,
+                          isScrollControlled: true,
+                          backgroundColor: Colors.transparent,
+                          builder: (_) => const StaffManagementBottomSheet(),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      _buildQuickSettingsTile(
+                        title: context.tr(
+                          'إصدارات وتحديثات التطبيق',
+                          'App Version & Updates',
+                        ),
+                        subtitle: context.tr(
+                          'إرسال إشعارات التحديث للعملاء',
+                          'Push app update alerts',
+                        ),
+                        icon: Icons.system_update_rounded,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const AppUpdateAdminScreen(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // 2. معلومات وحالة النظام (البندين القدام بتوع إعدادات الهيدر)
+                  _buildSectionCard(
+                    title: context.tr(
+                      'معلومات وحالة النظام',
+                      'System Status & Info',
+                    ),
+                    icon: Icons.dns_rounded,
+                    children: [
+                      _buildSystemInfoRow(
+                        icon: Icons.cloud_done_rounded,
+                        iconColor: OnDemandUI.successGreen,
+                        title: context.tr(
+                          'خوادم قاعدة البيانات (Firebase)',
+                          'Database Servers (Firebase)',
+                        ),
+                        subtitle: context.tr(
+                          'متصل وتعمل بكفاءة عالية',
+                          'Connected and running smoothly',
+                        ),
+                        subtitleColor: OnDemandUI.successGreen,
+                      ),
+                      const SizedBox(height: 8),
+                      _buildSystemInfoRow(
+                        icon: Icons.verified_outlined,
+                        iconColor: OnDemandUI.brandOrange,
+                        title: context.tr(
+                          'إصدار النظام الحالي',
+                          'Current System Version',
+                        ),
+                        subtitle: 'ERP Core v3.0.0 — Unified Hub',
+                        subtitleColor: Colors.white70,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
                   _buildHeaderKillSwitchCard(context),
                   const SizedBox(height: 16),
 
-                  // 1. الظهور على المتجر الرئيسي ولغة المصداقية (الشارات الـ 3)
+                  // 3. الظهور على المتجر الرئيسي ولغة المصداقية (الشارات الـ 3)
                   _buildSectionCard(
                     title: context.tr(
                       'لغة المصداقية والشارات الـ 3 على الهوم',
@@ -1289,8 +1449,6 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                         ),
                       ),
                       const SizedBox(height: 12),
-
-                      // شارة المخزون المملوك
                       TextField(
                         controller: _ownedBadgeArController,
                         style: const TextStyle(
@@ -1313,8 +1471,6 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                             setState(() => _ownedStockBadgeColorHex = hex),
                       ),
                       const SizedBox(height: 12),
-
-                      // شارة الأمانة (تظهر للعميل بصياغة آمنة بدون كلمة أمانة)
                       TextField(
                         controller: _consignBadgeArController,
                         style: const TextStyle(
@@ -1337,8 +1493,6 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                             setState(() => _consignmentBadgeColorHex = hex),
                       ),
                       const SizedBox(height: 12),
-
-                      // شارة التوريد عند الطلب (ممنوع 24-48 ساعة)
                       TextField(
                         controller: _onDemandBadgeArController,
                         style: const TextStyle(
@@ -1362,8 +1516,6 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                             setState(() => _onDemandBadgeColorHex = hex),
                       ),
                       const SizedBox(height: 10),
-
-                      // خيار إظهار حقول الإنجليزي الاختيارية فقط عند الحاجة
                       InkWell(
                         onTap: () => setState(() =>
                         _showOptionalEnglishFields =
@@ -1464,7 +1616,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // 2. نظام الدفعات المجمعة للموردين (Supplier Inquiry Batching)
+                  // 4. نظام الدفعات المجمعة للموردين
                   _buildSectionCard(
                     title: context.tr(
                       'نظام الدفعات المجمّعة للموردين (بدون إزعاج)',
@@ -1596,7 +1748,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // 3. سياسة العربون الذكي والسلة المختلطة وبوابات الدفع
+                  // 5. سياسة العربون الذكي والسلة المختلطة وبوابات الدفع
                   _buildSectionCard(
                     title: context.tr(
                       'العربون الذكي، السلة المختلطة، والدفع',
@@ -1744,7 +1896,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // 4. محرك التسعير التلقائي والحد الأدنى للربح
+                  // 6. محرك التسعير التلقائي والحد الأدنى للربح
                   _buildSectionCard(
                     title: context.tr(
                       'محرك التسعير التلقائي والحد الأدنى للربح',
@@ -1978,7 +2130,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // 5. بوت التليجرام والرابط السحري والأتمتة
+                  // 7. بوت التليجرام والرابط السحري والأتمتة
                   _buildSectionCard(
                     title: context.tr(
                       'بوت التليجرام والرابط السحري والأتمتة',
@@ -2085,7 +2237,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // 6. حراس الأمان والمهل الزمنية
+                  // 8. حراس الأمان والمهل الزمنية
                   _buildSectionCard(
                     title: context.tr(
                       'حراس الأمان والمهل الزمنية (SLA & TTL)',
@@ -2273,7 +2425,7 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // 7. مختبر السوق 80/20
+                  // 9. مختبر السوق 80/20
                   _buildSectionCard(
                     title: context.tr(
                       'معايير مختبر السوق 80/20 (التخرج للمخزون الخاص)',
@@ -2408,11 +2560,177 @@ class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
                       ),
                     ),
                   ),
+                  const SizedBox(height: 18),
+
+                  // 10. صيانة وتنظيف قاعدة البيانات الانتقائي (بالهوية الكحلي والبرتقالي)
+                  _buildSectionCard(
+                    title: context.tr(
+                      'صيانة وتنظيف قاعدة البيانات (Firebase)',
+                      'Database Maintenance & Selective Reset',
+                    ),
+                    icon: Icons.cleaning_services_rounded,
+                    children: [
+                      Text(
+                        context.tr(
+                          'تصفير انتقائي لبيانات الاختبار أو بعد الجرد مع حماية تامة لجميع الإعدادات والثوابت.',
+                          'Selectively clear test or post-audit data while protecting all settings & constants.',
+                        ),
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: Colors.white70,
+                          fontSize: 12,
+                          height: 1.5,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        height: 48,
+                        child: ElevatedButton.icon(
+                          onPressed: () => showModalBottomSheet(
+                            context: context,
+                            isScrollControlled: true,
+                            backgroundColor: Colors.transparent,
+                            builder: (_) => const SelectiveFirebaseResetSheet(),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: OnDemandUI.navyBg,
+                            foregroundColor: OnDemandUI.brandOrange,
+                            elevation: 0,
+                            side: const BorderSide(
+                              color: OnDemandUI.brandOrange,
+                              width: 1.4,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          icon: const Icon(Icons.cleaning_services_rounded),
+                          label: Text(
+                            context.tr(
+                              'التنظيف الانتقائي لقاعدة البيانات',
+                              'Selective Firebase Reset',
+                            ),
+                            style: const TextStyle(
+                              fontFamily: OnDemandUI.fontFamily,
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ),
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildSystemInfoRow({
+    required IconData icon,
+    required Color iconColor,
+    required String title,
+    required String subtitle,
+    required Color subtitleColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: OnDemandUI.navyBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: OnDemandUI.borderPetrol),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: iconColor, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontFamily: OnDemandUI.fontFamily,
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  style: TextStyle(
+                    fontFamily: OnDemandUI.fontFamily,
+                    color: subtitleColor,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuickSettingsTile({
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: OnDemandUI.navyBg,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: OnDemandUI.borderPetrol),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: OnDemandUI.brandOrange, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontFamily: OnDemandUI.fontFamily,
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      fontFamily: OnDemandUI.fontFamily,
+                      color: Colors.white60,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              context.isArabic
+                  ? Icons.chevron_left_rounded
+                  : Icons.chevron_right_rounded,
+              textDirection: TextDirection.ltr,
+              color: OnDemandUI.brandOrange,
+              size: 20,
+            ),
+          ],
+        ),
       ),
     );
   }

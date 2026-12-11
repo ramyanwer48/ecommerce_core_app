@@ -13,6 +13,8 @@ enum CatalogSourceType {
       case 'telegramChannel':
         return CatalogSourceType.telegramChannel;
       case 'telegramForward':
+      case 'telegramBot':
+      case 'whatsappBot':
         return CatalogSourceType.telegramForward;
       case 'googleSheet':
         return CatalogSourceType.googleSheet;

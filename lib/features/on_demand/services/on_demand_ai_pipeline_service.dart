@@ -246,7 +246,7 @@ class OnDemandAiPipelineService {
   }
 
   // =======================================================
-  // 1. الاستماع لصندوق الاستيراد الجماعي والحجر الصحي
+  // 1. الاستماع لصندوق الاستيراد الجماعي والحجر الصحي (مع حماية كل مستند)
   // =======================================================
 
   Stream<List<OnDemandStagingItemModel>> watchStagingItems({
@@ -260,9 +260,14 @@ class OnDemandAiPipelineService {
     final finalQuery = limit > 0 ? filteredQuery.limit(limit) : filteredQuery;
 
     return finalQuery.snapshots().map((snap) {
-      final list = snap.docs
-          .map((d) => OnDemandStagingItemModel.fromJson(d.data(), d.id))
-          .toList();
+      final List<OnDemandStagingItemModel> list = [];
+      for (final d in snap.docs) {
+        try {
+          list.add(OnDemandStagingItemModel.fromJson(d.data(), d.id));
+        } catch (_) {
+          // تخطي أي مستند تالف دون إسقاط باقي عناصر صندوق المراجعة
+        }
+      }
       list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       return list;
     });
@@ -747,7 +752,6 @@ class OnDemandAiPipelineService {
 
   // =======================================================
   // 2C. التحليل المباشر من صورة داخل نافذة «منتج توريد جديد»
-  // (استخراج الاسم + الماركة + الموديل + القسم + الجملة + الوصف + صور جوجل)
   // =======================================================
 
   Future<DirectProductPhotoExtractionResult> analyzeProductImagesForForm({
@@ -793,9 +797,7 @@ class OnDemandAiPipelineService {
         );
         final url = await ref.getDownloadURL();
         uploadedUrls.add(url);
-      } catch (_) {
-        // نكمل التحليل حتى لو تعذر رفع صورة معينة
-      }
+      } catch (_) {}
     }
 
     if (base64Images.isEmpty) {
@@ -828,7 +830,6 @@ class OnDemandAiPipelineService {
     final double extractedWholesale =
     odParseDouble(aiData['extractedWholesalePrice']);
 
-    // تجهيز جملة بحث دقيقة لتوليد الوصف وجلب صور جوجل بالتوازي
     final queryParts = <String>[
       if (selectedName.isNotEmpty) selectedName,
       if (brand.isNotEmpty &&
@@ -883,7 +884,6 @@ class OnDemandAiPipelineService {
     );
   }
 
-  /// مساعد موحّد لبناء وحفظ عنصر المسودة بدقة (نفس المورد مقابل مورد بديل مقابل مكرر بالصندوق)
   Future<OnDemandStagingItemModel> _buildAndSaveStagingItem({
     required String batchId,
     required OnDemandSupplierModel supplier,
@@ -1020,7 +1020,6 @@ class OnDemandAiPipelineService {
     return stagingItem;
   }
 
-  /// دمج عدة كروت معلّقة لنفس المنتج (زوايا مختلفة) داخل كارت أساسي واحد
   Future<OnDemandStagingItemModel> mergeStagingItemsIntoOne({
     required OnDemandStagingItemModel primaryItem,
     required List<OnDemandStagingItemModel> secondaryItems,
@@ -1138,7 +1137,6 @@ class OnDemandAiPipelineService {
     return mergedPrimary;
   }
 
-  /// إعادة محاولة تحليل الـ AI لصورة أو لجميع زوايا الكارت دون إعادة رفعها
   Future<void> retryStagingAiAnalysis({
     required OnDemandStagingItemModel item,
     required OnDemandConfigModel config,
