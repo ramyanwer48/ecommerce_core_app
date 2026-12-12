@@ -12,7 +12,7 @@ import '../../../core/localization/locale_cubit.dart';
 
 // استدعاءات الشاشات المطلوبة
 import 'storekeeper_audit_screen.dart';
-import 'manage_products_screen.dart';
+import 'unified_products_hub_screen.dart';
 import 'admin_banner_screen.dart';
 import 'manual_purchase_screen.dart';
 import 'purchases_history_screen.dart';
@@ -26,9 +26,6 @@ import '../../partners/ui/supplier_screen.dart';
 import '../../partners/ui/customers_screen.dart';
 import '../../partners/ui/partners_management_screen.dart';
 import 'manage_returns_screen.dart';
-import 'widgets/naaseh_control_sheet.dart';
-import 'app_update_admin_screen.dart';
-import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_hub_screen.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_staging_inbox_screen.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_suppliers_screen.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_runners_screen.dart';
@@ -238,57 +235,25 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
+  void _openUnifiedProductsHub({int initialTabIndex = 0}) {
+    HapticFeedback.lightImpact();
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BlocProvider<OnDemandCubit>(
+          create: (_) => OnDemandCubit()..startWatching(),
+          child: UnifiedProductsHubScreen(initialTabIndex: initialTabIndex),
+        ),
+      ),
+    );
+  }
+
   void _showReconciliationDialog(BuildContext context) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => const ReconciliationBottomSheet(),
-    );
-  }
-
-  void _showStaffManagementSheet(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => const StaffManagementBottomSheet(),
-    );
-  }
-
-  void _showPaymentGatewaysSettingsSheet(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => const PaymentGatewaysBottomSheet(),
-    );
-  }
-
-  void _showTickerControlSheet(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => const TickerControlBottomSheet(),
-    );
-  }
-
-  void _showCashbackControlSheet(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => const CashbackControlBottomSheet(),
-    );
-  }
-
-  void _showNaasehControlSheet(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => const NaasehControlBottomSheet(),
     );
   }
 
@@ -690,7 +655,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      context.tr('إدارة المرتجعات', 'Returns Management'),
+                      context.tr(
+                        'إدارة المرتجعات والاستبدال',
+                        'Returns & Exchanges',
+                      ),
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
@@ -705,11 +673,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           ? 'يوجد ${context.fmtNum(count)} طلب في انتظار المراجعة'
                           : '$count ${count == 1 ? 'request' : 'requests'} pending review')
                           : context.tr(
-                        'لا توجد طلبات مرتجعات معلقة',
-                        'No pending return requests',
+                        'لا توجد طلبات مرتجعات معلقة — اضغط للفتح',
+                        'No pending return requests — tap to open',
                       ),
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 12.2,
                         fontFamily: 'Cairo',
                         color: hasReturns
                             ? Colors.orange.shade700
@@ -977,7 +945,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     ),
                     const SizedBox(height: 16),
 
-                    // كارت تنبيه المرتجعات المباشر
+                    // كارت تنبيه وإدارة المرتجعات المباشر (بديل الكارت المكرر)
                     StreamBuilder<QuerySnapshot>(
                       stream: FirebaseFirestore.instance
                           .collection('return_requests')
@@ -1003,12 +971,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     const SizedBox(height: 22),
 
                     // =====================================================
-                    // 1. الطلبات والتوريد والشحن
+                    // 1. الطلبات والشحن والمناديب
                     // =====================================================
                     _buildSectionTitle(
                       context.tr(
-                        'الطلبات والتوريد والشحن',
-                        'Orders, On-Demand & Shipping',
+                        'الطلبات والشحن والمناديب',
+                        'Orders, Shipping & Runners',
                       ),
                       Icons.local_shipping_rounded,
                     ),
@@ -1028,20 +996,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         onTap: () => context.push(Routes.adminOrders),
                       ),
                       _buildDirectActionCard(
-                        title: context.tr('غرفة عمليات التوريد', 'On-Demand Hub'),
-                        subtitle: context.tr('الأمانة، التوريد، والأرباح', 'Hub & P&L'),
-                        icon: Icons.hub_rounded,
-                        color: const Color(0xFFFF8C24),
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const OnDemandHubScreen(),
-                          ),
-                        ),
-                      ),
-                      _buildDirectActionCard(
                         title: context.tr('بوالص الشحن', 'Waybills'),
-                        subtitle: context.tr('إسناد وطباعة SideUp / بوسطة', 'Assign & Print'),
+                        subtitle: context.tr(
+                          'إسناد وطباعة SideUp / بوسطة',
+                          'Assign & Print',
+                        ),
                         icon: Icons.receipt_long_rounded,
                         color: Colors.deepPurple.shade600,
                         onTap: () => Navigator.push(
@@ -1052,8 +1011,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         ),
                       ),
                       _buildDirectActionCard(
-                        title: context.tr('شركات الشحن والعهدة', 'Shipping Carriers'),
-                        subtitle: context.tr('حسابات ومستحقات الشحن', 'Courier clearing'),
+                        title: context.tr(
+                          'شركات الشحن والعهدة',
+                          'Shipping Carriers',
+                        ),
+                        subtitle: context.tr(
+                          'حسابات ومستحقات الشحن',
+                          'Courier clearing',
+                        ),
                         icon: Icons.directions_car_rounded,
                         color: Colors.lightBlue.shade700,
                         onTap: () => Navigator.push(
@@ -1064,14 +1029,21 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         ),
                       ),
                       _buildDirectActionCard(
-                        title: context.tr('إدارة المرتجعات', 'Returns & Refunds'),
-                        subtitle: context.tr('الاسترجاع والاستبدال', 'Review returns'),
-                        icon: Icons.assignment_return_rounded,
-                        color: Colors.red.shade600,
+                        title: context.tr('مناديب التوريد', 'On-Demand Runners'),
+                        subtitle: context.tr(
+                          'التجميع، العهدة، والأتعاب',
+                          'Runners & custody',
+                        ),
+                        icon: Icons.delivery_dining_rounded,
+                        color: Colors.teal.shade700,
+                        badgeText: context.tr('توريد', 'On-Demand'),
                         onTap: () => Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (_) => const ManageReturnsScreen(),
+                            builder: (_) => BlocProvider<OnDemandCubit>(
+                              create: (_) => OnDemandCubit()..startWatching(),
+                              child: const OnDemandRunnersScreen(),
+                            ),
                           ),
                         ),
                       ),
@@ -1101,14 +1073,20 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       ),
                       _buildDirectActionCard(
                         title: context.tr('فواتير المبيعات', 'Sales Invoices'),
-                        subtitle: context.tr('سجل فواتير المقر والأونلاين', 'Invoices log'),
+                        subtitle: context.tr(
+                          'سجل فواتير المقر والأونلاين',
+                          'Invoices log',
+                        ),
                         icon: Icons.receipt_rounded,
                         color: Colors.teal.shade600,
                         onTap: () => context.push(Routes.salesInvoices),
                       ),
                       _buildDirectActionCard(
                         title: context.tr('حسابات العملاء', 'Customers'),
-                        subtitle: context.tr('المدينون وكشوف الحساب', 'Customer ledgers'),
+                        subtitle: context.tr(
+                          'المدينون وكشوف الحساب',
+                          'Customer ledgers',
+                        ),
                         icon: Icons.groups_rounded,
                         color: Colors.blueGrey.shade700,
                         onTap: () => Navigator.push(
@@ -1122,19 +1100,126 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     const SizedBox(height: 20),
 
                     // =====================================================
-                    // 3. المخزون والكتالوج واستيراد AI
+                    // 3. المنتجات والمخزون والجرد
                     // =====================================================
                     _buildSectionTitle(
                       context.tr(
-                        'المخزون والكتالوج واستيراد AI',
-                        'Stock, Catalog & AI Import',
+                        'المنتجات والمخزون والجرد',
+                        'Products, Stock & Audit',
                       ),
                       Icons.inventory_2_rounded,
                     ),
                     _buildCardsGrid([
                       _buildDirectActionCard(
-                        title: context.tr('صندوق استيراد AI ✨', 'AI Staging Inbox ✨'),
-                        subtitle: context.tr('منتجات البوت والحجر الصحي', 'Bot items & review'),
+                        title: context.tr(
+                          'إدارة المنتجات والكتالوج',
+                          'Products & Catalog Hub',
+                        ),
+                        subtitle: context.tr(
+                          'المخزون، التوريد، السوق ومقارنة AI',
+                          'Stock, On-Demand & AI Compare',
+                        ),
+                        icon: Icons.dashboard_customize_rounded,
+                        color: const Color(0xFFFF8C24),
+                        badgeText: context.tr('مخزون + توريد', 'Unified'),
+                        onTap: () => _openUnifiedProductsHub(),
+                      ),
+                      _buildDirectActionCard(
+                        title: context.tr('التصنيفات والأقسام', 'Categories'),
+                        subtitle: context.tr(
+                          'إدارة هيكلة أقسام المتجر',
+                          'Store sections',
+                        ),
+                        icon: Icons.category_rounded,
+                        color: Colors.purple.shade600,
+                        onTap: () => context.push(Routes.manageCategories),
+                      ),
+                      _buildDirectActionCard(
+                        title: context.tr('إدارة الجرد والتوالف', 'Inventory Audit'),
+                        subtitle: context.tr(
+                          'اعتمادات الجرد والفروق',
+                          'Audits & damages',
+                        ),
+                        icon: Icons.fact_check_rounded,
+                        color: Colors.grey.shade800,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const InventoryAuditScreen(),
+                          ),
+                        ),
+                      ),
+                      _buildDirectActionCard(
+                        title: context.tr(
+                          'جرد فعلي (واجهة الموظف)',
+                          'Staff Audit View',
+                        ),
+                        subtitle: context.tr(
+                          'شاشة جرد أمين المخزن',
+                          'Storekeeper screen',
+                        ),
+                        icon: Icons.qr_code_scanner_rounded,
+                        color: Colors.pink.shade500,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const StorekeeperAuditScreen(),
+                          ),
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 20),
+
+                    // =====================================================
+                    // 4. المشتريات واستيراد AI والموردين
+                    // =====================================================
+                    _buildSectionTitle(
+                      context.tr(
+                        'المشتريات واستيراد AI والموردين',
+                        'Purchases, AI Import & Suppliers',
+                      ),
+                      Icons.shopping_cart_checkout_rounded,
+                    ),
+                    _buildCardsGrid([
+                      _buildDirectActionCard(
+                        title: context.tr('فاتورة مشتريات AI ✨', 'AI Purchase ✨'),
+                        subtitle: context.tr(
+                          'قراءة الفاتورة بالذكاء الاصطناعي',
+                          'AI scanner',
+                        ),
+                        icon: Icons.document_scanner_rounded,
+                        color: Colors.deepPurple,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const AiPurchaseScreen(),
+                          ),
+                        ),
+                      ),
+                      _buildDirectActionCard(
+                        title: context.tr('فاتورة مشتريات يدوية', 'Manual Purchase'),
+                        subtitle: context.tr(
+                          'إدخال بضاعة مخزون (FIFO)',
+                          'Manual FIFO entry',
+                        ),
+                        icon: Icons.edit_document,
+                        color: Colors.blue.shade700,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const ManualPurchaseScreen(),
+                          ),
+                        ),
+                      ),
+                      _buildDirectActionCard(
+                        title: context.tr(
+                          'صندوق استيراد التوريد AI ✨',
+                          'On-Demand AI Inbox ✨',
+                        ),
+                        subtitle: context.tr(
+                          'منتجات البوت والحجر الصحي',
+                          'Bot items & review',
+                        ),
                         icon: Icons.auto_awesome_motion_rounded,
                         color: Colors.indigo.shade600,
                         badgeText: context.tr('بوت AI', 'AI Bot'),
@@ -1149,90 +1234,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         ),
                       ),
                       _buildDirectActionCard(
-                        title: context.tr('إدارة منتجات المخزون', 'Manage Products'),
-                        subtitle: context.tr('إضافة وتعديل وتسعير البضاعة', 'Stock catalog'),
-                        icon: Icons.format_list_bulleted_rounded,
-                        color: Colors.amber.shade800,
-                        badgeText: context.tr('مخزون', 'Stock'),
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const ManageProductsScreen(),
-                          ),
+                        title: context.tr(
+                          'سجل فواتير المشتريات',
+                          'Purchase History',
                         ),
-                      ),
-                      _buildDirectActionCard(
-                        title: context.tr('التصنيفات والأقسام', 'Categories'),
-                        subtitle: context.tr('إدارة هيكلة أقسام المتجر', 'Store sections'),
-                        icon: Icons.category_rounded,
-                        color: Colors.purple.shade600,
-                        onTap: () => context.push(Routes.manageCategories),
-                      ),
-                      _buildDirectActionCard(
-                        title: context.tr('إدارة الجرد والتوالف', 'Inventory Audit'),
-                        subtitle: context.tr('اعتمادات الجرد والفروق', 'Audits & damages'),
-                        icon: Icons.fact_check_rounded,
-                        color: Colors.grey.shade800,
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const InventoryAuditScreen(),
-                          ),
+                        subtitle: context.tr(
+                          'أرشيف فواتير الشراء',
+                          'Purchases archive',
                         ),
-                      ),
-                      _buildDirectActionCard(
-                        title: context.tr('جرد فعلي (واجهة الموظف)', 'Staff Audit View'),
-                        subtitle: context.tr('شاشة جرد أمين المخزن', 'Storekeeper screen'),
-                        icon: Icons.qr_code_scanner_rounded,
-                        color: Colors.pink.shade500,
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const StorekeeperAuditScreen(),
-                          ),
-                        ),
-                      ),
-                    ]),
-                    const SizedBox(height: 20),
-
-                    // =====================================================
-                    // 4. المشتريات والموردين (مخزون + توريد + مناديب)
-                    // =====================================================
-                    _buildSectionTitle(
-                      context.tr(
-                        'المشتريات والموردين',
-                        'Purchases & Suppliers',
-                      ),
-                      Icons.shopping_cart_checkout_rounded,
-                    ),
-                    _buildCardsGrid([
-                      _buildDirectActionCard(
-                        title: context.tr('فاتورة مشتريات AI ✨', 'AI Purchase ✨'),
-                        subtitle: context.tr('قراءة الفاتورة بالذكاء الاصطناعي', 'AI scanner'),
-                        icon: Icons.document_scanner_rounded,
-                        color: Colors.deepPurple,
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const AiPurchaseScreen(),
-                          ),
-                        ),
-                      ),
-                      _buildDirectActionCard(
-                        title: context.tr('فاتورة مشتريات يدوية', 'Manual Purchase'),
-                        subtitle: context.tr('إدخال بضاعة مخزون (FIFO)', 'Manual FIFO entry'),
-                        icon: Icons.edit_document,
-                        color: Colors.blue.shade700,
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const ManualPurchaseScreen(),
-                          ),
-                        ),
-                      ),
-                      _buildDirectActionCard(
-                        title: context.tr('سجل فواتير المشتريات', 'Purchase History'),
-                        subtitle: context.tr('أرشيف فواتير الشراء', 'Purchases archive'),
                         icon: Icons.history_rounded,
                         color: Colors.indigo,
                         onTap: () => Navigator.push(
@@ -1244,7 +1253,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       ),
                       _buildDirectActionCard(
                         title: context.tr('موردو المخزون', 'Stock Suppliers'),
-                        subtitle: context.tr('أرصدة وكشوف حساب الموردين', 'Supplier ledgers'),
+                        subtitle: context.tr(
+                          'أرصدة وكشوف حساب الموردين',
+                          'Supplier ledgers',
+                        ),
                         icon: Icons.store_mall_directory_rounded,
                         color: Colors.brown.shade600,
                         badgeText: context.tr('مخزون', 'Stock'),
@@ -1257,7 +1269,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       ),
                       _buildDirectActionCard(
                         title: context.tr('موردو التوريد', 'On-Demand Suppliers'),
-                        subtitle: context.tr('الدفعات، البوت، وكشف الحساب', 'Suppliers & accounts'),
+                        subtitle: context.tr(
+                          'الدفعات، البوت، وكشف الحساب',
+                          'Suppliers & accounts',
+                        ),
                         icon: Icons.storefront_rounded,
                         color: const Color(0xFFFF8C24),
                         badgeText: context.tr('توريد', 'On-Demand'),
@@ -1267,22 +1282,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                             builder: (_) => BlocProvider<OnDemandCubit>(
                               create: (_) => OnDemandCubit()..startWatching(),
                               child: const OnDemandSuppliersScreen(),
-                            ),
-                          ),
-                        ),
-                      ),
-                      _buildDirectActionCard(
-                        title: context.tr('مناديب التوريد', 'On-Demand Runners'),
-                        subtitle: context.tr('التجميع، العهدة، والأتعاب', 'Runners & custody'),
-                        icon: Icons.delivery_dining_rounded,
-                        color: Colors.teal.shade700,
-                        badgeText: context.tr('توريد', 'On-Demand'),
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => BlocProvider<OnDemandCubit>(
-                              create: (_) => OnDemandCubit()..startWatching(),
-                              child: const OnDemandRunnersScreen(),
                             ),
                           ),
                         ),
@@ -1303,7 +1302,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     _buildCardsGrid([
                       _buildDirectActionCard(
                         title: context.tr('المركز المالي والخزينة', 'Treasury'),
-                        subtitle: context.tr('النقدية، المصروفات، والأرباح', 'Cash & profit'),
+                        subtitle: context.tr(
+                          'النقدية، المصروفات، والأرباح',
+                          'Cash & profit',
+                        ),
                         icon: Icons.account_balance_wallet_rounded,
                         color: Colors.green.shade800,
                         onTap: () => Navigator.push(
@@ -1314,8 +1316,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         ),
                       ),
                       _buildDirectActionCard(
-                        title: context.tr('إدارة الشركاء والأرباح', 'Partners & Shares'),
-                        subtitle: context.tr('رأس المال ونسب التوزيع', 'Capital & shares'),
+                        title: context.tr(
+                          'إدارة الشركاء والأرباح',
+                          'Partners & Shares',
+                        ),
+                        subtitle: context.tr(
+                          'رأس المال ونسب التوزيع',
+                          'Capital & shares',
+                        ),
                         icon: Icons.handshake_rounded,
                         color: const Color(0xFF0D1B2A),
                         onTap: () => Navigator.push(
@@ -1326,50 +1334,52 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         ),
                       ),
                       _buildDirectActionCard(
-                        title: context.tr('المطابقة والتدقيق المالي', 'Financial Audit'),
-                        subtitle: context.tr('فحص العجز والزيادة الصفرية', 'Zero-gap check'),
+                        title: context.tr(
+                          'المطابقة والتدقيق المالي',
+                          'Financial Audit',
+                        ),
+                        subtitle: context.tr(
+                          'فحص العجز والزيادة الصفرية',
+                          'Zero-gap check',
+                        ),
                         icon: Icons.fact_check_outlined,
                         color: const Color(0xFF00796B),
                         onTap: () => _showReconciliationDialog(context),
-                      ),
-                      _buildDirectActionCard(
-                        title: context.tr('طرق الدفع والـ QR', 'Payment & QR'),
-                        subtitle: context.tr('إنستا باي والمحافظ الإلكترونية', 'InstaPay & wallets'),
-                        icon: Icons.qr_code_2_rounded,
-                        color: const Color(0xFFFF9F0A),
-                        onTap: () => _showPaymentGatewaysSettingsSheet(context),
                       ),
                     ]),
                     const SizedBox(height: 20),
 
                     // =====================================================
-                    // 6. الإعدادات والتسويق والإدارة
+                    // 6. الإعدادات والتسويق
                     // =====================================================
                     _buildSectionTitle(
                       context.tr(
-                        'الإعدادات والتسويق والإدارة',
-                        'Settings, Marketing & Admin',
+                        'الإعدادات والتسويق',
+                        'Settings & Marketing',
                       ),
                       Icons.tune_rounded,
                     ),
                     _buildCardsGrid([
                       _buildDirectActionCard(
-                        title: context.tr('الإعدادات الشاملة', 'Master Settings'),
-                        subtitle: context.tr('المتجر، التوريد، والتنظيف', 'All settings & reset'),
+                        title: context.tr(
+                          'الإعدادات الشاملة للنظام',
+                          'Master Settings',
+                        ),
+                        subtitle: context.tr(
+                          'الدفع، ناصح، الفريق، التوريد والتنظيف',
+                          'Payments, Naaseh, Staff & All',
+                        ),
                         icon: Icons.tune_rounded,
                         color: const Color(0xFFFF8C24),
+                        badgeText: context.tr('الكل هنا', 'All-in-One'),
                         onTap: _openFullMasterSettings,
                       ),
                       _buildDirectActionCard(
-                        title: context.tr('إعدادات المساعد ناصح ✨', 'Naaseh Settings ✨'),
-                        subtitle: context.tr('السياسات، الضمان، والصوت', 'AI assistant config'),
-                        icon: Icons.auto_awesome_rounded,
-                        color: const Color(0xFF0D1B2A),
-                        onTap: () => _showNaasehControlSheet(context),
-                      ),
-                      _buildDirectActionCard(
                         title: context.tr('الإعلانات والبانرات', 'Banners & Ads'),
-                        subtitle: context.tr('إدارة بانرات الصفحة الرئيسية', 'Home banners'),
+                        subtitle: context.tr(
+                          'إدارة بانرات الصفحة الرئيسية',
+                          'Home banners',
+                        ),
                         icon: Icons.view_carousel_rounded,
                         color: Colors.pink.shade500,
                         onTap: () => Navigator.push(
@@ -1381,43 +1391,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       ),
                       _buildDirectActionCard(
                         title: context.tr('كوبونات الخصم', 'Promo Coupons'),
-                        subtitle: context.tr('إنشاء وإدارة أكواد الخصم', 'Promo codes'),
+                        subtitle: context.tr(
+                          'إنشاء وإدارة أكواد الخصم',
+                          'Promo codes',
+                        ),
                         icon: Icons.local_offer_rounded,
                         color: Colors.redAccent,
                         onTap: () => context.push(Routes.manageCoupons),
-                      ),
-                      _buildDirectActionCard(
-                        title: context.tr('شريط الأخبار الحي', 'Live News Ticker'),
-                        subtitle: context.tr('التحكم والإعلان العاجل', 'Ticker & notice'),
-                        icon: Icons.campaign_rounded,
-                        color: const Color(0xFF0056D2),
-                        onTap: () => _showTickerControlSheet(context),
-                      ),
-                      _buildDirectActionCard(
-                        title: context.tr('كاش باك الأمانة', 'Honest CashBack'),
-                        subtitle: context.tr('نسبة الكاش باك والحد الأدنى', 'Loyalty settings'),
-                        icon: Icons.verified_rounded,
-                        color: Colors.green.shade700,
-                        onTap: () => _showCashbackControlSheet(context),
-                      ),
-                      _buildDirectActionCard(
-                        title: context.tr('فريق العمل والصلاحيات', 'Staff & Roles'),
-                        subtitle: context.tr('الشاشات المسموحة للموظفين', 'Permissions'),
-                        icon: Icons.group_add_rounded,
-                        color: Colors.blueGrey,
-                        onTap: () => _showStaffManagementSheet(context),
-                      ),
-                      _buildDirectActionCard(
-                        title: context.tr('تحديثات التطبيق', 'App Updates'),
-                        subtitle: context.tr('رقم الإصدار وإشعار التحديث', 'Version alert'),
-                        icon: Icons.system_update_rounded,
-                        color: const Color(0xFF0056D2),
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const AppUpdateAdminScreen(),
-                          ),
-                        ),
                       ),
                     ]),
                     const SizedBox(height: 36),
@@ -1431,6 +1411,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 }
+
 
 // ================= [نهاية الجزء 1 من 2 — الصق الجزء 2 أسفل هذا السطر مباشرة] =================
 // ============================================================================

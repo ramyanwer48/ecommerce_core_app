@@ -520,10 +520,10 @@ Your task:
 1. Determine if the message contains at least ONE sellable product offer or price-list item ("isCatalog": true/false). Casual greetings, random numbers without products, or non-product chatter -> "isCatalog": false, "items": [].
 2. Extract EVERY product item into "items" (up to 150 items).
 3. Handle Egyptian market shorthand accurately:
-   - Convert Arabic digits to standard numbers.
-   - Ignore phone numbers (010/011/012/015...), dates, addresses, and emojis.
-   - If a line lists a price like "450ج" or "12,500" or "7.5k" (= 7500), parse the clean EGP number into "extractedWholesalePrice".
-   - If a product has multiple capacities/models on separate lines sharing a header (e.g. header "هاردات SSD" then lines "128GB - 450", "256GB - 750"), include the header context in each product name!
+  - Convert Arabic digits to standard numbers.
+  - Ignore phone numbers (010/011/012/015...), dates, addresses, and emojis.
+  - If a line lists a price like "450ج" or "12,500" or "7.5k" (= 7500), parse the clean EGP number into "extractedWholesalePrice".
+  - If a product has multiple capacities/models on separate lines sharing a header (e.g. header "هاردات SSD" then lines "128GB - 450", "256GB - 750"), include the header context in each product name!
 4. Assign "brand", "modelNumber", "nameAr", "nameEn", "nameSuggestions" (best clean commercial name first), and "mainCategory"/"subCategory" strictly from:
 ${ON_DEMAND_TAXONOMY_TEXT}
 If unsure, use "Uncategorized".
@@ -1637,6 +1637,7 @@ async function fetchEgyptMarketPrices({
   parseOrganic(generalSearchRes);
 
   if (rawCandidates.length === 0) {
+    const emptyNote = "لم يتم العثور على أسعار قطاعي مطابقة في المتاجر المصرية حالياً.";
     return {
       query: compactQuery,
       foundCount: 0,
@@ -1644,9 +1645,12 @@ async function fetchEgyptMarketPrices({
       maxPrice: 0,
       avgPrice: 0,
       recommendedCompetitivePrice: 0,
+      suggestedSellingPrice: 0,
       isMarketBelowProfitable: false,
       stores: [],
-      note: "لم يتم العثور على أسعار قطاعي مطابقة في المتاجر المصرية حالياً.",
+      competitors: [],
+      note: emptyNote,
+      summary: emptyNote,
     };
   }
 
@@ -1763,6 +1767,7 @@ Return ONLY valid JSON:
     }
   }
 
+  const noteText = (parsed.note || "").toString().trim();
   return {
     query: compactQuery,
     foundCount: stores.length,
@@ -1770,9 +1775,12 @@ Return ONLY valid JSON:
     maxPrice,
     avgPrice,
     recommendedCompetitivePrice: recommended,
+    suggestedSellingPrice: recommended,
     isMarketBelowProfitable,
     stores,
-    note: (parsed.note || "").toString().trim(),
+    competitors: stores,
+    note: noteText,
+    summary: noteText,
   };
 }
 
@@ -1785,7 +1793,9 @@ exports.checkOnDemandMarketPrices = onCall(
     const brand = (request.data?.brand || "").toString().trim();
     const modelNumber = (request.data?.modelNumber || "").toString().trim();
     const wholesalePrice = Number(request.data?.wholesalePrice || 0);
-    const sellingPrice = Number(request.data?.sellingPrice || 0);
+    const sellingPrice = Number(
+      request.data?.sellingPrice ?? request.data?.currentSellingPrice ?? 0
+    );
 
     if (!productName && !modelNumber) {
       throw new HttpsError("invalid-argument", "برجاء إدخال اسم المنتج أو الموديل");
@@ -1991,20 +2001,6 @@ async function nextAdminBatchNumber(db) {
     );
     return nextNum;
   });
-}
-
-async function resetAdminBatchCounter(db) {
-  await db
-    .collection(ON_DEMAND_COLLECTIONS.settings)
-    .doc(TG_ADMIN_SESSION_DOC)
-    .set(
-      {
-        batchCounter: 0,
-        activeProcessingCount: 0,
-        updatedAt: admin.firestore.Timestamp.now(),
-      },
-      { merge: true }
-    );
 }
 
 async function markBatchProcessingStart(db, supplier) {
@@ -2244,7 +2240,6 @@ function looksLikePriceListText(rawText) {
   if (!hasPriceDigits) return false;
   const lineCount = clean.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
   if (lineCount >= 2) return true;
-  // سطر واحد طويل فيه اسم منتج ورقم سعر
   const words = clean.split(/\s+/).filter(Boolean);
   return words.length >= 3;
 }
@@ -2579,7 +2574,6 @@ async function saveBulkExtractedItemsAndNotify({
     return;
   }
 
-  // لو 6 أصناف أو أقل: نبعت كارت تفاعلي لكل صنف عشان تعدل/تفحص السوق/تعتمد فوراً
   if (createdDocs.length <= 6) {
     for (const entry of createdDocs) {
       const caption = buildStagingCardCaption(entry.data, null);
@@ -2613,7 +2607,6 @@ async function saveBulkExtractedItemsAndNotify({
     return;
   }
 
-  // لو أكتر من 6 أصناف: نبعت تقرير مجمّع نظيف + أزرار اعتماد أو رفض للدفعة بالكامل
   const previewLines = createdDocs.slice(0, 18).map((entry, idx) => {
     const it = entry.data;
     const icon =
@@ -3101,9 +3094,6 @@ async function processTelegramPhotoForSupplier({
   }
 }
 
-// =======================================================
-// تحديد المورد النشط تلقائياً (أو سؤال الأدمن وحفظ العنصر مؤقتاً لحين الاختيار)
-// =======================================================
 async function resolveSupplierOrPromptAdmin({
   db,
   message,
@@ -3863,6 +3853,39 @@ async function handleAdminPendingSummary(db, chatId, session) {
   await sendTelegramMessageTracked(db, chatId, msg, ADMIN_REPLY_KEYBOARD, true).catch(() => {});
 }
 
+// =======================================================
+// مساعدات التوازي وحماية تكرار update_id في بوت التليجرام
+// =======================================================
+async function runInChunks(items, chunkSize, worker) {
+  for (let i = 0; i < items.length; i += chunkSize) {
+    const chunk = items.slice(i, i + chunkSize);
+    await Promise.allSettled(chunk.map((item) => worker(item)));
+  }
+}
+
+async function claimTelegramUpdateId(db, updateId) {
+  const numId = Number(updateId);
+  if (!Number.isFinite(numId) || numId <= 0) return true;
+  const ref = db.collection(ON_DEMAND_COLLECTIONS.settings).doc(TG_ADMIN_SESSION_DOC);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const existing = Array.isArray(snap.data()?.processedUpdateIds)
+      ? snap.data().processedUpdateIds
+      : [];
+    if (existing.includes(numId)) return false;
+    const nextList = [...existing.slice(-79), numId];
+    tx.set(
+      ref,
+      {
+        processedUpdateIds: nextList,
+        updatedAt: admin.firestore.Timestamp.now(),
+      },
+      { merge: true }
+    );
+    return true;
+  });
+}
+
 async function handleAdminBatchApproveAll(db, chatId, session, config) {
   const activeId = (session.activeSupplierId || "").toString().trim();
   const activeName = (session.activeSupplierName || "").toString().trim();
@@ -3908,19 +3931,22 @@ async function handleAdminBatchApproveAll(db, chatId, session, config) {
   let skippedQuarantine = 0;
   let skippedFailed = 0;
 
-  for (const doc of supplierDocs) {
+  await runInChunks(supplierDocs, 4, async (doc) => {
     const it = doc.data() || {};
     if (Number(it.aiConfidenceScore ?? 0) <= 0) {
       skippedFailed++;
-      continue;
+      return;
     }
     if (it.type === "quarantinePriceAnomaly") {
       skippedQuarantine++;
-      continue;
+      return;
     }
-    if (Number(it.extractedWholesalePrice ?? 0) <= 0 || !(it.selectedName || "").toString().trim()) {
+    if (
+      Number(it.extractedWholesalePrice ?? 0) <= 0 ||
+      !(it.selectedName || "").toString().trim()
+    ) {
       skippedMissingPrice++;
-      continue;
+      return;
     }
 
     const action = it.matchedExistingProductId ? "od_stg_mrg" : "od_stg_ok";
@@ -3938,9 +3964,8 @@ async function handleAdminBatchApproveAll(db, chatId, session, config) {
     } catch (_) {
       skippedFailed++;
     }
-  }
+  });
 
-  // تصفير المورد النشط تلقائياً فور إنهاء الاعتماد الجماعي لمنع اختلاط الكتالوجات
   await setAdminActiveSupplier(db, null).catch(() => {});
 
   const totalLeft = skippedMissingPrice + skippedQuarantine + skippedFailed;
@@ -3990,7 +4015,7 @@ async function handleAdminBatchApproveByBatchId(db, chatId, batchId, config) {
   let mergedExisting = 0;
   let skippedCount = 0;
 
-  for (const doc of pendingDocs) {
+  await runInChunks(pendingDocs, 4, async (doc) => {
     const it = doc.data() || {};
     if (
       Number(it.aiConfidenceScore ?? 0) <= 0 ||
@@ -3999,7 +4024,7 @@ async function handleAdminBatchApproveByBatchId(db, chatId, batchId, config) {
       !(it.selectedName || "").toString().trim()
     ) {
       skippedCount++;
-      continue;
+      return;
     }
 
     const action = it.matchedExistingProductId ? "od_stg_mrg" : "od_stg_ok";
@@ -4014,9 +4039,8 @@ async function handleAdminBatchApproveByBatchId(db, chatId, batchId, config) {
     } catch (_) {
       skippedCount++;
     }
-  }
+  });
 
-  // فك تثبيت المورد تلقائياً إذا لم يتبقَ له عناصر معلّقة
   let unpinnedNote = "";
   if (supplierId) {
     const remainingSnap = await db
@@ -4084,6 +4108,7 @@ async function handleAdminBatchRejectByBatchId(db, chatId, batchId) {
   ).catch(() => {});
 }
 
+
 // ================= [نهاية الجزء 2 من 3 — الصق الجزء 3 أسفل هذا السطر مباشرة] =================
 // =======================================================
 // 11. [On-Demand] Webhook تفاعلي مؤمّن بالكامل لبوت التليجرام الشامل
@@ -4111,6 +4136,15 @@ exports.onDemandTelegramWebhook = onRequest(
       const token = getTelegramToken();
       const update = req.body || {};
       const db = admin.firestore();
+
+      if (update.update_id !== undefined && update.update_id !== null) {
+        const claimed = await claimTelegramUpdateId(db, update.update_id).catch(() => true);
+        if (!claimed) {
+          res.status(200).send("OK");
+          return;
+        }
+      }
+
       const config = await getOnDemandMainConfig(db);
       const adminChatId = (config.telegramAdminChatId || "").toString().trim();
 
@@ -4984,7 +5018,6 @@ exports.sweepOnDemandSlaAndTtl = onSchedule(
       config.minProfitMarginGuardrailEgp ?? config.minProfitFloorEgp ?? 30
     );
 
-    // 1. فحص الأوردرات التي تجاوزت مهلة رد المورد (SLA)
     const awaitingSnap = await db
       .collection(ON_DEMAND_COLLECTIONS.orders)
       .where("status", "in", ["awaitingSupplier", "escalatedToBackup"])
@@ -5174,7 +5207,6 @@ exports.sweepOnDemandSlaAndTtl = onSchedule(
       }
     }
 
-    // 2. فحص الصلاحية المتدرجة (TTL) للمنتجات النشطة غير المجمدة
     if (config.autoFreezeDisappearedItems !== false) {
       const catTtl = config.categoryTtlHours || {};
       const defaultTtl = Number(config.defaultTtlHours || 72);
@@ -5209,6 +5241,133 @@ exports.sweepOnDemandSlaAndTtl = onSchedule(
           });
         }
       }
+    }
+  }
+);
+
+// =======================================================
+// 14. محلل مقارنة المنتجات وسكريبت الريفيوهات بالـ AI (للإدارة وموظفي المنتجات)
+// =======================================================
+exports.compareProductsWithAi = onCall(
+  { secrets: ["GEMINI_API_KEY"], timeoutSeconds: 90 },
+  async (request) => {
+    await requireAdminOrScreens(request, ["manageProducts", "aiPurchase", "manualPurchase"]);
+
+    const rawProducts = Array.isArray(request.data?.products) ? request.data.products : [];
+    if (rawProducts.length < 2 || rawProducts.length > 6) {
+      throw new HttpsError(
+        "invalid-argument",
+        "يجب اختيار من منتجين إلى 6 منتجات للمقارنة."
+      );
+    }
+
+    const apiKey = (process.env.GEMINI_API_KEY || "").trim();
+    if (!apiKey) {
+      throw new HttpsError("failed-precondition", "مفتاح الذكاء الاصطناعي غير متوفر على السيرفر");
+    }
+
+    const storeName = (request.data?.storeName || "RAMY STORE").toString().trim().slice(0, 60);
+    const language = (request.data?.language || "ar").toString().trim().toLowerCase();
+    const isArabic = language !== "en";
+
+    const cleanProducts = rawProducts.map((p) => ({
+      name: (p?.name || "").toString().trim().slice(0, 140),
+      brand: (p?.brand || "").toString().trim().slice(0, 60),
+      modelNumber: (p?.modelNumber || "").toString().trim().slice(0, 60),
+      category: (p?.category || "").toString().trim().slice(0, 80),
+      source: (p?.source || "").toString().trim(),
+      sellingPriceEgp: odRoundMoney(Number(p?.sellingPrice || 0)),
+      warranty: (p?.warranty || "").toString().trim().slice(0, 80),
+      description: (p?.description || "").toString().trim().slice(0, 300),
+    }));
+
+    const systemInstruction = isArabic
+      ? `
+أنت خبير مراجعات تقنية وتسويق إلكتروني لمتجر ${storeName} في مصر (كمبيوتر، لابتوب، إلكترونيات، وإكسسوارات).
+المطلوب مقارنة المنتجات المرسلة بذكاء وموضوعية وتقديم:
+1. "summary": خلاصة تنفيذية قوية في 2-3 سطور توضح الفروقات الجوهرية وأفضل قيمة مقابل سعر.
+2. "ranking": مصفوفة مرتّبة من الأفضل (rank: 1) للأقل، لكل منتج:
+   - "rank": رقم الترتيب (1، 2، ...)
+   - "name": اسم المنتج
+   - "score": تقييم من 10 (مثل 9.2)
+   - "bestFor": الفئة أو العميل الأنسب له (مثال: "أفضل قيمة اقتصادية"، "للألعاب والشغل التقيل")
+   - "pros": مصفوفة من 2 إلى 4 مميزات عملية واضحة
+   - "cons": مصفوفة من 1 إلى 3 عيوب أو نقاط انتباه واقعية
+3. "videoScript": سكريبت فيديو ريفيو ومقارنة جاهز للتصوير (45-75 ثانية) بالعامية المصرية الراقية الجذابة لمتجر ${storeName}، يشمل: (خطاف بداية قوي Hook + مقارنة سريعة بين المنتجات والأسعار + توصية واضحة لكل عميل + دعوة للشراء CTA من التطبيق). بدون ذكر أي أسعار جملة أو أسماء موردين!
+
+أعد النتيجة بصيغة JSON صالحة فقط:
+{
+  "summary": "",
+  "ranking": [
+    {
+      "rank": 1,
+      "name": "",
+      "score": 9.0,
+      "bestFor": "",
+      "pros": [""],
+      "cons": [""]
+    }
+  ],
+  "videoScript": ""
+}
+      `
+      : `
+You are a senior tech reviewer & e-commerce strategist for ${storeName} in Egypt.
+Compare the provided products objectively and return ONLY valid JSON:
+{
+  "summary": "2-3 sentence executive summary",
+  "ranking": [
+    {
+      "rank": 1,
+      "name": "Product Name",
+      "score": 9.0,
+      "bestFor": "Best value / Best performance",
+      "pros": ["..."],
+      "cons": ["..."]
+    }
+  ],
+  "videoScript": "Ready 60-second engaging review & comparison video script for ${storeName} (never mention wholesale costs or suppliers)"
+}
+      `;
+
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=${apiKey}`;
+      const res = await axios.post(
+        url,
+        {
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          contents: [{ parts: [{ text: JSON.stringify({ products: cleanProducts }) }] }],
+        },
+        { headers: { "Content-Type": "application/json" }, timeout: 75000 }
+      );
+
+      const rawText = res.data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      const parsed = extractJsonSafely(rawText);
+
+      const ranking = Array.isArray(parsed?.ranking)
+        ? parsed.ranking.map((r, idx) => ({
+            rank: Number(r?.rank || idx + 1),
+            name: (r?.name || cleanProducts[idx]?.name || "").toString().trim(),
+            score: Number(r?.score || 0) > 0 ? Number(r.score) : 8.0,
+            bestFor: (r?.bestFor || "").toString().trim(),
+            pros: Array.isArray(r?.pros)
+              ? r.pros.map((x) => (x || "").toString().trim()).filter(Boolean)
+              : [],
+            cons: Array.isArray(r?.cons)
+              ? r.cons.map((x) => (x || "").toString().trim()).filter(Boolean)
+              : [],
+          }))
+        : [];
+
+      return {
+        summary: (parsed?.summary || "").toString().trim(),
+        ranking,
+        videoScript: (parsed?.videoScript || "").toString().trim(),
+      };
+    } catch (e) {
+      const errMsg = e.response?.data?.error?.message || e.message;
+      console.error("compareProductsWithAi Error:", errMsg);
+      throw new HttpsError("internal", "تعذر إتمام المقارنة الذكية حالياً، حاول مرة أخرى.");
     }
   }
 );

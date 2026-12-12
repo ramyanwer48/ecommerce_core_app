@@ -230,9 +230,7 @@ class _PurchasesHistoryScreenState extends State<PurchasesHistoryScreen> {
 
       PdfInvoiceService.shareFilteredInvoicesReport(querySnapshot.docs, title, totalSum);
 
-      if (mounted && Navigator.canPop(context)) {
-        Navigator.pop(context);
-      }
+
     } catch (e) {
       if (mounted) Navigator.pop(context);
       debugPrint('Error generating supplier report: $e');
@@ -1039,8 +1037,10 @@ class _PurchasesHistoryScreenState extends State<PurchasesHistoryScreen> {
 
                     bool matchesSearch = _searchQuery.isEmpty || invoiceNum.contains(_searchQuery);
                     bool matchesSupplier = _selectedSupplierFilter == null || supplier == _selectedSupplierFilter;
-                    bool matchesSource = _selectedSourceFilter == null || source == _selectedSourceFilter;
-
+                    bool matchesSource = _selectedSourceFilter == null ||
+                        (_selectedSourceFilter == 'manual'
+                            ? source.startsWith('manual') || source != 'ai'
+                            : source == _selectedSourceFilter);
                     return matchesSearch && matchesSupplier && matchesSource;
                   }).toList();
 

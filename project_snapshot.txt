@@ -1,0 +1,210 @@
+﻿=== 1. LIB FILES ===
+lib\core\constants\paymob_constants.dart
+lib\core\di\dependency_injection.dart
+lib\core\localization\locale_cubit.dart
+lib\core\models\erp_models.dart
+lib\core\networking\paymob_manager.dart
+lib\core\routing\app_router.dart
+lib\core\routing\routes.dart
+lib\core\services\app_update_service.dart
+lib\core\services\pdf_invoice_service.dart
+lib\core\services\thermal_printer_service.dart
+lib\core\theming\colors.dart
+lib\core\theming\styles.dart
+lib\core\utils\printer_bottom_sheet.dart
+lib\core\widgets\custom_bottom_sheet.dart
+lib\core\widgets\custom_date_range_filter.dart
+lib\features\admin\data\repos\admin_categories_repo.dart
+lib\features\admin\data\repos\admin_coupons_repo.dart
+lib\features\admin\data\repos\admin_orders_repo.dart
+lib\features\admin\data\repos\admin_repo.dart
+lib\features\admin\data\repos\admin_returns_repo.dart
+lib\features\admin\logic\add_product_cubit.dart
+lib\features\admin\logic\add_product_state.dart
+lib\features\admin\logic\admin_categories_cubit.dart
+lib\features\admin\logic\admin_coupons_cubit.dart
+lib\features\admin\logic\admin_orders_cubit.dart
+lib\features\admin\logic\admin_orders_state.dart
+lib\features\admin\logic\admin_returns_cubit.dart
+lib\features\admin\logic\admin_returns_state.dart
+lib\features\admin\services\ai_image_service.dart
+lib\features\admin\services\google_image_service.dart
+lib\features\admin\ui\add_product_screen.dart
+lib\features\admin\ui\admin_banner_screen.dart
+lib\features\admin\ui\admin_coupons_screen.dart
+lib\features\admin\ui\admin_dashboard_screen.dart
+lib\features\admin\ui\admin_orders_screen.dart
+lib\features\admin\ui\app_update_admin_screen.dart
+lib\features\admin\ui\inventory_audit_screen.dart
+lib\features\admin\ui\manage_categories_screen.dart
+lib\features\admin\ui\manage_products_screen.dart
+lib\features\admin\ui\manage_returns_screen.dart
+lib\features\admin\ui\manual_purchase_screen.dart
+lib\features\admin\ui\orders_archive_screen.dart
+lib\features\admin\ui\pos_screen.dart
+lib\features\admin\ui\purchase_invoices_screen.dart
+lib\features\admin\ui\purchases_history_screen.dart
+lib\features\admin\ui\returns_log_screen.dart
+lib\features\admin\ui\sales_invoices_screen.dart
+lib\features\admin\ui\shipping_companies_screen.dart
+lib\features\admin\ui\staff_permissions_screen.dart
+lib\features\admin\ui\storekeeper_audit_screen.dart
+lib\features\admin\ui\treasury_screen.dart
+lib\features\admin\ui\waybills_screen.dart
+lib\features\admin\ui\widgets\google_image_picker_dialog.dart
+lib\features\admin\ui\widgets\naaseh_control_sheet.dart
+lib\features\admin\ui\widgets\selective_firebase_reset_sheet.dart
+lib\features\ai_assistant\ui\naaseh_sheet.dart
+lib\features\auth\data\models\user_model.dart
+lib\features\auth\data\repos\auth_repo.dart
+lib\features\auth\logic\auth_cubit.dart
+lib\features\auth\logic\auth_state.dart
+lib\features\auth\ui\auth_gate.dart
+lib\features\auth\ui\login_screen.dart
+lib\features\auth\ui\signup_screen.dart
+lib\features\cart\logic\cart_cubit.dart
+lib\features\cart\logic\cart_state.dart
+lib\features\cart\ui\cart_screen.dart
+lib\features\checkout\data\models\address_model.dart
+lib\features\checkout\data\models\coupon_model.dart
+lib\features\checkout\data\repos\address_repo.dart
+lib\features\checkout\data\repos\checkout_repo.dart
+lib\features\checkout\logic\address_cubit.dart
+lib\features\checkout\logic\checkout_cubit.dart
+lib\features\checkout\ui\add_address_bottom_sheet.dart
+lib\features\checkout\ui\addresses_screen.dart
+lib\features\checkout\ui\checkout_screen.dart
+lib\features\checkout\ui\paymob_webview_screen.dart
+lib\features\home\data\models\category_model.dart
+lib\features\home\data\models\favorite_model.dart
+lib\features\home\data\models\order_model.dart
+lib\features\home\data\models\product_model.dart
+lib\features\home\data\models\review_model.dart
+lib\features\home\data\repos\home_repo.dart
+lib\features\home\logic\favorites\favorites_cubit.dart
+lib\features\home\logic\favorites\favorites_state.dart
+lib\features\home\logic\home_cubit.dart
+lib\features\home\logic\home_state.dart
+lib\features\home\logic\reviews\reviews_cubit.dart
+lib\features\home\logic\reviews\reviews_state.dart
+lib\features\home\ui\home_screen.dart
+lib\features\home\ui\product_details_screen.dart
+lib\features\home\ui\product_shimmer.dart
+lib\features\home\ui\widgets\live_activity_ticker.dart
+lib\features\invoices\data\models\invoice_model.dart
+lib\features\invoices\data\repos\invoice_repo.dart
+lib\features\invoices\logic\invoice_cubit.dart
+lib\features\on_demand\core\on_demand_ui.dart
+lib\features\on_demand\data\models\on_demand_config_model.dart
+lib\features\on_demand\data\models\on_demand_ledger_model.dart
+lib\features\on_demand\data\models\on_demand_order_model.dart
+lib\features\on_demand\data\models\on_demand_product_model.dart
+lib\features\on_demand\data\models\on_demand_runner_model.dart
+lib\features\on_demand\data\models\on_demand_staging_model.dart
+lib\features\on_demand\data\models\on_demand_supplier_model.dart
+lib\features\on_demand\data\repos\on_demand_core_repo.dart
+lib\features\on_demand\data\repos\on_demand_orders_ledger_repo.dart
+lib\features\on_demand\logic\on_demand_cubit.dart
+lib\features\on_demand\logic\on_demand_state.dart
+lib\features\on_demand\services\on_demand_ai_pipeline_service.dart
+lib\features\on_demand\ui\on_demand_hub_screen.dart
+lib\features\on_demand\ui\on_demand_orders_screen.dart
+lib\features\on_demand\ui\on_demand_products_screen.dart
+lib\features\on_demand\ui\on_demand_runners_screen.dart
+lib\features\on_demand\ui\on_demand_settings_screen.dart
+lib\features\on_demand\ui\on_demand_staging_inbox_screen.dart
+lib\features\on_demand\ui\on_demand_suppliers_screen.dart
+lib\features\partners\logic\partners_profit_cubit.dart
+lib\features\partners\logic\partners_profit_state.dart
+lib\features\partners\ui\customer_ledger_screen.dart
+lib\features\partners\ui\customers_screen.dart
+lib\features\partners\ui\partners_management_screen.dart
+lib\features\partners\ui\supplier_ledger_screen.dart
+lib\features\partners\ui\supplier_screen.dart
+lib\features\profile\data\models\order_model.dart
+lib\features\profile\data\repos\order_repo.dart
+lib\features\profile\logic\order_cubit.dart
+lib\features\profile\logic\order_state.dart
+lib\features\profile\ui\orders_screen.dart
+lib\features\profile\ui\profile_screen.dart
+lib\features\purchases\services\ai_invoice_service.dart
+lib\features\purchases\services\purchase_service.dart
+lib\features\purchases\ui\ai_purchase_screen.dart
+lib\features\purchases\ui\invoice_review_screen.dart
+lib\features\splash\ui\splash_screen.dart
+lib\features\wishlist\ui\wishlist_screen.dart
+lib\firebase_options.dart
+lib\main.dart
+lib\shared\ui\main_layout_screen.dart
+
+=== 2. FUNCTIONS FILES ===
+functions\.gitignore
+functions\index.js
+functions\package.json
+functions\package-lock.json
+functions\project_tree.txt
+
+=== 3. COLLECTIONS REFERENCED IN CODE ===
+- addresses
+- app_config
+- banners
+- categories
+- coupons
+- couriers
+- customers
+- expenses
+- favorites
+- inventory_audits
+- invoices
+- ledger_entries
+- on_demand_orders
+- on_demand_products
+- on_demand_runners
+- on_demand_settings
+- on_demand_staging
+- on_demand_suppliers
+- orders
+- partners
+- pending_audits
+- products
+- purchases
+- return_requests
+- reviews
+- settings
+- staff_roles
+- suppliers
+- system
+- users
+
+=== 4. STORAGE PATHS REFERENCED IN CODE ===
+
+=== FILE: firebase.json ===
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "defaultDartDefines": []
+      }
+    }
+  },
+  "functions": [
+    {
+      "codebase": "default",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "*.local"
+      ],
+      "source": "functions"
+    }
+  ]
+}
+
+
+=== FILE: firestore.rules ===
+NOT FOUND LOCALLY
+
+=== FILE: storage.rules ===
+NOT FOUND LOCALLY

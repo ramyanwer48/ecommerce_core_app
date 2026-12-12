@@ -28,11 +28,13 @@ class _ReturnsLogScreenState extends State<ReturnsLogScreen> {
   Future<void> _fetchLog() async {
     try {
       final result = await _repo.getCompletedReturnsLog();
+      if (!mounted) return;
       setState(() {
         _completedReturns = result as List;
         _isLoading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = e.toString();
         _isLoading = false;
@@ -64,7 +66,11 @@ class _ReturnsLogScreenState extends State<ReturnsLogScreen> {
           automaticallyImplyLeading: false,
           leading: !isArabic
               ? IconButton(
-            icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 22),
+            icon: const Icon(
+              Icons.arrow_back_ios_new,
+              color: Colors.white,
+              size: 22,
+            ),
             onPressed: () => Navigator.pop(context),
           )
               : null,
@@ -73,7 +79,11 @@ class _ReturnsLogScreenState extends State<ReturnsLogScreen> {
             Directionality(
               textDirection: TextDirection.ltr,
               child: IconButton(
-                icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 22),
+                icon: const Icon(
+                  Icons.arrow_back_ios_new,
+                  color: Colors.white,
+                  size: 22,
+                ),
                 onPressed: () => Navigator.pop(context),
               ),
             ),
@@ -87,7 +97,10 @@ class _ReturnsLogScreenState extends State<ReturnsLogScreen> {
             ? Center(
           child: Text(
             isArabic ? 'خطأ: $_error' : 'Error: $_error',
-            style: const TextStyle(fontFamily: 'Cairo', color: Colors.red),
+            style: const TextStyle(
+              fontFamily: 'Cairo',
+              color: Colors.red,
+            ),
           ),
         )
             : _completedReturns.isEmpty
@@ -95,10 +108,17 @@ class _ReturnsLogScreenState extends State<ReturnsLogScreen> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(Icons.history_rounded, size: 80, color: Colors.grey.shade300),
+              Icon(
+                Icons.history_rounded,
+                size: 80,
+                color: Colors.grey.shade300,
+              ),
               const SizedBox(height: 16),
               Text(
-                context.tr('لا يوجد سجل مرتجعات سابقة', 'No previous returns log'),
+                context.tr(
+                  'لا يوجد سجل مرتجعات سابقة',
+                  'No previous returns log',
+                ),
                 style: TextStyle(
                   fontSize: 18,
                   color: Colors.grey.shade600,
@@ -125,10 +145,12 @@ class _ReturnsLogScreenState extends State<ReturnsLogScreen> {
   Widget _buildLogCard(BuildContext context, Map data) {
     final bool isArabic = context.isArabic;
     final String currency = isArabic ? 'ج.م' : 'EGP';
-    final String orderNumber = data['orderNumber']?.toString() ?? context.tr('غير متوفر', 'N/A');
+    final String orderNumber = data['orderNumber']?.toString() ??
+        context.tr('غير متوفر', 'N/A');
     final String status = data['status']?.toString() ?? 'Approved';
     final double totalRefund = (data['totalRefund'] ?? 0.0).toDouble();
-    final String reason = data['reason']?.toString() ?? context.tr('بدون سبب', 'No reason');
+    final String reason =
+        data['reason']?.toString() ?? context.tr('بدون سبب', 'No reason');
 
     bool isApproved = status == 'Approved';
 
@@ -147,9 +169,16 @@ class _ReturnsLogScreenState extends State<ReturnsLogScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: isApproved ? Colors.green.shade300 : Colors.red.shade300, width: 1.2),
+        border: Border.all(
+          color: isApproved ? Colors.green.shade300 : Colors.red.shade300,
+          width: 1.2,
+        ),
         boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 8, offset: const Offset(0, 3)),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
         ],
       ),
       child: Padding(
@@ -161,7 +190,10 @@ class _ReturnsLogScreenState extends State<ReturnsLogScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: isApproved ? Colors.green.shade50 : Colors.red.shade50,
                     borderRadius: BorderRadius.circular(6),
@@ -171,7 +203,9 @@ class _ReturnsLogScreenState extends State<ReturnsLogScreen> {
                         ? context.tr('معتمد ومسترد', 'Approved & Refunded')
                         : context.tr('مرفوض', 'Rejected'),
                     style: TextStyle(
-                      color: isApproved ? Colors.green.shade800 : Colors.red.shade800,
+                      color: isApproved
+                          ? Colors.green.shade800
+                          : Colors.red.shade800,
                       fontWeight: FontWeight.bold,
                       fontSize: 11,
                       fontFamily: 'Cairo',
@@ -182,7 +216,12 @@ class _ReturnsLogScreenState extends State<ReturnsLogScreen> {
                   textDirection: TextDirection.ltr,
                   child: Text(
                     formattedDate,
-                    style: const TextStyle(color: Colors.black54, fontSize: 12, fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+                    style: const TextStyle(
+                      color: Colors.black54,
+                      fontSize: 12,
+                      fontFamily: 'Cairo',
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
               ],
@@ -190,22 +229,37 @@ class _ReturnsLogScreenState extends State<ReturnsLogScreen> {
             const Divider(height: 20, thickness: 1, color: Color(0xFFEEEEEE)),
             Text(
               isArabic ? 'رقم الطلب: #$orderNumber' : 'Order #: #$orderNumber',
-              style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14, color: primaryNavy),
+              style: TextStyle(
+                fontFamily: 'Cairo',
+                fontWeight: FontWeight.bold,
+                fontSize: 14,
+                color: primaryNavy,
+              ),
             ),
             const SizedBox(height: 8),
             Text(
               isArabic ? 'السبب: $reason' : 'Reason: $reason',
-              style: const TextStyle(fontFamily: 'Cairo', fontSize: 13, color: Colors.black87),
+              style: const TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 13,
+                color: Colors.black87,
+              ),
             ),
             const SizedBox(height: 12),
             Text(
               context.tr('الأصناف في الطلب:', 'Order Items:'),
-              style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 12, color: Colors.grey),
+              style: const TextStyle(
+                fontFamily: 'Cairo',
+                fontWeight: FontWeight.bold,
+                fontSize: 12,
+                color: Colors.grey,
+              ),
             ),
             const SizedBox(height: 4),
             ...items.map((item) {
               Map itemMap = item as Map;
-              String name = itemMap['name']?.toString() ?? context.tr('منتج', 'Product');
+              String name =
+                  itemMap['name']?.toString() ?? context.tr('منتج', 'Product');
               int qty = (itemMap['quantity'] ?? 1).toInt();
               double price = (itemMap['price'] ?? 0.0).toDouble();
               return Padding(
@@ -218,14 +272,23 @@ class _ReturnsLogScreenState extends State<ReturnsLogScreen> {
                         isArabic
                             ? '- $name (الكمية: ${context.fmtNum(qty)})'
                             : '- $name (Qty: $qty)',
-                        style: const TextStyle(fontFamily: 'Cairo', fontSize: 12, color: Colors.black87),
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 12,
+                          color: Colors.black87,
+                        ),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     const SizedBox(width: 8),
                     Text(
                       '${context.fmtNum((price * qty).toStringAsFixed(2))} $currency',
-                      style: const TextStyle(fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.bold, color: Colors.black54),
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.black54,
+                      ),
                     ),
                   ],
                 ),
@@ -237,11 +300,21 @@ class _ReturnsLogScreenState extends State<ReturnsLogScreen> {
               children: [
                 Text(
                   context.tr('إجمالي المبلغ المسترد:', 'Total Refunded:'),
-                  style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13, color: Colors.black87),
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: Colors.black87,
+                  ),
                 ),
                 Text(
                   '${context.fmtNum(totalRefund.toStringAsFixed(2))} $currency',
-                  style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16, color: Colors.red.shade700),
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                    color: Colors.red.shade700,
+                  ),
                 ),
               ],
             ),

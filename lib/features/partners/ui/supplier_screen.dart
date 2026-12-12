@@ -1,7 +1,52 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/localization/locale_cubit.dart';
+import '../../on_demand/core/on_demand_ui.dart';
+import '../../on_demand/data/models/on_demand_supplier_model.dart';
+import '../../on_demand/logic/on_demand_cubit.dart';
+import '../../on_demand/logic/on_demand_state.dart';
+import '../../on_demand/ui/on_demand_suppliers_screen.dart';
 import 'supplier_ledger_screen.dart';
+
+enum _SupplierModeFilter { all, stock, onDemand, hybrid }
+
+class _UnifiedSupplierRow {
+  final String id;
+  final String name;
+  final String phone;
+  final String pickupArea;
+  final double stockBalance;
+  final double onDemandPendingBalance;
+  final double onDemandPayableBalance;
+  final bool hasStock;
+  final bool hasOnDemand;
+  final String? stockDocId;
+  final String? onDemandDocId;
+  final OnDemandSupplierModel? onDemandModel;
+  final Timestamp? createdAt;
+
+  const _UnifiedSupplierRow({
+    required this.id,
+    required this.name,
+    required this.phone,
+    required this.pickupArea,
+    required this.stockBalance,
+    required this.onDemandPendingBalance,
+    required this.onDemandPayableBalance,
+    required this.hasStock,
+    required this.hasOnDemand,
+    this.stockDocId,
+    this.onDemandDocId,
+    this.onDemandModel,
+    this.createdAt,
+  });
+
+  bool get isHybrid => hasStock && hasOnDemand;
+
+  double get netCombinedBalance =>
+      odRoundMoney(stockBalance - onDemandPayableBalance - onDemandPendingBalance);
+}
 
 class SupplierScreen extends StatefulWidget {
   const SupplierScreen({super.key});
@@ -14,11 +59,13 @@ class _SupplierScreenState extends State<SupplierScreen> {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
   static const String _suppliersCollection = 'suppliers';
+  static const String _onDemandSuppliersCollection = 'on_demand_suppliers';
 
   final Color primaryNavy = const Color(0xFF0D1B2A);
   final Color brandOrange = Colors.orange.shade600;
 
   String _searchQuery = '';
+  _SupplierModeFilter _modeFilter = _SupplierModeFilter.all;
   List<String> _selectedSupplierIds = [];
 
   @override
@@ -55,10 +102,272 @@ class _SupplierScreenState extends State<SupplierScreen> {
     return double.tryParse(val.toString()) ?? 0.0;
   }
 
+  String _normalizePhone(String raw) {
+    return raw
+        .replaceAll(RegExp(r'[\u200E\u200F\u202A-\u202E\s\-\(\)+]'), '')
+        .trim();
+  }
+
+  String _normalizeNameKey(String raw) {
+    return raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  }
+
+  String _modeLabel(bool hasStock, bool hasOnDemand, bool isArabic) {
+    if (hasStock && hasOnDemand) {
+      return isArabic ? 'مخزون + توريد' : 'Stock + On-Demand';
+    }
+    if (hasStock) {
+      return isArabic ? 'مخزون' : 'Stock';
+    }
+    return isArabic ? 'توريد بدون مخزون' : 'On-Demand Only';
+  }
+
+  Color _modeColor(bool hasStock, bool hasOnDemand) {
+    if (hasStock && hasOnDemand) return const Color(0xFF7C3AED);
+    if (hasStock) return Colors.blue.shade700;
+    return const Color(0xFFFF8C24);
+  }
+
+  List<_UnifiedSupplierRow> _mergeSuppliers({
+    required List<QueryDocumentSnapshot> stockDocs,
+    required List<QueryDocumentSnapshot> odDocs,
+  }) {
+    final Map<String, Map<String, dynamic>> stockById = {};
+    for (final d in stockDocs) {
+      stockById[d.id] = Map<String, dynamic>.from(
+        (d.data() as Map?) ?? const {},
+      );
+    }
+
+    final Map<String, OnDemandSupplierModel> odById = {};
+    for (final d in odDocs) {
+      try {
+        final raw = Map<String, dynamic>.from((d.data() as Map?) ?? const {});
+        final model = OnDemandSupplierModel.fromJson(raw, d.id);        if (!model.isArchived) {
+          odById[d.id] = model;
+        }
+      } catch (_) {}
+    }
+
+    final Set<String> matchedStockIds = {};
+    final Set<String> matchedOdIds = {};
+    final List<_UnifiedSupplierRow> rows = [];
+
+    // 1. ربط سجلات التوريد بسجلات المخزون المرتبطة صراحة أو بالهاتف/الاسم
+    for (final od in odById.values) {
+      String? matchedStockId;
+      if (od.linkedPartnerId.trim().isNotEmpty &&
+          stockById.containsKey(od.linkedPartnerId.trim())) {
+        matchedStockId = od.linkedPartnerId.trim();
+      } else {
+        final odPhone = _normalizePhone(od.phone.isNotEmpty ? od.phone : od.whatsappNumber);
+        final odName = _normalizeNameKey(od.name);
+        for (final entry in stockById.entries) {
+          if (matchedStockIds.contains(entry.key)) continue;
+          final stPhone = _normalizePhone((entry.value['phone'] ?? '').toString());
+          final stName = _normalizeNameKey((entry.value['name'] ?? '').toString());
+          final bool phoneMatch =
+              odPhone.length >= 7 && stPhone.length >= 7 && odPhone == stPhone;
+          final bool nameMatch = odName.length >= 3 && stName == odName;
+          if (phoneMatch || nameMatch) {
+            matchedStockId = entry.key;
+            break;
+          }
+        }
+      }
+
+      if (matchedStockId != null) {
+        matchedStockIds.add(matchedStockId);
+        matchedOdIds.add(od.id);
+        final stData = stockById[matchedStockId]!;
+        final stName = (stData['name'] ?? '').toString().trim();
+        final stPhone = (stData['phone'] ?? '').toString().trim();
+        rows.add(
+          _UnifiedSupplierRow(
+            id: 'hybrid_${matchedStockId}_${od.id}',
+            name: stName.isNotEmpty ? stName : od.name,
+            phone: stPhone.isNotEmpty ? stPhone : od.phone,
+            pickupArea: od.pickupArea,
+            stockBalance: _parseSafeBalance(stData['balance']),
+            onDemandPendingBalance: od.pendingBalance,
+            onDemandPayableBalance: od.payableBalance,
+            hasStock: true,
+            hasOnDemand: true,
+            stockDocId: matchedStockId,
+            onDemandDocId: od.id,
+            onDemandModel: od,
+            createdAt: stData['createdAt'] as Timestamp?,
+          ),
+        );
+      }
+    }
+
+    // 2. إضافة موردي المخزون المستقلين
+    for (final entry in stockById.entries) {
+      if (matchedStockIds.contains(entry.key)) continue;
+      final stData = entry.value;
+      final name = (stData['name'] ?? '').toString().trim();
+      rows.add(
+        _UnifiedSupplierRow(
+          id: entry.key,
+          name: name,
+          phone: (stData['phone'] ?? '').toString().trim(),
+          pickupArea: (stData['pickupArea'] ?? '').toString().trim(),
+          stockBalance: _parseSafeBalance(stData['balance']),
+          onDemandPendingBalance: 0.0,
+          onDemandPayableBalance: 0.0,
+          hasStock: true,
+          hasOnDemand: false,
+          stockDocId: entry.key,
+          createdAt: stData['createdAt'] as Timestamp?,
+        ),
+      );
+    }
+
+    // 3. إضافة موردي التوريد بدون مخزون المستقلين
+    for (final od in odById.values) {
+      if (matchedOdIds.contains(od.id)) continue;
+      rows.add(
+        _UnifiedSupplierRow(
+          id: od.id,
+          name: od.name,
+          phone: od.phone.isNotEmpty ? od.phone : od.whatsappNumber,
+          pickupArea: od.pickupArea,
+          stockBalance: 0.0,
+          onDemandPendingBalance: od.pendingBalance,
+          onDemandPayableBalance: od.payableBalance,
+          hasStock: false,
+          hasOnDemand: true,
+          onDemandDocId: od.id,
+          onDemandModel: od,
+        ),
+      );
+    }
+
+    return rows;
+  }
+
+  /// تفعيل مسار المخزون لمورد توريد بدون مخزون (ليصبح مختلطاً مخزون + توريد)
+  Future<void> _enableStockTrackForOnDemandSupplier(
+      _UnifiedSupplierRow row,
+      ) async {
+    final bool isArabic = context.isArabicRead;
+    if (row.onDemandDocId == null) return;
+    try {
+      final docRef = _firestore.collection(_suppliersCollection).doc();
+      await _firestore.runTransaction((tx) async {
+        tx.set(docRef, {
+          'id': docRef.id,
+          'name': row.name,
+          'phone': row.phone,
+          'pickupArea': row.pickupArea,
+          'type': 'supplier',
+          'supplierMode': 'hybrid',
+          'linkedOnDemandSupplierId': row.onDemandDocId,
+          'balance': 0.0,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+        tx.update(
+          _firestore
+              .collection(_onDemandSuppliersCollection)
+              .doc(row.onDemandDocId!),
+          {
+            'linkedPartnerId': docRef.id,
+            'updatedAt': FieldValue.serverTimestamp(),
+          },
+        );
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isArabic
+                ? 'تم تفعيل مسار المخزون للمورد «${row.name}» — أصبح يعمل (مخزون + توريد)'
+                : 'Stock track enabled for ${row.name} (Stock + On-Demand)',
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isArabic ? 'تعذر تفعيل مسار المخزون: $e' : 'Failed: $e',
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  /// تفعيل مسار التوريد لمورد مخزون (ليصبح مختلطاً مخزون + توريد)
+  Future<void> _enableOnDemandTrackForStockSupplier(
+      _UnifiedSupplierRow row,
+      ) async {
+    final bool isArabic = context.isArabicRead;
+    if (row.stockDocId == null) return;
+    try {
+      final odRef = _firestore.collection(_onDemandSuppliersCollection).doc();
+      final now = DateTime.now();
+      final model = OnDemandSupplierModel(
+        id: odRef.id,
+        name: row.name,
+        phone: row.phone,
+        whatsappNumber: row.phone,
+        pickupArea: row.pickupArea,
+        linkedPartnerId: row.stockDocId!,
+        createdAt: now,
+        updatedAt: now,
+      );
+      await _firestore.runTransaction((tx) async {
+        tx.set(odRef, model.toJson());
+        tx.update(
+          _firestore.collection(_suppliersCollection).doc(row.stockDocId!),
+          {
+            'supplierMode': 'hybrid',
+            'linkedOnDemandSupplierId': odRef.id,
+            'updatedAt': FieldValue.serverTimestamp(),
+          },
+        );
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isArabic
+                ? 'تم تفعيل مسار التوريد للمورد «${row.name}» — أصبح يعمل (مخزون + توريد)'
+                : 'On-Demand track enabled for ${row.name} (Stock + On-Demand)',
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isArabic ? 'تعذر تفعيل مسار التوريد: $e' : 'Failed: $e',
+            style: const TextStyle(fontFamily: 'Cairo'),
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  /// نافذة إضافة مورد جديد وتحديد نوع تعامله عبر Modal (بدون Dropdowns)
   void _showAddSupplierModal(BuildContext context) {
     final bool isArabic = context.isArabicRead;
     final TextEditingController nameController = TextEditingController();
     final TextEditingController phoneController = TextEditingController();
+    final TextEditingController areaController = TextEditingController();
+
+    String selectedMode = 'stock'; // 'stock' | 'on_demand' | 'hybrid'
+    bool isSaving = false;
 
     showModalBottomSheet(
       context: context,
@@ -67,6 +376,74 @@ class _SupplierScreenState extends State<SupplierScreen> {
       builder: (BuildContext modalContext) {
         return StatefulBuilder(
           builder: (BuildContext sheetContext, StateSetter setModalState) {
+            Widget modeOptionTile({
+              required String value,
+              required String title,
+              required String subtitle,
+              required IconData icon,
+            }) {
+              final bool active = selectedMode == value;
+              return InkWell(
+                onTap: () => setModalState(() => selectedMode = value),
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: active
+                        ? brandOrange.withValues(alpha: 0.12)
+                        : Colors.grey.shade50,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: active ? brandOrange : Colors.grey.shade300,
+                      width: active ? 1.6 : 1,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        icon,
+                        color: active ? brandOrange : primaryNavy,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                                color: primaryNavy,
+                              ),
+                            ),
+                            Text(
+                              subtitle,
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 11,
+                                color: Colors.grey.shade600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        active
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_off_rounded,
+                        color: active ? brandOrange : Colors.grey,
+                        size: 20,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
             return Directionality(
               textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
               child: Container(
@@ -89,7 +466,7 @@ class _SupplierScreenState extends State<SupplierScreen> {
                         child: Container(
                           width: 40,
                           height: 5,
-                          margin: const EdgeInsets.only(bottom: 20),
+                          margin: const EdgeInsets.only(bottom: 16),
                           decoration: BoxDecoration(
                             color: Colors.grey.shade300,
                             borderRadius: BorderRadius.circular(10),
@@ -97,7 +474,7 @@ class _SupplierScreenState extends State<SupplierScreen> {
                         ),
                       ),
                       Text(
-                        isArabic ? 'إضافة مورد جديد' : 'Add New Supplier',
+                        isArabic ? 'إضافة مورد موحّد' : 'Add Unified Supplier',
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
@@ -106,12 +483,12 @@ class _SupplierScreenState extends State<SupplierScreen> {
                         ),
                         textAlign: TextAlign.center,
                       ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 18),
                       TextField(
                         controller: nameController,
                         style: const TextStyle(fontFamily: 'Cairo'),
                         decoration: InputDecoration(
-                          labelText: isArabic ? 'اسم المورد' : 'Supplier Name',
+                          labelText: isArabic ? 'اسم المورد *' : 'Supplier Name *',
                           labelStyle: TextStyle(
                             fontFamily: 'Cairo',
                             color: Colors.grey.shade600,
@@ -127,7 +504,7 @@ class _SupplierScreenState extends State<SupplierScreen> {
                           prefixIcon: Icon(Icons.storefront, color: brandOrange),
                         ),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 12),
                       TextField(
                         controller: phoneController,
                         keyboardType: TextInputType.phone,
@@ -152,7 +529,72 @@ class _SupplierScreenState extends State<SupplierScreen> {
                           Icon(Icons.phone_android, color: brandOrange),
                         ),
                       ),
-                      const SizedBox(height: 32),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: areaController,
+                        style: const TextStyle(fontFamily: 'Cairo'),
+                        decoration: InputDecoration(
+                          labelText: isArabic
+                              ? 'منطقة الاستلام / العنوان (اختياري)'
+                              : 'Pickup Area (Optional)',
+                          labelStyle: TextStyle(
+                            fontFamily: 'Cairo',
+                            color: Colors.grey.shade600,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: Colors.grey.shade300),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(color: brandOrange, width: 2),
+                          ),
+                          prefixIcon: Icon(
+                            Icons.location_on_outlined,
+                            color: brandOrange,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        isArabic ? 'نوع تعامل المورد:' : 'Supplier Track:',
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13.5,
+                          color: primaryNavy,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      modeOptionTile(
+                        value: 'stock',
+                        title: isArabic ? 'مخزون' : 'Stock',
+                        subtitle: isArabic
+                            ? 'توريد بضاعة بفواتير للمخزون والـ FIFO'
+                            : 'Inventory purchase invoices & FIFO',
+                        icon: Icons.inventory_2_rounded,
+                      ),
+                      modeOptionTile(
+                        value: 'on_demand',
+                        title: isArabic
+                            ? 'توريد بدون مخزون'
+                            : 'On-Demand Only',
+                        subtitle: isArabic
+                            ? 'كتالوجات وطلبات توريد بدون تخزين مسبق'
+                            : 'Catalog & on-demand fulfillment',
+                        icon: Icons.local_shipping_rounded,
+                      ),
+                      modeOptionTile(
+                        value: 'hybrid',
+                        title: isArabic
+                            ? 'مخزون + توريد (مختلط)'
+                            : 'Stock + On-Demand (Hybrid)',
+                        subtitle: isArabic
+                            ? 'يعمل في الفواتير والتوريد بكشف حساب موحّد'
+                            : 'Both stock invoices & on-demand orders',
+                        icon: Icons.hub_rounded,
+                      ),
+                      const SizedBox(height: 18),
                       ElevatedButton(
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 14),
@@ -163,33 +605,90 @@ class _SupplierScreenState extends State<SupplierScreen> {
                           ),
                           elevation: 0,
                         ),
-                        onPressed: () async {
-                          if (nameController.text.trim().isEmpty) return;
-                          DocumentReference docRef =
-                          _firestore.collection(_suppliersCollection).doc();
-                          await docRef.set({
-                            'id': docRef.id,
-                            'name': nameController.text.trim(),
-                            'phone': phoneController.text.trim(),
-                            'type': 'supplier',
-                            'balance': 0.0,
-                            'createdAt': FieldValue.serverTimestamp(),
-                          });
-                          if (modalContext.mounted) {
-                            Navigator.pop(modalContext);
-                          }
-                          if (mounted) {
-                            ScaffoldMessenger.of(this.context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  isArabic
-                                      ? 'تم حفظ المورد بنجاح في جدول الموردين'
-                                      : 'Supplier saved successfully',
-                                  style: const TextStyle(fontFamily: 'Cairo'),
+                        onPressed: isSaving
+                            ? null
+                            : () async {
+                          final name = nameController.text.trim();
+                          if (name.isEmpty) return;
+                          setModalState(() => isSaving = true);
+
+                          try {
+                            final phone = phoneController.text.trim();
+                            final area = areaController.text.trim();
+                            final now = DateTime.now();
+
+                            final bool needStock =
+                                selectedMode == 'stock' ||
+                                    selectedMode == 'hybrid';
+                            final bool needOd =
+                                selectedMode == 'on_demand' ||
+                                    selectedMode == 'hybrid';
+
+                            final stockRef = needStock
+                                ? _firestore
+                                .collection(_suppliersCollection)
+                                .doc()
+                                : null;
+                            final odRef = needOd
+                                ? _firestore
+                                .collection(_onDemandSuppliersCollection)
+                                .doc()
+                                : null;
+
+                            final batch = _firestore.batch();
+                            if (stockRef != null) {
+                              batch.set(stockRef, {
+                                'id': stockRef.id,
+                                'name': name,
+                                'phone': phone,
+                                'pickupArea': area,
+                                'type': 'supplier',
+                                'supplierMode': selectedMode,
+                                if (odRef != null)
+                                  'linkedOnDemandSupplierId': odRef.id,
+                                'balance': 0.0,
+                                'createdAt':
+                                FieldValue.serverTimestamp(),
+                              });
+                            }
+                            if (odRef != null) {
+                              final odModel = OnDemandSupplierModel(
+                                id: odRef.id,
+                                name: name,
+                                phone: phone,
+                                whatsappNumber: phone,
+                                pickupArea: area,
+                                linkedPartnerId: stockRef?.id ?? '',
+                                createdAt: now,
+                                updatedAt: now,
+                              );
+                              batch.set(odRef, odModel.toJson());
+                            }
+                            await batch.commit();
+
+                            if (modalContext.mounted) {
+                              Navigator.pop(modalContext);
+                            }
+                            if (mounted) {
+                              ScaffoldMessenger.of(this.context)
+                                  .showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    isArabic
+                                        ? 'تم حفظ المورد بنجاح في المركز الموحّد'
+                                        : 'Supplier saved in unified hub',
+                                    style: const TextStyle(
+                                      fontFamily: 'Cairo',
+                                    ),
+                                  ),
+                                  backgroundColor: Colors.green,
                                 ),
-                                backgroundColor: Colors.green,
-                              ),
-                            );
+                              );
+                            }
+                          } catch (e) {
+                            if (sheetContext.mounted) {
+                              setModalState(() => isSaving = false);
+                            }
                           }
                         },
                         child: Text(
@@ -212,8 +711,7 @@ class _SupplierScreenState extends State<SupplierScreen> {
     );
   }
 
-  // 🌟 شاشة الفلتر المتعدد المحدثة (مع زر X المربع الأنيق)
-  void _showFilterModal(List<QueryDocumentSnapshot> allSuppliers) {
+  void _showFilterModal(List<_UnifiedSupplierRow> allSuppliers) {
     final bool isArabic = context.isArabicRead;
     List<String> tempSelected = List.from(_selectedSupplierIds);
 
@@ -312,16 +810,12 @@ class _SupplierScreenState extends State<SupplierScreen> {
                       child: ListView.builder(
                         itemCount: allSuppliers.length,
                         itemBuilder: (context, index) {
-                          final doc = allSuppliers[index];
-                          final data = doc.data() as Map<String, dynamic>;
-                          final String id = doc.id;
-                          final String rawName =
-                          (data['name'] ?? '').toString().trim();
-                          final String name = rawName.isEmpty
+                          final item = allSuppliers[index];
+                          final String name = item.name.isEmpty
                               ? (isArabic ? 'بدون اسم' : 'No Name')
-                              : rawName;
-
-                          final bool isSelected = tempSelected.contains(id);
+                              : item.name;
+                          final bool isSelected =
+                          tempSelected.contains(item.id);
 
                           return CheckboxListTile(
                             title: Text(
@@ -332,6 +826,18 @@ class _SupplierScreenState extends State<SupplierScreen> {
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
+                            subtitle: Text(
+                              _modeLabel(
+                                item.hasStock,
+                                item.hasOnDemand,
+                                isArabic,
+                              ),
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 11,
+                                color: Colors.grey.shade600,
+                              ),
+                            ),
                             value: isSelected,
                             activeColor: brandOrange,
                             checkboxShape: RoundedRectangleBorder(
@@ -340,9 +846,9 @@ class _SupplierScreenState extends State<SupplierScreen> {
                             onChanged: (bool? value) {
                               setModalState(() {
                                 if (value == true) {
-                                  tempSelected.add(id);
+                                  tempSelected.add(item.id);
                                 } else {
-                                  tempSelected.remove(id);
+                                  tempSelected.remove(item.id);
                                 }
                               });
                             },
@@ -378,7 +884,7 @@ class _SupplierScreenState extends State<SupplierScreen> {
                           ),
                         ),
                       ),
-                    )
+                    ),
                   ],
                 ),
               ),
@@ -386,6 +892,36 @@ class _SupplierScreenState extends State<SupplierScreen> {
           },
         );
       },
+    );
+  }
+
+  Widget _modeChip({
+    required _SupplierModeFilter mode,
+    required String label,
+  }) {
+    final bool selected = _modeFilter == mode;
+    return InkWell(
+      onTap: () => setState(() => _modeFilter = mode),
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? brandOrange : Colors.white.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? brandOrange : Colors.white24,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontFamily: 'Cairo',
+            fontSize: 11.5,
+            fontWeight: FontWeight.bold,
+            color: selected ? primaryNavy : Colors.white,
+          ),
+        ),
+      ),
     );
   }
 
@@ -410,25 +946,47 @@ class _SupplierScreenState extends State<SupplierScreen> {
             onPressed: () => Navigator.pop(context),
           )
               : null,
-          actions: isArabic
-              ? [
+          actions: [
             IconButton(
+              tooltip: isArabic
+                  ? 'إعدادات التوريد والربط'
+                  : 'On-Demand & Sync Config',
               icon: const Icon(
-                Icons.arrow_forward_ios,
-                size: 20,
-                color: Colors.white,
+                Icons.tune_rounded,
+                size: 21,
+                color: Color(0xFFFFD166),
               ),
-              onPressed: () => Navigator.pop(context),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => BlocProvider<OnDemandCubit>(
+                    create: (_) => OnDemandCubit()..startWatching(),
+                    child: const OnDemandSuppliersScreen(),
+                  ),
+                ),
+              ),
             ),
-            const SizedBox(width: 8),
-          ]
-              : null,
+            if (isArabic) ...[
+              IconButton(
+                icon: const Icon(
+                  Icons.arrow_forward_ios,
+                  size: 20,
+                  color: Colors.white,
+                ),
+                onPressed: () => Navigator.pop(context),
+              ),
+              const SizedBox(width: 8),
+            ],
+          ],
           title: Text(
-            context.tr('حسابات الموردين', 'Supplier Accounts'),
+            context.tr(
+              'الموردين وكشوف الحسابات',
+              'Unified Suppliers & Ledgers',
+            ),
             style: const TextStyle(
               fontFamily: 'Cairo',
               fontWeight: FontWeight.bold,
-              fontSize: 18,
+              fontSize: 17.5,
               color: Colors.white,
             ),
           ),
@@ -436,429 +994,194 @@ class _SupplierScreenState extends State<SupplierScreen> {
           backgroundColor: primaryNavy,
           elevation: 0,
         ),
-        body: Column(
-          children: [
-            // شريط البحث والفلتر
-            Container(
-              color: primaryNavy,
-              padding: const EdgeInsets.only(
-                left: 16,
-                right: 16,
-                bottom: 16,
-                top: 8,
-              ),
-              child: StreamBuilder<QuerySnapshot>(
-                stream: _firestore.collection(_suppliersCollection).snapshots(),
-                builder: (context, snapshot) {
-                  List<QueryDocumentSnapshot> allDocs =
-                  snapshot.hasData ? snapshot.data!.docs : [];
-                  bool hasFilter = _selectedSupplierIds.isNotEmpty;
+        body: StreamBuilder<QuerySnapshot>(
+          stream: _firestore.collection(_suppliersCollection).snapshots(),
+          builder: (context, stockSnap) {
+            return StreamBuilder<QuerySnapshot>(
+              stream:
+              _firestore.collection(_onDemandSuppliersCollection).snapshots(),
+              builder: (context, odSnap) {
+                final allUnified = _mergeSuppliers(
+                  stockDocs: stockSnap.data?.docs ?? const [],
+                  odDocs: odSnap.data?.docs ?? const [],
+                );
+                final bool hasFilter = _selectedSupplierIds.isNotEmpty;
 
-                  return Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          onChanged: (val) =>
-                              setState(() => _searchQuery = val.toLowerCase()),
-                          style: const TextStyle(
-                            fontFamily: 'Cairo',
-                            fontSize: 14,
-                          ),
-                          decoration: InputDecoration(
-                            hintText: context.tr(
-                              'ابحث عن مورد...',
-                              'Search for a supplier...',
-                            ),
-                            prefixIcon:
-                            const Icon(Icons.search, color: Colors.grey),
-                            filled: true,
-                            fillColor: Colors.white,
-                            contentPadding:
-                            const EdgeInsets.symmetric(vertical: 0),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide.none,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      if (hasFilter) ...[
-                        InkWell(
-                          onTap: () =>
-                              setState(() => _selectedSupplierIds.clear()),
-                          borderRadius: BorderRadius.circular(12),
-                          child: Container(
-                            height: 48,
-                            width: 48,
-                            decoration: BoxDecoration(
-                              color: Colors.red.shade50,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.red.shade200),
-                            ),
-                            child: Icon(
-                              Icons.close_rounded,
-                              color: Colors.red.shade700,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                      ],
-                      // 🌟 زر الفلتر بإطار أبيض صريح
-                      InkWell(
-                        onTap: () {
-                          if (allDocs.isNotEmpty) {
-                            _showFilterModal(allDocs);
-                          }
-                        },
-                        borderRadius: BorderRadius.circular(12),
-                        child: Container(
-                          height: 48,
-                          width: 48,
-                          decoration: BoxDecoration(
-                            color: hasFilter ? brandOrange : Colors.transparent,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.white, width: 1.5),
-                          ),
-                          child: Stack(
-                            alignment: Alignment.center,
+                return Column(
+                  children: [
+                    Container(
+                      color: primaryNavy,
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+                      child: Column(
+                        children: [
+                          Row(
                             children: [
-                              const Icon(
-                                Icons.filter_list_rounded,
-                                color: Colors.white,
-                              ),
-                              if (hasFilter)
-                                Positioned(
-                                  top: 8,
-                                  right: 8,
-                                  child: Container(
-                                    padding: const EdgeInsets.all(2),
-                                    decoration: const BoxDecoration(
-                                      color: Colors.white,
-                                      shape: BoxShape.circle,
+                              Expanded(
+                                child: TextField(
+                                  onChanged: (val) => setState(
+                                        () => _searchQuery = val.toLowerCase(),
+                                  ),
+                                  style: const TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 14,
+                                  ),
+                                  decoration: InputDecoration(
+                                    hintText: context.tr(
+                                      'ابحث باسم المورد أو الهاتف أو المنطقة...',
+                                      'Search supplier, phone, or area...',
                                     ),
-                                    child: Text(
-                                      context.fmtNum(
-                                        _selectedSupplierIds.length,
-                                      ),
-                                      style: TextStyle(
-                                        fontSize: 8,
-                                        fontWeight: FontWeight.bold,
-                                        color: brandOrange,
-                                      ),
+                                    prefixIcon: const Icon(
+                                      Icons.search,
+                                      color: Colors.grey,
+                                    ),
+                                    filled: true,
+                                    fillColor: Colors.white,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      vertical: 0,
+                                    ),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                      borderSide: BorderSide.none,
                                     ),
                                   ),
-                                )
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              if (hasFilter) ...[
+                                InkWell(
+                                  onTap: () => setState(
+                                        () => _selectedSupplierIds.clear(),
+                                  ),
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: Container(
+                                    height: 48,
+                                    width: 48,
+                                    decoration: BoxDecoration(
+                                      color: Colors.red.shade50,
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(
+                                        color: Colors.red.shade200,
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      Icons.close_rounded,
+                                      color: Colors.red.shade700,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              InkWell(
+                                onTap: () {
+                                  if (allUnified.isNotEmpty) {
+                                    _showFilterModal(allUnified);
+                                  }
+                                },
+                                borderRadius: BorderRadius.circular(12),
+                                child: Container(
+                                  height: 48,
+                                  width: 48,
+                                  decoration: BoxDecoration(
+                                    color: hasFilter
+                                        ? brandOrange
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: Colors.white,
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                  child: Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      const Icon(
+                                        Icons.filter_list_rounded,
+                                        color: Colors.white,
+                                      ),
+                                      if (hasFilter)
+                                        Positioned(
+                                          top: 8,
+                                          right: 8,
+                                          child: Container(
+                                            padding: const EdgeInsets.all(2),
+                                            decoration: const BoxDecoration(
+                                              color: Colors.white,
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Text(
+                                              context.fmtNum(
+                                                _selectedSupplierIds.length,
+                                              ),
+                                              style: TextStyle(
+                                                fontSize: 8,
+                                                fontWeight: FontWeight.bold,
+                                                color: brandOrange,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             ],
                           ),
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-            Expanded(
-              child: StreamBuilder<QuerySnapshot>(
-                stream: _firestore.collection(_suppliersCollection).snapshots(),
-                builder: (context, snapshot) {
-                  if (snapshot.connectionState == ConnectionState.waiting) {
-                    return Center(
-                      child: CircularProgressIndicator(color: brandOrange),
-                    );
-                  }
-                  if (snapshot.hasError) {
-                    return Center(
-                      child: Text(
-                        isArabic
-                            ? 'حدث خطأ: ${snapshot.error}'
-                            : 'Error: ${snapshot.error}',
-                        style: const TextStyle(fontFamily: 'Cairo'),
-                      ),
-                    );
-                  }
-
-                  if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-                    return Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.store_mall_directory_outlined,
-                            size: 80,
-                            color: Colors.grey.shade300,
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            context.tr(
-                              'لا توجد حسابات موردين مسجلة حتى الآن.',
-                              'No supplier accounts registered yet.',
-                            ),
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontFamily: 'Cairo',
-                              fontSize: 16,
-                              color: Colors.grey.shade600,
-                              fontWeight: FontWeight.bold,
+                          const SizedBox(height: 10),
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                _modeChip(
+                                  mode: _SupplierModeFilter.all,
+                                  label: isArabic ? 'الكل' : 'All',
+                                ),
+                                const SizedBox(width: 6),
+                                _modeChip(
+                                  mode: _SupplierModeFilter.stock,
+                                  label: isArabic ? 'مخزون' : 'Stock',
+                                ),
+                                const SizedBox(width: 6),
+                                _modeChip(
+                                  mode: _SupplierModeFilter.onDemand,
+                                  label: isArabic
+                                      ? 'توريد بدون مخزون'
+                                      : 'On-Demand',
+                                ),
+                                const SizedBox(width: 6),
+                                _modeChip(
+                                  mode: _SupplierModeFilter.hybrid,
+                                  label: isArabic
+                                      ? 'مخزون + توريد'
+                                      : 'Hybrid',
+                                ),
+                              ],
                             ),
                           ),
                         ],
                       ),
-                    );
-                  }
-
-                  var suppliers = snapshot.data!.docs.toList();
-
-                  if (_selectedSupplierIds.isNotEmpty) {
-                    suppliers = suppliers
-                        .where((doc) => _selectedSupplierIds.contains(doc.id))
-                        .toList();
-                  }
-
-                  if (_searchQuery.isNotEmpty) {
-                    suppliers = suppliers.where((doc) {
-                      final data = doc.data() as Map<String, dynamic>;
-                      final name =
-                      (data['name'] ?? '').toString().toLowerCase();
-                      return name.contains(_searchQuery);
-                    }).toList();
-                  }
-
-                  suppliers.sort((a, b) {
-                    final dataA = a.data() as Map<String, dynamic>;
-                    final dataB = b.data() as Map<String, dynamic>;
-                    final timeA = dataA['createdAt'] as Timestamp?;
-                    final timeB = dataB['createdAt'] as Timestamp?;
-                    if (timeA == null || timeB == null) return 0;
-                    return timeB.compareTo(timeA);
-                  });
-
-                  if (suppliers.isEmpty) {
-                    return Center(
-                      child: Text(
-                        context.tr(
-                          'لم يتم العثور على موردين يطابقون بحثك.',
-                          'No suppliers match your search.',
+                    ),
+                    Expanded(
+                      child: (stockSnap.connectionState ==
+                          ConnectionState.waiting &&
+                          odSnap.connectionState ==
+                              ConnectionState.waiting)
+                          ? Center(
+                        child: CircularProgressIndicator(
+                          color: brandOrange,
                         ),
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontFamily: 'Cairo',
-                          color: Colors.grey.shade600,
-                        ),
+                      )
+                          : _buildFilteredList(
+                        context,
+                        allUnified,
+                        isArabic,
+                        shortCurrency,
                       ),
-                    );
-                  }
-
-                  return ListView.builder(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: suppliers.length,
-                    itemBuilder: (context, index) {
-                      final doc = suppliers[index];
-                      final data = doc.data() as Map<String, dynamic>;
-                      final supplierId = doc.id;
-                      final String rawName =
-                      (data['name'] ?? '').toString().trim();
-                      final String supplierName = rawName.isEmpty
-                          ? context.tr('بدون اسم', 'No Name')
-                          : rawName;
-                      final String supplierPhone =
-                      (data['phone'] ?? '').toString().trim();
-                      final double balance = _parseSafeBalance(data['balance']);
-
-                      String balanceText = balance < 0
-                          ? balance.abs().toStringAsFixed(2)
-                          : (balance > 0 ? balance.toStringAsFixed(2) : '0.0');
-
-                      return Card(
-                        elevation: 0,
-                        margin: const EdgeInsets.only(bottom: 8),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          side: BorderSide(
-                            color: Colors.grey.shade300,
-                            width: 1,
-                          ),
-                        ),
-                        child: InkWell(
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => PartnerLedgerScreen(
-                                  partnerId: supplierId,
-                                  partnerName: supplierName,
-                                  partnerType: 'supplier',
-                                  currentBalance: balance,
-                                ),
-                              ),
-                            );
-                          },
-                          borderRadius: BorderRadius.circular(12),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12.0,
-                              vertical: 10.0,
-                            ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: BoxDecoration(
-                                    color: brandOrange.withValues(alpha: 0.1),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Icon(
-                                    Icons.storefront_rounded,
-                                    color: brandOrange,
-                                    size: 20,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                    CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        supplierName,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontFamily: 'Cairo',
-                                          fontSize: 14,
-                                          color: primaryNavy,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Row(
-                                        children: [
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: brandOrange.withValues(
-                                                alpha: 0.1,
-                                              ),
-                                              borderRadius:
-                                              BorderRadius.circular(4),
-                                            ),
-                                            child: Text(
-                                              context.tr(
-                                                'مورد معتمد',
-                                                'Verified Supplier',
-                                              ),
-                                              style: TextStyle(
-                                                fontSize: 9,
-                                                fontFamily: 'Cairo',
-                                                color: brandOrange,
-                                                fontWeight: FontWeight.bold,
-                                              ),
-                                            ),
-                                          ),
-                                          if (supplierPhone.isNotEmpty) ...[
-                                            const SizedBox(width: 8),
-                                            Container(
-                                              width: 3,
-                                              height: 3,
-                                              decoration: const BoxDecoration(
-                                                color: Colors.grey,
-                                                shape: BoxShape.circle,
-                                              ),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Flexible(
-                                              child: Text(
-                                                supplierPhone,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontFamily: 'Cairo',
-                                                  fontSize: 11,
-                                                  color: Colors.grey.shade600,
-                                                ),
-                                              ),
-                                            ),
-                                          ]
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                // 🌟 كارت الرصيد (خلفية كحلي ورقم برتقالي)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 8,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: primaryNavy,
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(
-                                      color: brandOrange,
-                                      width: 1.2,
-                                    ),
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                    CrossAxisAlignment.center,
-                                    children: [
-                                      Text(
-                                        context.tr('الرصيد', 'Balance'),
-                                        style: const TextStyle(
-                                          fontFamily: 'Cairo',
-                                          fontSize: 9,
-                                          color: Colors.white70,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        crossAxisAlignment:
-                                        CrossAxisAlignment.baseline,
-                                        textBaseline: TextBaseline.alphabetic,
-                                        children: [
-                                          Text(
-                                            context.fmtNum(balanceText),
-                                            style: TextStyle(
-                                              fontFamily: 'Cairo',
-                                              fontWeight: FontWeight.bold,
-                                              color: brandOrange,
-                                              fontSize: 13,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 2),
-                                          Text(
-                                            shortCurrency,
-                                            style: const TextStyle(
-                                              fontFamily: 'Cairo',
-                                              color: Colors.white70,
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                )
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
+                    ),
+                  ],
+                );
+              },
+            );
+          },
         ),
         floatingActionButton: FloatingActionButton.extended(
           onPressed: () => _showAddSupplierModal(context),
@@ -876,6 +1199,315 @@ class _SupplierScreenState extends State<SupplierScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildFilteredList(
+      BuildContext context,
+      List<_UnifiedSupplierRow> source,
+      bool isArabic,
+      String shortCurrency,
+      ) {
+    var list = source.where((item) {
+      if (_selectedSupplierIds.isNotEmpty &&
+          !_selectedSupplierIds.contains(item.id)) {
+        return false;
+      }
+      if (_modeFilter == _SupplierModeFilter.stock && !item.hasStock) {
+        return false;
+      }
+      if (_modeFilter == _SupplierModeFilter.onDemand && !item.hasOnDemand) {
+        return false;
+      }
+      if (_modeFilter == _SupplierModeFilter.hybrid && !item.isHybrid) {
+        return false;
+      }
+      if (_searchQuery.trim().isNotEmpty) {
+        final q = _searchQuery.trim();
+        final matchName = item.name.toLowerCase().contains(q);
+        final matchPhone = item.phone.toLowerCase().contains(q);
+        final matchArea = item.pickupArea.toLowerCase().contains(q);
+        return matchName || matchPhone || matchArea;
+      }
+      return true;
+    }).toList();
+
+    list.sort((a, b) {
+      final timeA = a.createdAt;
+      final timeB = b.createdAt;
+      if (timeA == null && timeB == null) return a.name.compareTo(b.name);
+      if (timeA == null) return 1;
+      if (timeB == null) return -1;
+      return timeB.compareTo(timeA);
+    });
+
+    if (list.isEmpty) {
+      return Center(
+        child: Text(
+          context.tr(
+            'لا يوجد موردون مطابقون للبحث أو التصفية.',
+            'No suppliers match your search or filter.',
+          ),
+          textAlign: TextAlign.center,
+          style: TextStyle(fontFamily: 'Cairo', color: Colors.grey.shade600),
+        ),
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 90),
+      itemCount: list.length,
+      itemBuilder: (context, index) {
+        final item = list[index];
+        final String displayName = item.name.isEmpty
+            ? context.tr('بدون اسم', 'No Name')
+            : item.name;
+        final Color badgeColor = _modeColor(item.hasStock, item.hasOnDemand);
+        final String badgeText =
+        _modeLabel(item.hasStock, item.hasOnDemand, isArabic);
+
+        final double odTotal =
+        odRoundMoney(item.onDemandPayableBalance + item.onDemandPendingBalance);
+        final String primaryBalanceStr = item.hasStock
+            ? item.stockBalance.abs().toStringAsFixed(2)
+            : odTotal.abs().toStringAsFixed(2);
+
+        return Card(
+          elevation: 0,
+          margin: const EdgeInsets.only(bottom: 10),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(
+              color: item.isHybrid
+                  ? const Color(0xFF7C3AED).withValues(alpha: 0.4)
+                  : Colors.grey.shade300,
+              width: item.isHybrid ? 1.3 : 1,
+            ),
+          ),
+          child: InkWell(
+            onTap: () {
+              final ledgerPartnerId = item.stockDocId ?? item.onDemandDocId ?? '';
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => PartnerLedgerScreen(
+                    partnerId: ledgerPartnerId,
+                    partnerName: displayName,
+                    partnerType: 'supplier',
+                    currentBalance: item.stockBalance,
+                    stockSupplierId: item.stockDocId,
+                    onDemandSupplierId: item.onDemandDocId,
+                  ),
+                ),
+              );
+            },
+            borderRadius: BorderRadius.circular(14),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(9),
+                        decoration: BoxDecoration(
+                          color: badgeColor.withValues(alpha: 0.12),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          item.isHybrid
+                              ? Icons.hub_rounded
+                              : Icons.storefront_rounded,
+                          color: badgeColor,
+                          size: 21,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'Cairo',
+                                fontSize: 14.5,
+                                color: primaryNavy,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: badgeColor.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(
+                                      color: badgeColor.withValues(alpha: 0.45),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    badgeText,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontFamily: 'Cairo',
+                                      color: badgeColor,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                                if (item.phone.isNotEmpty)
+                                  Text(
+                                    item.phone,
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 11,
+                                      color: Colors.grey.shade600,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: primaryNavy,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: brandOrange, width: 1.2),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              item.hasStock
+                                  ? context.tr('رصيد المخزون', 'Stock Bal')
+                                  : context.tr('حساب التوريد', 'OD Bal'),
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 9,
+                                color: Colors.white70,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${context.fmtNum(primaryBalanceStr)} $shortCurrency',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontWeight: FontWeight.bold,
+                                color: brandOrange,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (item.isHybrid) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF5F3FF),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        isArabic
+                            ? 'مخزون: ${context.fmtNum(item.stockBalance.toStringAsFixed(0))} $shortCurrency • توريد مستحق: ${context.fmtNum(item.onDemandPayableBalance.toStringAsFixed(0))} $shortCurrency • معلق: ${context.fmtNum(item.onDemandPendingBalance.toStringAsFixed(0))} $shortCurrency'
+                            : 'Stock: ${item.stockBalance.toStringAsFixed(0)} • OD Payable: ${item.onDemandPayableBalance.toStringAsFixed(0)} • Pending: ${item.onDemandPendingBalance.toStringAsFixed(0)}',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 10.8,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF5B21B6),
+                        ),
+                      ),
+                    ),
+                  ] else if (item.hasOnDemand && !item.hasStock) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: () =>
+                            _enableStockTrackForOnDemandSupplier(item),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(Icons.add_circle_outline, size: 15),
+                        label: Text(
+                          isArabic
+                              ? 'تفعيل مسار المخزون أيضاً (يصبح مخزون + توريد)'
+                              : 'Also enable Stock track (Hybrid)',
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ] else if (item.hasStock && !item.hasOnDemand) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: () =>
+                            _enableOnDemandTrackForStockSupplier(item),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(Icons.add_circle_outline, size: 15),
+                        label: Text(
+                          isArabic
+                              ? 'تفعيل مسار التوريد أيضاً (يصبح مخزون + توريد)'
+                              : 'Also enable On-Demand track (Hybrid)',
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

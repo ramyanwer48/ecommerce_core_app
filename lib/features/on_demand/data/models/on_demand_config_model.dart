@@ -88,8 +88,24 @@ class OnDemandConfigModel extends Equatable {
   /// مفتاح الإيقاف العام للموديول (Kill Switch)
   final bool isModuleEnabled;
 
+  /// مفتاح تفعيل/إخفاء وحدة بضاعة الأمانة (مغلق افتراضياً كخيار مؤجل)
+  final bool enableConsignmentModule;
+
   /// شرائح التسعير التلقائي بالحد الأدنى للربح والتقريب الذكي
   final List<PricingTierModel> pricingTiers;
+
+  /// تكاليف التشغيل الخفية وحماية صافي الربح الحقيقي والشحن
+  final double orderPackagingCostEgp; // فلاير + بابل + لزق + ستيكر + حبر
+  final double orderOverheadPercent; // احتياطي عمولات دفع وتحصيل ومرتجعات RTS (%)
+  final double minNetProfitEgp; // أقل صافي ربح حقيقي بعد خصم المصاريف الخفية
+  final double freeShippingThresholdEgp; // حد الشحن المجاني (0 = مغلق)
+  final bool enforcePrePublishLossGuard; // حارس منع البيع بالخسارة قبل النشر
+
+  /// سياسات العروض والسيريال والشركاء
+  final bool allowCouponOnBundles; // السماح بدمج الكوبون مع العروض المجمّعة
+  final double serialRequiredThresholdEgp; // سقف السعر للسيريال الإجباري (0 = اختياري)
+  final bool shareOnDemandProfitsWithPartners; // إدراج أرباح التوريد في توزيع الشركاء
+  final double onDemandPartnerProfitSharePercent; // النسبة الداخلة في التوزيع (%)
 
   /// الصلاحية المتدرجة حسب القسم بالساعات (Tiered TTL)
   final Map<String, int> categoryTtlHours;
@@ -186,7 +202,17 @@ class OnDemandConfigModel extends Equatable {
 
   const OnDemandConfigModel({
     required this.isModuleEnabled,
+    this.enableConsignmentModule = false,
     required this.pricingTiers,
+    this.orderPackagingCostEgp = 20.0,
+    this.orderOverheadPercent = 3.0,
+    this.minNetProfitEgp = 35.0,
+    this.freeShippingThresholdEgp = 0.0,
+    this.enforcePrePublishLossGuard = true,
+    this.allowCouponOnBundles = false,
+    this.serialRequiredThresholdEgp = 1000.0,
+    this.shareOnDemandProfitsWithPartners = true,
+    this.onDemandPartnerProfitSharePercent = 100.0,
     required this.categoryTtlHours,
     required this.defaultTtlHours,
     required this.supplierSlaMinutes,
@@ -258,6 +284,16 @@ class OnDemandConfigModel extends Equatable {
   factory OnDemandConfigModel.defaults() {
     return OnDemandConfigModel(
       isModuleEnabled: true,
+      enableConsignmentModule: false,
+      orderPackagingCostEgp: 20.0,
+      orderOverheadPercent: 3.0,
+      minNetProfitEgp: 35.0,
+      freeShippingThresholdEgp: 0.0,
+      enforcePrePublishLossGuard: true,
+      allowCouponOnBundles: false,
+      serialRequiredThresholdEgp: 1000.0,
+      shareOnDemandProfitsWithPartners: true,
+      onDemandPartnerProfitSharePercent: 100.0,
       pricingTiers: const [
         PricingTierModel(
           id: 'tier_low',
@@ -370,6 +406,58 @@ class OnDemandConfigModel extends Equatable {
       return odRoundMoney(roundedUp);
     }
     return odRoundMoney(rawSelling);
+  }
+
+  /// حساب التكاليف الخفية للأوردر (فلاير/بابل/طباعة + نسبة احتياطي عمولات ومرتجعات + مصروف إضافي)
+  double calculateHiddenOrderCost({
+    required double sellingPrice,
+    double extraFee = 0.0,
+  }) {
+    if (sellingPrice <= 0) return odRoundMoney(orderPackagingCostEgp + extraFee);
+    final double overhead = sellingPrice * (orderOverheadPercent / 100.0);
+    return odRoundMoney(orderPackagingCostEgp + overhead + extraFee);
+  }
+
+  /// حساب صافي الربح الحقيقي في جيب المتجر بعد التكلفة الأساسية والتكاليف الخفية
+  double calculateTrueNetProfit({
+    required double sellingPrice,
+    required double baseCost,
+    double extraFee = 0.0,
+  }) {
+    final hidden = calculateHiddenOrderCost(
+      sellingPrice: sellingPrice,
+      extraFee: extraFee,
+    );
+    return odRoundMoney(sellingPrice - baseCost - hidden);
+  }
+
+  /// هل السعر يحقق خسارة فعلية بعد التكاليف الخفية؟
+  bool isSellingAtLoss({
+    required double sellingPrice,
+    required double baseCost,
+    double extraFee = 0.0,
+  }) {
+    if (sellingPrice <= 0) return true;
+    return calculateTrueNetProfit(
+      sellingPrice: sellingPrice,
+      baseCost: baseCost,
+      extraFee: extraFee,
+    ) <=
+        0;
+  }
+
+  /// هل صافي الربح أقل من الحد الأدنى المحدد في الإعدادات؟
+  bool isBelowMinNetProfit({
+    required double sellingPrice,
+    required double baseCost,
+    double extraFee = 0.0,
+  }) {
+    return calculateTrueNetProfit(
+      sellingPrice: sellingPrice,
+      baseCost: baseCost,
+      extraFee: extraFee,
+    ) <
+        minNetProfitEgp;
   }
 
   /// حارس الكوارث: يكتشف التغير السعري الشاذ (الحجر الصحي)
@@ -604,8 +692,48 @@ class OnDemandConfigModel extends Equatable {
         json['isModuleEnabled'],
         defaultValue: defaults.isModuleEnabled,
       ),
+      enableConsignmentModule: odParseBool(
+        json['enableConsignmentModule'],
+        defaultValue: defaults.enableConsignmentModule,
+      ),
       pricingTiers:
       parsedTiers.isNotEmpty ? parsedTiers : defaults.pricingTiers,
+      orderPackagingCostEgp: odParseDouble(
+        json['orderPackagingCostEgp'],
+        defaultValue: defaults.orderPackagingCostEgp,
+      ),
+      orderOverheadPercent: odParseDouble(
+        json['orderOverheadPercent'],
+        defaultValue: defaults.orderOverheadPercent,
+      ),
+      minNetProfitEgp: odParseDouble(
+        json['minNetProfitEgp'],
+        defaultValue: defaults.minNetProfitEgp,
+      ),
+      freeShippingThresholdEgp: odParseDouble(
+        json['freeShippingThresholdEgp'],
+        defaultValue: defaults.freeShippingThresholdEgp,
+      ),
+      enforcePrePublishLossGuard: odParseBool(
+        json['enforcePrePublishLossGuard'],
+        defaultValue: defaults.enforcePrePublishLossGuard,
+      ),
+      allowCouponOnBundles: odParseBool(
+        json['allowCouponOnBundles'],
+        defaultValue: defaults.allowCouponOnBundles,
+      ),
+      serialRequiredThresholdEgp: odParseDouble(
+        json['serialRequiredThresholdEgp'],
+        defaultValue: defaults.serialRequiredThresholdEgp,
+      ),
+      shareOnDemandProfitsWithPartners: odParseBool(
+        json['shareOnDemandProfitsWithPartners'],
+        defaultValue: defaults.shareOnDemandProfitsWithPartners,
+      ),
+      onDemandPartnerProfitSharePercent: odParseDouble(
+        json['onDemandPartnerProfitSharePercent'],
+        defaultValue: defaults.onDemandPartnerProfitSharePercent,
+      ),
       categoryTtlHours: parsedTtl,
       defaultTtlHours: odParseInt(
         json['defaultTtlHours'],
@@ -770,6 +898,9 @@ class OnDemandConfigModel extends Equatable {
   Map<String, dynamic> toPublicJson() {
     return {
       'isModuleEnabled': isModuleEnabled,
+      'enableConsignmentModule': enableConsignmentModule,
+      'freeShippingThresholdEgp': odRoundMoney(freeShippingThresholdEgp),
+      'allowCouponOnBundles': allowCouponOnBundles,
       'showOnDemandInHome': showOnDemandInHome,
       'mergeOnDemandCategoriesInHome': mergeOnDemandCategoriesInHome,
       'defaultOnDemandOrderLimit': defaultOnDemandOrderLimit,
@@ -807,7 +938,18 @@ class OnDemandConfigModel extends Equatable {
   Map<String, dynamic> toJson() {
     return {
       'isModuleEnabled': isModuleEnabled,
+      'enableConsignmentModule': enableConsignmentModule,
       'pricingTiers': pricingTiers.map((t) => t.toJson()).toList(),
+      'orderPackagingCostEgp': odRoundMoney(orderPackagingCostEgp),
+      'orderOverheadPercent': odRoundMoney(orderOverheadPercent),
+      'minNetProfitEgp': odRoundMoney(minNetProfitEgp),
+      'freeShippingThresholdEgp': odRoundMoney(freeShippingThresholdEgp),
+      'enforcePrePublishLossGuard': enforcePrePublishLossGuard,
+      'allowCouponOnBundles': allowCouponOnBundles,
+      'serialRequiredThresholdEgp': odRoundMoney(serialRequiredThresholdEgp),
+      'shareOnDemandProfitsWithPartners': shareOnDemandProfitsWithPartners,
+      'onDemandPartnerProfitSharePercent':
+      odRoundMoney(onDemandPartnerProfitSharePercent),
       'categoryTtlHours': categoryTtlHours,
       'defaultTtlHours': defaultTtlHours,
       'supplierSlaMinutes': supplierSlaMinutes,
@@ -865,7 +1007,17 @@ class OnDemandConfigModel extends Equatable {
 
   OnDemandConfigModel copyWith({
     bool? isModuleEnabled,
+    bool? enableConsignmentModule,
     List<PricingTierModel>? pricingTiers,
+    double? orderPackagingCostEgp,
+    double? orderOverheadPercent,
+    double? minNetProfitEgp,
+    double? freeShippingThresholdEgp,
+    bool? enforcePrePublishLossGuard,
+    bool? allowCouponOnBundles,
+    double? serialRequiredThresholdEgp,
+    bool? shareOnDemandProfitsWithPartners,
+    double? onDemandPartnerProfitSharePercent,
     Map<String, int>? categoryTtlHours,
     int? defaultTtlHours,
     int? supplierSlaMinutes,
@@ -920,7 +1072,24 @@ class OnDemandConfigModel extends Equatable {
   }) {
     return OnDemandConfigModel(
       isModuleEnabled: isModuleEnabled ?? this.isModuleEnabled,
+      enableConsignmentModule:
+      enableConsignmentModule ?? this.enableConsignmentModule,
       pricingTiers: pricingTiers ?? this.pricingTiers,
+      orderPackagingCostEgp:
+      orderPackagingCostEgp ?? this.orderPackagingCostEgp,
+      orderOverheadPercent: orderOverheadPercent ?? this.orderOverheadPercent,
+      minNetProfitEgp: minNetProfitEgp ?? this.minNetProfitEgp,
+      freeShippingThresholdEgp:
+      freeShippingThresholdEgp ?? this.freeShippingThresholdEgp,
+      enforcePrePublishLossGuard:
+      enforcePrePublishLossGuard ?? this.enforcePrePublishLossGuard,
+      allowCouponOnBundles: allowCouponOnBundles ?? this.allowCouponOnBundles,
+      serialRequiredThresholdEgp:
+      serialRequiredThresholdEgp ?? this.serialRequiredThresholdEgp,
+      shareOnDemandProfitsWithPartners: shareOnDemandProfitsWithPartners ??
+          this.shareOnDemandProfitsWithPartners,
+      onDemandPartnerProfitSharePercent: onDemandPartnerProfitSharePercent ??
+          this.onDemandPartnerProfitSharePercent,
       categoryTtlHours: categoryTtlHours ?? this.categoryTtlHours,
       defaultTtlHours: defaultTtlHours ?? this.defaultTtlHours,
       supplierSlaMinutes: supplierSlaMinutes ?? this.supplierSlaMinutes,
@@ -1003,7 +1172,17 @@ class OnDemandConfigModel extends Equatable {
   @override
   List<Object?> get props => [
     isModuleEnabled,
+    enableConsignmentModule,
     pricingTiers,
+    orderPackagingCostEgp,
+    orderOverheadPercent,
+    minNetProfitEgp,
+    freeShippingThresholdEgp,
+    enforcePrePublishLossGuard,
+    allowCouponOnBundles,
+    serialRequiredThresholdEgp,
+    shareOnDemandProfitsWithPartners,
+    onDemandPartnerProfitSharePercent,
     categoryTtlHours,
     defaultTtlHours,
     supplierSlaMinutes,

@@ -11,17 +11,20 @@ import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_runn
 import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_supplier_model.dart';
 import 'package:ecommerce_core_app/features/on_demand/logic/on_demand_cubit.dart';
 import 'package:ecommerce_core_app/features/on_demand/logic/on_demand_state.dart';
+import 'package:ecommerce_core_app/features/partners/ui/supplier_ledger_screen.dart';
 
 class _MainPartnerOption {
   final String id;
   final String name;
   final String phone;
+  final double balance;
   final String sourceCollection;
 
   const _MainPartnerOption({
     required this.id,
     required this.name,
     required this.phone,
+    required this.balance,
     required this.sourceCollection,
   });
 }
@@ -85,6 +88,47 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
   void _hideKeyboardWithNode(BuildContext ctx, FocusNode unfocusNode) {
     FocusScope.of(ctx).requestFocus(unfocusNode);
     SystemChannels.textInput.invokeMethod('TextInput.hide');
+  }
+
+  Future<void> _openUnifiedSupplierLedger(
+      BuildContext context,
+      OnDemandSupplierModel sup,
+      ) async {
+    double stockBalance = 0.0;
+    String? stockDocId;
+
+    if (sup.linkedPartnerId.trim().isNotEmpty) {
+      stockDocId = sup.linkedPartnerId.trim();
+      try {
+        final doc = await FirebaseFirestore.instance
+            .collection('suppliers')
+            .doc(stockDocId)
+            .get();
+        if (doc.exists && doc.data() != null) {
+          final rawBal = doc.data()!['balance'];
+          if (rawBal is num) {
+            stockBalance = rawBal.toDouble();
+          } else {
+            stockBalance = double.tryParse(rawBal?.toString() ?? '') ?? 0.0;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (!context.mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PartnerLedgerScreen(
+          partnerId: stockDocId ?? sup.id,
+          partnerName: sup.name,
+          partnerType: 'supplier',
+          currentBalance: stockBalance,
+          stockSupplierId: stockDocId,
+          onDemandSupplierId: sup.id,
+        ),
+      ),
+    );
   }
 
   /// فتح جهات اتصال الهاتف لاختيار رقم الهاتف أو الواتساب
@@ -219,10 +263,15 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
         final name =
         (data['name'] ?? data['companyName'] ?? '').toString().trim();
         if (name.isEmpty) continue;
+        final rawBal = data['balance'];
+        final bal = rawBal is num
+            ? rawBal.toDouble()
+            : (double.tryParse(rawBal?.toString() ?? '') ?? 0.0);
         merged[doc.id] = _MainPartnerOption(
           id: doc.id,
           name: name,
           phone: (data['phone'] ?? '').toString().trim(),
+          balance: bal,
           sourceCollection: 'suppliers',
         );
       }
@@ -236,10 +285,15 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
         final name =
         (data['name'] ?? data['companyName'] ?? '').toString().trim();
         if (name.isEmpty) continue;
+        final rawBal = data['balance'];
+        final bal = rawBal is num
+            ? rawBal.toDouble()
+            : (double.tryParse(rawBal?.toString() ?? '') ?? 0.0);
         merged[doc.id] = _MainPartnerOption(
           id: doc.id,
           name: name,
           phone: (data['phone'] ?? '').toString().trim(),
+          balance: bal,
           sourceCollection: 'partners',
         );
       }
@@ -251,7 +305,7 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
   }
 
   /// نافذة Modal لاختيار المورد الرئيسي المربوط محاسبياً (بدون Dropdowns)
-  Future<String?> _openPartnerLinkPickerModal({
+  Future<_MainPartnerOption?> _openPartnerLinkPickerModal({
     required BuildContext parentCtx,
     required String currentLinkedId,
     required bool isArabic,
@@ -259,7 +313,8 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
     final options = await _loadMainPartnerOptions();
     if (!parentCtx.mounted) return null;
 
-    return OnDemandUI.showDarkModal<String>(
+    const clearSentinel = '__clear_link__';
+    final picked = await OnDemandUI.showDarkModal<dynamic>(
       context: parentCtx,
       title: isArabic
           ? 'ربط بدفتر الموردين الرئيسي'
@@ -283,7 +338,7 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
             ),
             const SizedBox(height: 12),
             InkWell(
-              onTap: () => Navigator.of(modalCtx).pop(''),
+              onTap: () => Navigator.of(modalCtx).pop(clearSentinel),
               borderRadius: BorderRadius.circular(12),
               child: Container(
                 margin: const EdgeInsets.only(bottom: 10),
@@ -345,7 +400,7 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
               ...options.map((opt) {
                 final isSelected = currentLinkedId == opt.id;
                 return InkWell(
-                  onTap: () => Navigator.of(modalCtx).pop(opt.id),
+                  onTap: () => Navigator.of(modalCtx).pop(opt),
                   borderRadius: BorderRadius.circular(12),
                   child: Container(
                     margin: const EdgeInsets.only(bottom: 8),
@@ -407,6 +462,19 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
         );
       },
     );
+
+    if (picked == null) return null;
+    if (picked == clearSentinel) {
+      return const _MainPartnerOption(
+        id: '',
+        name: '',
+        phone: '',
+        balance: 0.0,
+        sourceCollection: 'suppliers',
+      );
+    }
+    if (picked is _MainPartnerOption) return picked;
+    return null;
   }
 
   /// نافذة إضافة أو تعديل مورد توريد عند الطلب (بدون أي Dropdowns)
@@ -457,6 +525,11 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
     String selectedRunnerId = existing?.assignedRunnerId ?? '';
     String selectedRunnerName = existing?.assignedRunnerName ?? '';
     String linkedPartnerId = existing?.linkedPartnerId ?? '';
+    String linkedPartnerLabel = existing?.linkedPartnerId.isNotEmpty == true
+        ? (isArabic
+        ? 'مربوط بحساب مخزون (${existing!.linkedPartnerId})'
+        : 'Linked (${existing!.linkedPartnerId})')
+        : '';
     bool useBatchInquiry = existing?.useBatchInquiry ?? true;
     final List<String> batchSlots =
     List<String>.from(existing?.batchScheduleSlots ?? const []);
@@ -607,19 +680,21 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
                     // ربط المورد بدفتر الموردين الرئيسي لتوحيد الذمة المالية
                     OnDemandUI.buildModalSelectorField(
                       label: isArabic
-                          ? 'الربط بدفتر الموردين الرئيسي (توحيد الحساب)'
+                          ? 'الربط بدفتر الموردين الرئيسي (مخزون + توريد)'
                           : 'Main Supplier Ledger Link',
                       valueText: linkedPartnerId.isNotEmpty
-                          ? (isArabic
-                          ? 'مربوط بنجاح ✅ ($linkedPartnerId)'
-                          : 'Linked ✅ ($linkedPartnerId)')
+                          ? (linkedPartnerLabel.isNotEmpty
+                          ? linkedPartnerLabel
                           : (isArabic
-                          ? 'غير مربوط (حساب توريد مستقل)'
-                          : 'Not linked (Standalone)'),
+                          ? 'مربوط بنجاح ✅ ($linkedPartnerId)'
+                          : 'Linked ✅ ($linkedPartnerId)'))
+                          : (isArabic
+                          ? 'غير مربوط (توريد بدون مخزون)'
+                          : 'Not linked (On-Demand Only)'),
                       icon: Icons.account_balance_rounded,
                       onTap: () async {
                         _hideKeyboardWithNode(sheetCtx, unfocusNode);
-                        final pickedId = await _openPartnerLinkPickerModal(
+                        final pickedOpt = await _openPartnerLinkPickerModal(
                           parentCtx: sheetCtx,
                           currentLinkedId: linkedPartnerId,
                           isArabic: isArabic,
@@ -627,8 +702,13 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
                         if (sheetCtx.mounted) {
                           _hideKeyboardWithNode(sheetCtx, unfocusNode);
                         }
-                        if (pickedId != null) {
-                          setModalState(() => linkedPartnerId = pickedId);
+                        if (pickedOpt != null) {
+                          setModalState(() {
+                            linkedPartnerId = pickedOpt.id;
+                            linkedPartnerLabel = pickedOpt.id.isNotEmpty
+                                ? '${pickedOpt.name} (${isArabic ? 'مخزون + توريد' : 'Hybrid'})'
+                                : '';
+                          });
                         }
                       },
                     ),
@@ -1236,24 +1316,36 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
                           cubit.clearFeedback();
 
                           if (ok) {
-                            if (sheetCtx.mounted) {
-                              Navigator.of(sheetCtx).pop(
-                                okMsg ??
-                                    (isArabic
-                                        ? 'تم حفظ بيانات المورد'
-                                        : 'Supplier saved'),
-                              );
-                            }
+                            if (linkedPartnerId.trim().isNotEmpty &&
+                                existing != null &&
+                                existing.id.isNotEmpty) {
+                              await FirebaseFirestore.instance
+                                  .collection('suppliers')
+                                  .doc(linkedPartnerId.trim())
+                                  .set({
+                                'linkedOnDemandSupplierId': existing.id,
+                                'supplierMode': 'hybrid',
+                                'updatedAt': FieldValue.serverTimestamp(),
+                              }, SetOptions(merge: true)).catchError((_) {});                          }
+
+                          if (sheetCtx.mounted) {
+                          Navigator.of(sheetCtx).pop(
+                          okMsg ??
+                          (isArabic
+                          ? 'تم حفظ بيانات المورد'
+                              : 'Supplier saved'),
+                          );
+                          }
                           } else if (sheetCtx.mounted) {
-                            await OnDemandUI.showStatusDialog(
-                              context: sheetCtx,
-                              title: isArabic ? 'تنبيه' : 'Notice',
-                              message: errMsg ??
-                                  (isArabic
-                                      ? 'تعذر حفظ بيانات المورد'
-                                      : 'Failed to save supplier'),
-                              isError: true,
-                            );
+                          await OnDemandUI.showStatusDialog(
+                          context: sheetCtx,
+                          title: isArabic ? 'تنبيه' : 'Notice',
+                          message: errMsg ??
+                          (isArabic
+                          ? 'تعذر حفظ بيانات المورد'
+                              : 'Failed to save supplier'),
+                          isError: true,
+                          );
                           }
                         },
                         style: ElevatedButton.styleFrom(
@@ -1381,7 +1473,6 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-
                     TextField(
                       controller: amountCtrl,
                       keyboardType: const TextInputType.numberWithOptions(
@@ -1402,7 +1493,6 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
                       ),
                     ),
                     const SizedBox(height: 10),
-
                     OnDemandUI.buildModalSelectorField(
                       label: isArabic ? 'طريقة السداد' : 'Payment Method',
                       valueText: paymentMethod,
@@ -1425,8 +1515,9 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
                         final picked =
                         await OnDemandUI.showOptionPickerModal<String>(
                           context: sheetCtx,
-                          title:
-                          isArabic ? 'اختر طريقة السداد' : 'Payment Method',
+                          title: isArabic
+                              ? 'اختر طريقة السداد'
+                              : 'Payment Method',
                           selectedValue: paymentMethod,
                           options: methods
                               .map(
@@ -1447,7 +1538,6 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
                       },
                     ),
                     const SizedBox(height: 10),
-
                     if (supplier.pendingBalance > 0) ...[
                       Container(
                         decoration: BoxDecoration(
@@ -1480,7 +1570,6 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
                       ),
                       const SizedBox(height: 10),
                     ],
-
                     TextField(
                       controller: notesCtrl,
                       style: const TextStyle(
@@ -1495,7 +1584,6 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
                       ),
                     ),
                     const SizedBox(height: 16),
-
                     SizedBox(
                       height: 48,
                       child: ElevatedButton.icon(
@@ -1588,7 +1676,7 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
     }
   }
 
-  /// نافذة كشف حساب المورد من الدفتر المحاسبي المستقل مع فلتر تاريخ (يوم/شهر/سنة)
+  /// نافذة كشف حركات التوريد فقط (مع إمكانية الانتقال المباشر لكشف الحساب الموحّد الشامل)
   Future<void> _openSupplierLedgerModal(OnDemandSupplierModel supplier) async {
     FocusManager.instance.primaryFocus?.unfocus();
     final bool isArabic = context.isArabicRead;
@@ -1598,8 +1686,8 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
     await OnDemandUI.showDarkModal<void>(
       context: context,
       title: isArabic
-          ? 'كشف حساب — ${supplier.name}'
-          : 'Ledger — ${supplier.name}',
+          ? 'حركات التوريد — ${supplier.name}'
+          : 'On-Demand Ledger — ${supplier.name}',
       maxHeightFactor: 0.88,
       builder: (sheetCtx) {
         return StatefulBuilder(
@@ -1742,7 +1830,32 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(sheetCtx).pop();
+                        _openUnifiedSupplierLedger(context, liveSupplier);
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: OnDemandUI.brandOrange,
+                        side: const BorderSide(color: OnDemandUI.brandOrange),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: const Icon(Icons.account_balance_rounded, size: 17),
+                      label: Text(
+                        isArabic
+                            ? 'فتح كشف الحساب الموحّد الشامل (مخزون + توريد)'
+                            : 'Open Full Unified Ledger (Stock + On-Demand)',
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     if (entries.isEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 28),
@@ -2242,6 +2355,14 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
             runSpacing: 6,
             children: [
               _statusChip(
+                text: sup.linkedPartnerId.isNotEmpty
+                    ? (isArabic ? 'مخزون + توريد' : 'Stock + On-Demand')
+                    : (isArabic ? 'توريد بدون مخزون' : 'On-Demand Only'),
+                color: sup.linkedPartnerId.isNotEmpty
+                    ? const Color(0xFFA78BFA)
+                    : OnDemandUI.brandOrange,
+              ),
+              _statusChip(
                 text: sup.isActive
                     ? (isArabic ? 'نشط' : 'Active')
                     : (isArabic ? 'موقوف مؤقتاً' : 'Paused'),
@@ -2268,11 +2389,6 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
                 _statusChip(
                   text: isArabic ? 'مربوط ببوت تيليجرام' : 'Telegram Linked',
                   color: OnDemandUI.infoCyan,
-                ),
-              if (sup.linkedPartnerId.isNotEmpty)
-                _statusChip(
-                  text: isArabic ? 'مربوط بدفتر الموردين' : 'Ledger Linked',
-                  color: OnDemandUI.successGreen,
                 ),
               if (sup.googleSheetUrl.isNotEmpty)
                 _statusChip(
@@ -2315,7 +2431,7 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: () => _openSupplierLedgerModal(sup),
+                  onPressed: () => _openUnifiedSupplierLedger(context, sup),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.white,
                     side: const BorderSide(color: OnDemandUI.borderPetrol),
@@ -2358,7 +2474,16 @@ class _OnDemandSuppliersScreenState extends State<OnDemandSuppliersScreen> {
                   ),
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 4),
+              IconButton(
+                onPressed: () => _openSupplierLedgerModal(sup),
+                tooltip: isArabic ? 'حركات التوريد' : 'OD Entries',
+                icon: const Icon(
+                  Icons.history_rounded,
+                  color: Colors.white70,
+                  size: 20,
+                ),
+              ),
               if (sup.googleSheetUrl.isNotEmpty)
                 IconButton(
                   onPressed: isBusy

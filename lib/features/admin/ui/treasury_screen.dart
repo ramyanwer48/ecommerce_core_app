@@ -411,14 +411,23 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
                           }
                         } else {
                           double amount = _parseSafeDouble(data['amount']);
-                          bool isCashMovement = type == 'receipt' || type == 'income' || type == 'expense' || type == 'payment' || type == 'refund';
-
+                          bool isCashMovement = type == 'receipt' ||
+                              type == 'income' ||
+                              type == 'expense' ||
+                              type == 'payment' ||
+                              type == 'refund' ||
+                              type == 'purchase';
+                          if (type == 'purchase' && amount > 0) {
+                            totalCashOut += amount;
+                          }
                           if (isCashMovement && amount > 0) {
                             allMovements.add(doc);
                           }
-                          if (type == 'expense' || type == 'payment') {
+                          if (type == 'expense') {
                             expenseMovements.add(doc);
                             totalExpenses += amount;
+                            totalCashOut += amount;
+                          } else if (type == 'payment') {
                             totalCashOut += amount;
                           }
                           if (type == 'receipt' || type == 'income') {

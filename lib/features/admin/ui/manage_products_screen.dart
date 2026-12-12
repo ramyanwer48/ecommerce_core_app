@@ -1,19 +1,32 @@
+import 'dart:async';
 import 'dart:io';
-import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:firebase_storage/firebase_storage.dart';
-import 'package:cloud_functions/cloud_functions.dart';
-import 'package:flutter/services.dart';
-import '../../../core/routing/routes.dart';
 import '../../../core/localization/locale_cubit.dart';
+import '../../../core/routing/routes.dart';
+import '../../on_demand/core/on_demand_ui.dart';
+import '../../on_demand/data/models/on_demand_config_model.dart';
+import '../../on_demand/data/models/on_demand_product_model.dart';
+import 'widgets/ai_product_comparison_sheet.dart';
 import 'widgets/google_image_picker_dialog.dart';
+import 'widgets/product_intelligence_helpers.dart';
 
 typedef StringList = List<String>;
+typedef JsonMap = Map<String, dynamic>;
 
 class ManageProductsScreen extends StatefulWidget {
-  const ManageProductsScreen({super.key});
+  final bool embedded;
+
+  const ManageProductsScreen({
+    super.key,
+    this.embedded = false,
+  });
 
   @override
   State<ManageProductsScreen> createState() => _ManageProductsScreenState();
@@ -33,6 +46,11 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
 
+  OnDemandConfigModel _config = OnDemandConfigModel.defaults();
+  List<OnDemandProductModel> _onDemandProducts = const [];
+  StreamSubscription<OnDemandConfigModel>? _configSub;
+  StreamSubscription<QuerySnapshot>? _onDemandSub;
+
   final List<String> _warrantyPresets = const [
     'ضمان الوكيل لمدة سنة',
     'ضمان الوكيل لمدة سنتين',
@@ -43,6 +61,28 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
     'ضمان تجربة 3 أيام',
     'بدون ضمان',
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    _configSub = ProductIntelligenceHelpers.watchConfig().listen((cfg) {
+      if (mounted) setState(() => _config = cfg);
+    });
+    _onDemandSub = _firestore
+        .collection('on_demand_products')
+        .where('isArchived', isEqualTo: false)
+        .snapshots()
+        .listen((snap) {
+      final parsed = <OnDemandProductModel>[];
+      for (final d in snap.docs) {
+        try {
+          final data = JsonMap.from((d.data() as Map?) ?? const {});
+          parsed.add(OnDemandProductModel.fromJson(data, d.id));
+        } catch (_) {}
+      }
+      if (mounted) setState(() => _onDemandProducts = parsed);
+    });
+  }
 
   double _toDouble(dynamic value) {
     if (value == null) return 0.0;
@@ -58,12 +98,13 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
 
   @override
   void dispose() {
+    _configSub?.cancel();
+    _onDemandSub?.cancel();
     _searchController.dispose();
     _searchFocus.dispose();
     super.dispose();
   }
 
-  // 🌟 رسالة النجاح في منتصف الشاشة بهوية التطبيق
   void _showSuccessCenterDialog(String message) {
     if (!mounted) return;
     final bool isArabic = context.isArabicRead;
@@ -73,7 +114,9 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
       builder: (ctx) => Directionality(
         textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Dialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
           backgroundColor: Colors.white,
           child: Padding(
             padding: const EdgeInsets.all(24.0),
@@ -108,7 +151,7 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontFamily: 'Cairo',
-                    fontSize: 16,
+                    fontSize: 15,
                     fontWeight: FontWeight.bold,
                     color: appPrimaryColor.withValues(alpha: 0.8),
                   ),
@@ -145,7 +188,6 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
     );
   }
 
-  // 🌟 رسالة الخطأ في منتصف الشاشة
   void _showErrorCenterDialog(String message) {
     if (!mounted) return;
     final bool isArabic = context.isArabicRead;
@@ -155,7 +197,9 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
       builder: (ctx) => Directionality(
         textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Dialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
           backgroundColor: Colors.white,
           child: Padding(
             padding: const EdgeInsets.all(24.0),
@@ -230,7 +274,9 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
   Future<void> _generateAIDescription(String docId, String productName) async {
     final bool isArabic = context.isArabicRead;
     _showLoadingDialog(
-      isArabic ? 'جاري توليد الوصف الذكي ✨...' : 'Generating AI description ✨...',
+      isArabic
+          ? 'جاري توليد الوصف الذكي ✨...'
+          : 'Generating AI description ✨...',
     );
 
     try {
@@ -248,7 +294,8 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
       });
 
       final String generatedDescription = result.data is Map
-          ? (result.data['description'] ?? result.data['result'] ?? '').toString()
+          ? (result.data['description'] ?? result.data['result'] ?? '')
+          .toString()
           : result.data.toString();
 
       if (generatedDescription.isNotEmpty) {
@@ -265,7 +312,9 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
         );
       } else {
         throw Exception(
-          isArabic ? 'الرد الوارد من السيرفر فارغ.' : 'Empty response from server.',
+          isArabic
+              ? 'الرد الوارد من السيرفر فارغ.'
+              : 'Empty response from server.',
         );
       }
     } catch (e) {
@@ -279,7 +328,84 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
     }
   }
 
-  Future<void> _bulkDeleteImages(String docId, List<String> imagesToDelete) async {
+  Future<void> _checkMarketPriceForStock({
+    required String docId,
+    required String productName,
+    required String brand,
+    required String modelNumber,
+    required double currentSellingPrice,
+    required double baseCost,
+  }) async {
+    final bool isArabic = context.isArabicRead;
+    final newPrice = await ProductIntelligenceHelpers.showMarketPriceCheckModal(
+      context: context,
+      config: _config,
+      productName: productName,
+      brand: brand,
+      modelNumber: modelNumber,
+      currentSellingPrice: currentSellingPrice,
+      baseCost: baseCost,
+    );
+
+    if (newPrice == null || newPrice <= 0 || !mounted) return;
+
+    _showLoadingDialog(
+      isArabic ? 'جاري تحديث سعر البيع...' : 'Updating selling price...',
+    );
+    try {
+      await _firestore.collection('products').doc(docId).update({
+        'price': odRoundMoney(newPrice),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      _showSuccessCenterDialog(
+        isArabic
+            ? 'تم تحديث سعر البيع إلى ${OnDemandUI.formatMoney(context, newPrice)} بنجاح'
+            : 'Selling price updated to ${OnDemandUI.formatMoney(context, newPrice)}',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      _showErrorCenterDialog(
+        isArabic ? 'تعذر تحديث السعر: $e' : 'Failed to update price: $e',
+      );
+    }
+  }
+
+  Future<void> _toggleProductActiveWithGuard({
+    required String docId,
+    required String displayName,
+    required bool nextActive,
+    required double sellingPrice,
+    required double baseCost,
+    required bool hasImages,
+    required bool hasDescription,
+  }) async {
+    HapticFeedback.lightImpact();
+    if (nextActive) {
+      final allowed = await ProductIntelligenceHelpers.confirmPublishWithGuards(
+        context: context,
+        config: _config,
+        productName: displayName,
+        sellingPrice: sellingPrice,
+        baseCost: baseCost,
+        hasImages: hasImages,
+        hasDescription: hasDescription,
+      );
+      if (!allowed || !mounted) return;
+    }
+
+    await _firestore.collection('products').doc(docId).update({
+      'isActive': nextActive,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  Future<void> _bulkDeleteImages(
+      String docId,
+      List<String> imagesToDelete,
+      ) async {
     final bool isArabic = context.isArabicRead;
     _showLoadingDialog(isArabic ? 'جاري الحذف...' : 'Deleting...');
     try {
@@ -417,7 +543,8 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
                             if (isSelected)
                               Container(
                                 decoration: BoxDecoration(
-                                  color: Colors.red.withValues(alpha: 0.4),
+                                  color:
+                                  Colors.red.withValues(alpha: 0.4),
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                                 child: const Icon(
@@ -566,7 +693,9 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
       builder: (dialogContext) => Directionality(
         textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -705,12 +834,11 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
     );
   }
 
-  void _navigateToEditProduct(String docId, Map<String, dynamic> productData) {
-    final Map<String, dynamic> extraData = {'id': docId, ...productData};
+  void _navigateToEditProduct(String docId, JsonMap productData) {
+    final JsonMap extraData = {'id': docId, ...productData};
     context.push(Routes.addProduct, extra: extraData);
   }
 
-  // 🌟 نافذة تحديد ضمان المنتج بنفس أسلوب القوائم والـ Modal في الشاشة (بدون Dropdown)
   void _showWarrantyModal(
       String docId,
       String productName,
@@ -771,8 +899,9 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
                   child: Container(
                     decoration: const BoxDecoration(
                       color: Colors.white,
-                      borderRadius:
-                      BorderRadius.vertical(top: Radius.circular(25)),
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(25),
+                      ),
                     ),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 24,
@@ -892,14 +1021,6 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
                               fontSize: 13,
                               color: Colors.grey,
                             ),
-                            hintText: isArabic
-                                ? 'مثال: ضمان المتجر 3 شهور ضد عيوب الصناعة'
-                                : 'e.g., 3-month store warranty against defects',
-                            hintStyle: const TextStyle(
-                              fontFamily: 'Cairo',
-                              fontSize: 12,
-                              color: Colors.grey,
-                            ),
                             filled: true,
                             fillColor: Colors.grey.shade50,
                             prefixIcon: Icon(
@@ -956,8 +1077,9 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
                               child: ElevatedButton(
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: appSecondaryColor,
-                                  padding:
-                                  const EdgeInsets.symmetric(vertical: 14),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 14,
+                                  ),
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(12),
                                   ),
@@ -991,277 +1113,444 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
     );
   }
 
-  // 🌟 ديالوج إضافة الكمية (Modal)
-  void _showAddBatchModal(String docId, String productName) {
+  /// نافذة إضافة دفعة كمية مع إلزام السبب المحاسبي وتوليد القيد المقابل تلقائياً داخل WriteBatch
+  void _showAddBatchModal({
+    required String docId,
+    required String productName,
+    required double currentSellingPrice,
+    required StockCostSnapshot existingCost,
+  }) {
     final bool isArabic = context.isArabicRead;
     final TextEditingController quantityController = TextEditingController();
-    final TextEditingController costPriceController = TextEditingController();
-    final TextEditingController supplierController = TextEditingController();
+    final TextEditingController costPriceController = TextEditingController(
+      text: existingCost.latestCost > 0
+          ? existingCost.latestCost.toStringAsFixed(0)
+          : '',
+    );
+    final TextEditingController supplierController = TextEditingController(
+      text: existingCost.lastSupplier,
+    );
 
     final FocusNode qtyFocus = FocusNode();
     final FocusNode costFocus = FocusNode();
     final FocusNode supplierFocus = FocusNode();
 
+    String selectedReason = 'opening_balance';
+    final List<({String id, String ar, String en})> reasonOptions = [
+      (id: 'opening_balance', ar: 'بضاعة أول المدة', en: 'Opening Stock'),
+      (id: 'audit_adjustment', ar: 'تسوية جرد (+)', en: 'Audit Surplus'),
+      (id: 'supplier_gift', ar: 'هدية / بونص مورد', en: 'Supplier Bonus'),
+      (id: 'manual_cash_buy', ar: 'شراء نقدي (خزينة)', en: 'Cash Purchase'),
+    ];
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Directionality(
-        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
-        child: GestureDetector(
-          onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
-          child: Padding(
-            padding:
-            EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-            child: SingleChildScrollView(
-              physics: const BouncingScrollPhysics(),
-              child: Container(
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(25)),
+      builder: (ctx) => StatefulBuilder(
+        builder: (sheetCtx, setModalState) {
+          final enteredCost = odParseDouble(costPriceController.text);
+          final bool isPriceAnomaly = existingCost.latestCost > 0 &&
+              enteredCost > 0 &&
+              _config.isPriceAnomaly(existingCost.latestCost, enteredCost);
+          final bool costExceedsSelling =
+              enteredCost > 0 && currentSellingPrice > 0 && enteredCost >= currentSellingPrice;
+
+          return Directionality(
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+            child: GestureDetector(
+              onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+              child: Padding(
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.of(ctx).viewInsets.bottom,
                 ),
-                padding:
-                const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 5,
-                        decoration: BoxDecoration(
-                          color: Colors.grey.shade300,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  child: Container(
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(25),
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 22,
+                      vertical: 16,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const SizedBox(width: 20),
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.only(top: 8.0),
-                            child: Text(
-                              isArabic
-                                  ? 'إضافة دفعة: $productName'
-                                  : 'Add Batch: $productName',
-                              style: TextStyle(
-                                fontFamily: 'Cairo',
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: appPrimaryColor,
-                              ),
-                              textAlign: TextAlign.center,
+                        Center(
+                          child: Container(
+                            width: 40,
+                            height: 5,
+                            decoration: BoxDecoration(
+                              color: Colors.grey.shade300,
+                              borderRadius: BorderRadius.circular(10),
                             ),
                           ),
                         ),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.close_rounded,
-                            color: Colors.grey,
-                            size: 28,
-                          ),
-                          onPressed: () => Navigator.pop(ctx),
+                        const SizedBox(height: 10),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const SizedBox(width: 24),
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: Text(
+                                  isArabic
+                                      ? 'إضافة دفعة مخزون: $productName'
+                                      : 'Add Stock Batch: $productName',
+                                  style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: appPrimaryColor,
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                color: Colors.grey,
+                                size: 26,
+                              ),
+                              onPressed: () => Navigator.pop(ctx),
+                            ),
+                          ],
                         ),
+                        const SizedBox(height: 8),
+                        Text(
+                          isArabic
+                              ? 'سبب الإضافة المحاسبي (إلزامي لحفظ التوازن الصفرى):'
+                              : 'Accounting Reason (Required for Zero-Gap):',
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.bold,
+                            color: appPrimaryColor,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: reasonOptions.map((opt) {
+                            final active = selectedReason == opt.id;
+                            return ChoiceChip(
+                              label: Text(
+                                isArabic ? opt.ar : opt.en,
+                                style: TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.bold,
+                                  color: active ? Colors.white : appPrimaryColor,
+                                ),
+                              ),
+                              selected: active,
+                              selectedColor: appPrimaryColor,
+                              backgroundColor: Colors.grey.shade100,
+                              side: BorderSide(
+                                color: active
+                                    ? appSecondaryColor
+                                    : Colors.grey.shade300,
+                              ),
+                              onSelected: (_) {
+                                HapticFeedback.selectionClick();
+                                setModalState(() {
+                                  selectedReason = opt.id;
+                                  if (opt.id == 'supplier_gift' &&
+                                      costPriceController.text.trim().isEmpty) {
+                                    costPriceController.text = '0';
+                                  }
+                                });
+                              },
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: quantityController,
+                          focusNode: qtyFocus,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          textInputAction: TextInputAction.next,
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontWeight: FontWeight.bold,
+                          ),
+                          decoration: InputDecoration(
+                            labelText:
+                            isArabic ? 'الكمية المضافة' : 'Added Quantity',
+                            labelStyle: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 13,
+                              color: Colors.grey,
+                            ),
+                            filled: true,
+                            fillColor: Colors.grey.shade50,
+                            prefixIcon: const Icon(
+                              Icons.add_shopping_cart,
+                              color: Colors.teal,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
+                          onSubmitted: (_) =>
+                              FocusScope.of(ctx).requestFocus(costFocus),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: costPriceController,
+                          focusNode: costFocus,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          textInputAction: TextInputAction.next,
+                          onChanged: (_) => setModalState(() {}),
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontWeight: FontWeight.bold,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: isArabic
+                                ? 'تكلفة الشراء (للقطعة الواحدة)'
+                                : 'Unit Cost Price',
+                            labelStyle: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 13,
+                              color: Colors.grey,
+                            ),
+                            filled: true,
+                            fillColor: Colors.grey.shade50,
+                            prefixIcon: const Icon(
+                              Icons.attach_money,
+                              color: Colors.orange,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
+                          onSubmitted: (_) =>
+                              FocusScope.of(ctx).requestFocus(supplierFocus),
+                        ),
+                        if (isPriceAnomaly || costExceedsSelling) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: Colors.red.withValues(alpha: 0.08),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: Colors.red.withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Text(
+                              [
+                                if (costExceedsSelling)
+                                  (isArabic
+                                      ? '⚠️ التكلفة الجديدة (${enteredCost.toStringAsFixed(0)} ج) أعلى من سعر بيعك الحالي (${currentSellingPrice.toStringAsFixed(0)} ج) — ستبيع بخسارة ما لم تعدّل سعر البيع!'
+                                      : '⚠️ New cost exceeds current selling price!'),
+                                if (isPriceAnomaly)
+                                  (isArabic
+                                      ? '⚠️ شذوذ سعر: التكلفة تفرق بأكثر من ${_config.priceSanityMaxChangePercent.toStringAsFixed(0)}% عن آخر شراء (${existingCost.latestCost.toStringAsFixed(0)} ج) — تأكد إنه سعر القطعة وليس الدستة.'
+                                      : '⚠️ Price anomaly vs last purchase cost — verify unit vs box price.'),
+                              ].join('\n'),
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.red.shade800,
+                                height: 1.45,
+                              ),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: supplierController,
+                          focusNode: supplierFocus,
+                          keyboardType: TextInputType.text,
+                          textInputAction: TextInputAction.done,
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontWeight: FontWeight.bold,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: isArabic
+                                ? 'اسم المورد (اختياري)'
+                                : 'Supplier Name (Optional)',
+                            labelStyle: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 13,
+                              color: Colors.grey,
+                            ),
+                            filled: true,
+                            fillColor: Colors.grey.shade50,
+                            prefixIcon: const Icon(
+                              Icons.local_shipping_outlined,
+                              color: Colors.blueAccent,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
+                          onSubmitted: (_) =>
+                              FocusManager.instance.primaryFocus?.unfocus(),
+                        ),
+                        const SizedBox(height: 20),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: appSecondaryColor,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            elevation: 0,
+                          ),
+                          onPressed: () async {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            final int? addedQty =
+                            int.tryParse(quantityController.text.trim());
+                            final double? costPrice = double.tryParse(
+                              costPriceController.text.trim(),
+                            );
+                            final String supplierName =
+                            supplierController.text.trim();
+
+                            if (addedQty == null ||
+                                addedQty <= 0 ||
+                                costPrice == null ||
+                                costPrice < 0) {
+                              _showErrorCenterDialog(
+                                isArabic
+                                    ? 'يرجى إدخال الكمية والتكلفة بشكل صحيح'
+                                    : 'Please enter valid quantity and cost',
+                              );
+                              return;
+                            }
+
+                            Navigator.pop(ctx);
+                            _showLoadingDialog(
+                              isArabic
+                                  ? 'جاري تسجيل الدفعة والقيد المحاسبي...'
+                                  : 'Recording batch & ledger entry...',
+                            );
+
+                            try {
+                              final now = Timestamp.now();
+                              final batchId =
+                                  'batch_manual_${DateTime.now().millisecondsSinceEpoch}';
+                              final totalValue =
+                              odRoundMoney(addedQty * costPrice);
+                              final adminEmail =
+                                  FirebaseAuth.instance.currentUser?.email ??
+                                      'admin';
+
+                              final newBatch = {
+                                'batchId': batchId,
+                                'costPrice': odRoundMoney(costPrice),
+                                'quantity': addedQty,
+                                'supplier': supplierName.isNotEmpty
+                                    ? supplierName
+                                    : 'غير محدد',
+                                'reason': selectedReason,
+                                'addedBy': adminEmail,
+                                'dateAdded': now,
+                              };
+
+                              final writeBatch = _firestore.batch();
+                              final prodRef =
+                              _firestore.collection('products').doc(docId);
+                              writeBatch.update(prodRef, {
+                                'stockQuantity': FieldValue.increment(addedQty),
+                                'inStock': true,
+                                'batches': FieldValue.arrayUnion([newBatch]),
+                                'updatedAt': FieldValue.serverTimestamp(),
+                              });
+
+                              final ledgerRef =
+                              _firestore.collection('ledger_entries').doc();
+                              final reasonLabel = reasonOptions
+                                  .firstWhere((r) => r.id == selectedReason)
+                                  .ar;
+                              writeBatch.set(ledgerRef, {
+                                'type': selectedReason == 'manual_cash_buy'
+                                    ? 'purchase_cash'
+                                    : 'stock_adjustment_in',
+                                'reason': selectedReason,
+                                'sourceTrack': 'owned_stock',
+                                'treasuryAccount':
+                                selectedReason == 'manual_cash_buy'
+                                    ? 'cash_drawer'
+                                    : 'inventory_equity',
+                                'productId': docId,
+                                'productName': productName,
+                                'batchId': batchId,
+                                'quantity': addedQty,
+                                'unitCost': odRoundMoney(costPrice),
+                                'amount': selectedReason == 'manual_cash_buy'
+                                    ? -totalValue
+                                    : totalValue,
+                                'affectsCash':
+                                selectedReason == 'manual_cash_buy',
+                                'description':
+                                '$reasonLabel — $productName (عدد $addedQty × ${costPrice.toStringAsFixed(0)} ج)',
+                                'createdBy': adminEmail,
+                                'createdAt': now,
+                              });
+
+                              await writeBatch.commit();
+
+                              if (!mounted) return;
+                              Navigator.of(context, rootNavigator: true).pop();
+                              _showSuccessCenterDialog(
+                                isArabic
+                                    ? 'تم تسجيل الدفعة وتوليد القيد المحاسبي ($reasonLabel) بنجاح'
+                                    : 'Batch & accounting entry saved successfully',
+                              );
+                            } catch (e) {
+                              if (!mounted) return;
+                              Navigator.of(context, rootNavigator: true).pop();
+                              _showErrorCenterDialog(
+                                isArabic
+                                    ? 'حدث خطأ أثناء التسجيل: $e'
+                                    : 'Error while recording batch: $e',
+                              );
+                            }
+                          },
+                          child: Text(
+                            isArabic
+                                ? 'حفظ الدفعة والقيد'
+                                : 'Save Batch & Entry',
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
                       ],
                     ),
-                    const SizedBox(height: 16),
-
-                    TextField(
-                      controller: quantityController,
-                      focusNode: qtyFocus,
-                      keyboardType: TextInputType.number,
-                      textInputAction: TextInputAction.next,
-                      style: const TextStyle(
-                        fontFamily: 'Cairo',
-                        fontWeight: FontWeight.bold,
-                      ),
-                      decoration: InputDecoration(
-                        labelText:
-                        isArabic ? 'الكمية المضافة' : 'Added Quantity',
-                        labelStyle: const TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 13,
-                          color: Colors.grey,
-                        ),
-                        filled: true,
-                        fillColor: Colors.grey.shade50,
-                        prefixIcon: const Icon(
-                          Icons.add_shopping_cart,
-                          color: Colors.teal,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                      onSubmitted: (_) =>
-                          FocusScope.of(ctx).requestFocus(costFocus),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: costPriceController,
-                      focusNode: costFocus,
-                      keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                      textInputAction: TextInputAction.next,
-                      style: const TextStyle(
-                        fontFamily: 'Cairo',
-                        fontWeight: FontWeight.bold,
-                      ),
-                      decoration: InputDecoration(
-                        labelText: isArabic
-                            ? 'سعر الشراء (للقطعة)'
-                            : 'Purchase Cost (per unit)',
-                        labelStyle: const TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 13,
-                          color: Colors.grey,
-                        ),
-                        filled: true,
-                        fillColor: Colors.grey.shade50,
-                        prefixIcon: const Icon(
-                          Icons.attach_money,
-                          color: Colors.orange,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                      onSubmitted: (_) =>
-                          FocusScope.of(ctx).requestFocus(supplierFocus),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: supplierController,
-                      focusNode: supplierFocus,
-                      keyboardType: TextInputType.text,
-                      textInputAction: TextInputAction.done,
-                      style: const TextStyle(
-                        fontFamily: 'Cairo',
-                        fontWeight: FontWeight.bold,
-                      ),
-                      decoration: InputDecoration(
-                        labelText: isArabic
-                            ? 'اسم المورد (اختياري)'
-                            : 'Supplier Name (Optional)',
-                        labelStyle: const TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 13,
-                          color: Colors.grey,
-                        ),
-                        filled: true,
-                        fillColor: Colors.grey.shade50,
-                        prefixIcon: const Icon(
-                          Icons.local_shipping_outlined,
-                          color: Colors.blueAccent,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                      onSubmitted: (_) =>
-                          FocusManager.instance.primaryFocus?.unfocus(),
-                    ),
-                    const SizedBox(height: 24),
-
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: appSecondaryColor,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        elevation: 0,
-                      ),
-                      onPressed: () async {
-                        FocusManager.instance.primaryFocus?.unfocus();
-                        final int? addedQty =
-                        int.tryParse(quantityController.text.trim());
-                        final double? costPrice =
-                        double.tryParse(costPriceController.text.trim());
-                        final String supplierName =
-                        supplierController.text.trim();
-
-                        if (addedQty != null &&
-                            addedQty > 0 &&
-                            costPrice != null &&
-                            costPrice >= 0) {
-                          Navigator.pop(ctx);
-
-                          _showLoadingDialog(
-                            isArabic
-                                ? 'جاري تسجيل الدفعة...'
-                                : 'Recording batch...',
-                          );
-
-                          try {
-                            final newBatch = {
-                              'batchId':
-                              'batch_manual_${DateTime.now().millisecondsSinceEpoch}',
-                              'costPrice': costPrice,
-                              'quantity': addedQty,
-                              'supplier': supplierName.isNotEmpty
-                                  ? supplierName
-                                  : 'غير محدد',
-                              'dateAdded': Timestamp.now(),
-                            };
-                            await _firestore
-                                .collection('products')
-                                .doc(docId)
-                                .update({
-                              'stockQuantity': FieldValue.increment(addedQty),
-                              'inStock': true,
-                              'batches': FieldValue.arrayUnion([newBatch]),
-                            });
-
-                            if (!mounted) return;
-                            Navigator.of(context, rootNavigator: true).pop();
-                            _showSuccessCenterDialog(
-                              isArabic
-                                  ? 'تم تسجيل الدفعة وإضافة الكمية بنجاح'
-                                  : 'Batch recorded and quantity added successfully',
-                            );
-                          } catch (e) {
-                            if (!mounted) return;
-                            Navigator.of(context, rootNavigator: true).pop();
-                            _showErrorCenterDialog(
-                              isArabic
-                                  ? 'حدث خطأ أثناء التسجيل: $e'
-                                  : 'Error while recording batch: $e',
-                            );
-                          }
-                        } else {
-                          _showErrorCenterDialog(
-                            isArabic
-                                ? 'يرجى إدخال الكمية والسعر بشكل صحيح'
-                                : 'Please enter valid quantity and cost price',
-                          );
-                        }
-                      },
-                      child: Text(
-                        isArabic ? 'حفظ الدفعة' : 'Save Batch',
-                        style: const TextStyle(
-                          fontFamily: 'Cairo',
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -1328,11 +1617,721 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
   Widget build(BuildContext context) {
     final bool isArabic = context.isArabic;
 
+    final bodyContent = GestureDetector(
+      onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+      child: Column(
+        children: [
+          Container(
+            color: appPrimaryColor,
+            padding: EdgeInsets.fromLTRB(
+              16,
+              widget.embedded ? 10 : 0,
+              16,
+              14,
+            ),
+            child: Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.1),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: TextField(
+                controller: _searchController,
+                focusNode: _searchFocus,
+                onChanged: (val) =>
+                    setState(() => searchQuery = val.toLowerCase()),
+                style: const TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                ),
+                decoration: InputDecoration(
+                  hintText: context.tr(
+                    'ابحث عن منتج بالمخزون...',
+                    'Search stock products...',
+                  ),
+                  hintStyle: TextStyle(
+                    color: Colors.grey.shade400,
+                    fontSize: 14,
+                  ),
+                  prefixIcon: Icon(
+                    Icons.search_rounded,
+                    color: appSecondaryColor,
+                  ),
+                  suffixIcon: searchQuery.isNotEmpty
+                      ? IconButton(
+                    icon: const Icon(
+                      Icons.clear_rounded,
+                      color: Colors.grey,
+                    ),
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() => searchQuery = '');
+                    },
+                  )
+                      : null,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                  border: InputBorder.none,
+                ),
+              ),
+            ),
+          ),
+
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.only(top: 10, bottom: 8),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.03),
+                  blurRadius: 8,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Center(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        _buildModernFilterTab(
+                          context.tr('الكل', 'All'),
+                          'all',
+                          true,
+                        ),
+                        _buildModernFilterTab(
+                          context.tr('متاح', 'Active'),
+                          'active',
+                          true,
+                        ),
+                        _buildModernFilterTab(
+                          context.tr('مخفي', 'Hidden'),
+                          'archived',
+                          true,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                StreamBuilder<QuerySnapshot>(
+                  stream: _firestore.collection('categories').snapshots(),
+                  builder: (streamContext, snapshot) {
+                    if (!snapshot.hasData) return const SizedBox(height: 35);
+                    final categoryTabs = <Widget>[
+                      _buildModernFilterTab(
+                        context.tr('الكل', 'All'),
+                        'الكل',
+                        false,
+                      ),
+                      ...snapshot.data!.docs.map((doc) {
+                        final catData = doc.data() as JsonMap?;
+                        final String nameEn =
+                        (catData?['nameEn'] ?? '').toString().trim();
+                        final String label = isArabic
+                            ? doc.id
+                            : (nameEn.isNotEmpty ? nameEn : doc.id);
+                        return _buildModernFilterTab(label, doc.id, false);
+                      }),
+                    ];
+                    return Center(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: categoryTabs,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 6),
+              ],
+            ),
+          ),
+
+          Expanded(
+            child: StreamBuilder<QuerySnapshot>(
+              stream: _firestore.collection('products').snapshots(),
+              builder: (streamContext, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return Center(
+                    child: CircularProgressIndicator(color: appSecondaryColor),
+                  );
+                }
+                if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                  return _buildEmptyState();
+                }
+
+                final filteredDocs = snapshot.data!.docs.where((doc) {
+                  final data = JsonMap.from((doc.data() as Map?) ?? const {});
+                  final String name =
+                  (data['name'] ?? '').toString().toLowerCase();
+                  final String nameEn =
+                  (data['nameEn'] ?? '').toString().toLowerCase();
+                  final String category = (data['category'] ?? '').toString();
+                  final bool isActive = data['isActive'] != false;
+                  if (searchQuery.isNotEmpty &&
+                      !name.contains(searchQuery) &&
+                      !nameEn.contains(searchQuery)) {
+                    return false;
+                  }
+                  if (currentCategoryFilter != 'الكل' &&
+                      category != currentCategoryFilter) {
+                    return false;
+                  }
+                  if (currentStatusFilter == 'active' && !isActive) {
+                    return false;
+                  }
+                  if (currentStatusFilter == 'archived' && isActive) {
+                    return false;
+                  }
+                  return true;
+                }).toList();
+
+                if (filteredDocs.isEmpty) return _buildEmptyState();
+
+                return ListView.builder(
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.only(
+                    top: 14,
+                    right: 16,
+                    left: 16,
+                    bottom: 90,
+                  ),
+                  itemCount: filteredDocs.length,
+                  itemBuilder: (listContext, index) {
+                    final doc = filteredDocs[index];
+                    final data = JsonMap.from((doc.data() as Map?) ?? const {});
+                    final bool isActive = data['isActive'] != false;
+                    final String rawName = (data['name'] ??
+                        (isArabic ? 'بدون اسم' : 'Untitled'))
+                        .toString();
+                    final String rawNameEn =
+                    (data['nameEn'] ?? '').toString().trim();
+                    final String displayName = isArabic
+                        ? rawName
+                        : (rawNameEn.isNotEmpty ? rawNameEn : rawName);
+                    final String category =
+                    (data['category'] ?? (isArabic ? 'عام' : 'General'))
+                        .toString();
+                    final String brand =
+                    (data['brand'] ?? '').toString().trim();
+                    final String modelNumber =
+                    (data['modelNumber'] ?? data['model'] ?? '')
+                        .toString()
+                        .trim();
+                    final String barcode =
+                    (data['barcode'] ?? data['sku'] ?? '').toString().trim();
+                    final String description =
+                    (data['description'] ?? '').toString().trim();
+                    final String warranty =
+                    (data['warranty'] ?? '').toString().trim();
+
+                    final double rawPrice = _toDouble(data['price']);
+                    final String formattedPrice = (rawPrice % 1 == 0)
+                        ? rawPrice.toInt().toString()
+                        : rawPrice.toStringAsFixed(2);
+
+                    final int stock = _toInt(data['stockQuantity']);
+                    final int lowStockThreshold = _toInt(
+                      data['lowStockThreshold'],
+                      defaultValue: 5,
+                    );
+                    final bool isLowStock = stock <= lowStockThreshold;
+                    final StockCostSnapshot costSnap =
+                    ProductIntelligenceHelpers.extractStockCost(data);
+
+                    final List<String> productImages = [];
+                    final String mainImg =
+                    (data['imageUrl'] ?? '').toString().trim();
+                    if (mainImg.isNotEmpty) productImages.add(mainImg);
+                    if (data['imageUrls'] is List) {
+                      for (final img in (data['imageUrls'] as List)) {
+                        final String imgStr = img?.toString().trim() ?? '';
+                        if (imgStr.isNotEmpty &&
+                            !productImages.contains(imgStr)) {
+                          productImages.add(imgStr);
+                        }
+                      }
+                    }
+
+                    final matchedOnDemand =
+                    ProductIntelligenceHelpers.findMatchingOnDemand(
+                      name: rawName,
+                      brand: brand,
+                      modelNumber: modelNumber,
+                      barcode: barcode,
+                      onDemandProducts: _onDemandProducts,
+                    );
+                    final bestOdOffer = matchedOnDemand?.bestOffer(_config);
+
+                    return Card(
+                      color: isActive ? Colors.white : const Color(0xFFFAFAFA),
+                      margin: const EdgeInsets.only(bottom: 14),
+                      elevation: isActive ? 2 : 0,
+                      shadowColor: Colors.black.withValues(alpha: 0.08),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: BorderSide(
+                          color: isActive
+                              ? Colors.transparent
+                              : Colors.grey.shade300,
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14.0),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                GestureDetector(
+                                  onTap: () => _openFullGalleryAndManage(
+                                    doc.id,
+                                    displayName,
+                                    productImages,
+                                  ),
+                                  child: Stack(
+                                    alignment: Alignment.bottomRight,
+                                    children: [
+                                      Container(
+                                        width: 84,
+                                        height: 84,
+                                        decoration: BoxDecoration(
+                                          border: Border.all(
+                                            color: Colors.grey.shade200,
+                                          ),
+                                          borderRadius:
+                                          BorderRadius.circular(12),
+                                        ),
+                                        child: ClipRRect(
+                                          borderRadius:
+                                          BorderRadius.circular(12),
+                                          child: productImages.isNotEmpty
+                                              ? Image.network(
+                                            productImages.first,
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (c, e, s) =>
+                                                Icon(
+                                                  Icons.broken_image,
+                                                  color: Colors.grey.shade400,
+                                                ),
+                                          )
+                                              : Icon(
+                                            Icons.add_a_photo,
+                                            color: Colors.grey.shade300,
+                                            size: 36,
+                                          ),
+                                        ),
+                                      ),
+                                      if (productImages.length > 1)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
+                                          decoration: const BoxDecoration(
+                                            color: Colors.black87,
+                                            borderRadius: BorderRadius.only(
+                                              topLeft: Radius.circular(10),
+                                              bottomRight: Radius.circular(10),
+                                            ),
+                                          ),
+                                          child: Text(
+                                            '+${context.fmtNum(productImages.length - 1)}',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                    CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              displayName,
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 13.8,
+                                                fontFamily: 'Cairo',
+                                                color: isActive
+                                                    ? appPrimaryColor
+                                                    : Colors.grey.shade600,
+                                                height: 1.35,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          SizedBox(
+                                            height: 24,
+                                            child: Switch(
+                                              value: isActive,
+                                              activeThumbColor: Colors.green,
+                                              materialTapTargetSize:
+                                              MaterialTapTargetSize
+                                                  .shrinkWrap,
+                                              onChanged: (val) =>
+                                                  _toggleProductActiveWithGuard(
+                                                    docId: doc.id,
+                                                    displayName: displayName,
+                                                    nextActive: val,
+                                                    sellingPrice: rawPrice,
+                                                    baseCost:
+                                                    costSnap.effectiveCost,
+                                                    hasImages:
+                                                    productImages.isNotEmpty,
+                                                    hasDescription:
+                                                    description.isNotEmpty,
+                                                  ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        [
+                                          category,
+                                          if (costSnap.lastSupplier.isNotEmpty)
+                                            costSnap.lastSupplier,
+                                        ].join(' • '),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: Colors.grey.shade600,
+                                          fontFamily: 'Cairo',
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Container(
+                                              padding:
+                                              const EdgeInsets.symmetric(
+                                                vertical: 5,
+                                                horizontal: 4,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: appSecondaryColor
+                                                    .withValues(alpha: 0.1),
+                                                borderRadius:
+                                                BorderRadius.circular(8),
+                                              ),
+                                              child: FittedBox(
+                                                fit: BoxFit.scaleDown,
+                                                child: Text(
+                                                  isArabic
+                                                      ? 'البيع: ${context.fmtNum(formattedPrice)} ج.م'
+                                                      : 'Price: $formattedPrice EGP',
+                                                  style: TextStyle(
+                                                    color: appSecondaryColor,
+                                                    fontWeight: FontWeight.bold,
+                                                    fontSize: 12,
+                                                    fontFamily: 'Cairo',
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Container(
+                                              padding:
+                                              const EdgeInsets.symmetric(
+                                                vertical: 5,
+                                                horizontal: 4,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: isLowStock
+                                                    ? Colors.red.withValues(
+                                                  alpha: 0.1,
+                                                )
+                                                    : Colors.green.withValues(
+                                                  alpha: 0.1,
+                                                ),
+                                                borderRadius:
+                                                BorderRadius.circular(8),
+                                                border: Border.all(
+                                                  color: isLowStock
+                                                      ? Colors.red.withValues(
+                                                    alpha: 0.5,
+                                                  )
+                                                      : Colors.transparent,
+                                                ),
+                                              ),
+                                              child: FittedBox(
+                                                fit: BoxFit.scaleDown,
+                                                child: Row(
+                                                  mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                                  children: [
+                                                    if (isLowStock) ...[
+                                                      const Icon(
+                                                        Icons
+                                                            .warning_amber_rounded,
+                                                        color: Colors.red,
+                                                        size: 13,
+                                                      ),
+                                                      const SizedBox(width: 3),
+                                                    ],
+                                                    Text(
+                                                      isArabic
+                                                          ? 'المخزون: ${context.fmtNum(stock)}'
+                                                          : 'Stock: $stock',
+                                                      style: TextStyle(
+                                                        color: isLowStock
+                                                            ? Colors
+                                                            .red.shade700
+                                                            : Colors
+                                                            .green.shade700,
+                                                        fontWeight:
+                                                        FontWeight.bold,
+                                                        fontSize: 12,
+                                                        fontFamily: 'Cairo',
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+
+                            const SizedBox(height: 8),
+                            // شارة صافي الربح الحقيقي بعد التغليف والعمولات
+                            ProductIntelligenceHelpers.buildTrueNetProfitChip(
+                              context: context,
+                              config: _config,
+                              sellingPrice: rawPrice,
+                              baseCost: costSnap.effectiveCost,
+                            ),
+
+                            // كاشف التقاطع مع كتالوج التوريد بقرار الأدمن
+                            if (matchedOnDemand != null)
+                              ProductIntelligenceHelpers.buildOverlapBanner(
+                                context: context,
+                                stockDocId: doc.id,
+                                stockQty: stock,
+                                stockCost: costSnap.effectiveCost,
+                                stockSellPrice: rawPrice,
+                                stockIsActive: isActive,
+                                onDemandDocId: matchedOnDemand.id,
+                                supplierName: bestOdOffer?.supplierName ??
+                                    context.tr('مورد توريد', 'Supplier'),
+                                supplierWholesale:
+                                bestOdOffer?.wholesalePrice ?? 0.0,
+                                onDemandSellPrice: matchedOnDemand
+                                    .effectiveSellingPrice(_config),
+                                onDemandIsFrozen: matchedOnDemand.isFrozen,
+                              ),
+
+                            const SizedBox(height: 8),
+                            InkWell(
+                              onTap: isActive
+                                  ? () => _showWarrantyModal(
+                                doc.id,
+                                displayName,
+                                warranty,
+                              )
+                                  : null,
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 5,
+                                  horizontal: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: warranty.isNotEmpty
+                                      ? Colors.indigo.withValues(alpha: 0.08)
+                                      : Colors.grey.shade100,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: warranty.isNotEmpty
+                                        ? Colors.indigo.withValues(alpha: 0.35)
+                                        : Colors.grey.shade300,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      warranty.isNotEmpty
+                                          ? Icons.verified_user_rounded
+                                          : Icons.shield_outlined,
+                                      size: 14,
+                                      color: warranty.isNotEmpty
+                                          ? Colors.indigo.shade700
+                                          : Colors.grey.shade600,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        warranty.isNotEmpty
+                                            ? (isArabic
+                                            ? 'الضمان: $warranty'
+                                            : 'Warranty: $warranty')
+                                            : context.tr(
+                                          'الضمان: غير محدد (اضغط للتحديد)',
+                                          'Warranty: Not set (tap to set)',
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontFamily: 'Cairo',
+                                          fontSize: 11.2,
+                                          fontWeight: FontWeight.bold,
+                                          color: warranty.isNotEmpty
+                                              ? Colors.indigo.shade700
+                                              : Colors.grey.shade600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 10),
+                              child: Divider(height: 1),
+                            ),
+
+                            // الصف الأول: كمية | تعديل | ضمان
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _actionBtn(
+                                    bg: Colors.teal.withValues(alpha: 0.1),
+                                    fg: Colors.teal.shade700,
+                                    icon: Icons.add_box_rounded,
+                                    label: context.tr('كمية', 'Stock'),
+                                    onPressed: () => _showAddBatchModal(
+                                      docId: doc.id,
+                                      productName: displayName,
+                                      currentSellingPrice: rawPrice,
+                                      existingCost: costSnap,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: _actionBtn(
+                                    bg: appPrimaryColor.withValues(alpha: 0.08),
+                                    fg: appPrimaryColor,
+                                    icon: Icons.edit_rounded,
+                                    label: context.tr('تعديل', 'Edit'),
+                                    onPressed: () =>
+                                        _navigateToEditProduct(doc.id, data),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: _actionBtn(
+                                    bg: Colors.indigo.withValues(alpha: 0.1),
+                                    fg: Colors.indigo.shade700,
+                                    icon: Icons.verified_user_rounded,
+                                    label: context.tr('ضمان', 'Warranty'),
+                                    onPressed: () => _showWarrantyModal(
+                                      doc.id,
+                                      displayName,
+                                      warranty,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            // الصف الثاني: فحص أسعار السوق | وصف AI
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _actionBtn(
+                                    bg: appSecondaryColor.withValues(
+                                      alpha: 0.16,
+                                    ),
+                                    fg: appPrimaryColor,
+                                    icon: Icons.travel_explore_rounded,
+                                    label: context.tr(
+                                      'أسعار السوق 🔍',
+                                      'Market Prices 🔍',
+                                    ),
+                                    onPressed: () => _checkMarketPriceForStock(
+                                      docId: doc.id,
+                                      productName: rawName,
+                                      brand: brand,
+                                      modelNumber: modelNumber,
+                                      currentSellingPrice: rawPrice,
+                                      baseCost: costSnap.effectiveCost,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: _actionBtn(
+                                    bg: Colors.purple.withValues(alpha: 0.1),
+                                    fg: Colors.purple.shade700,
+                                    icon: Icons.auto_awesome,
+                                    label: context.tr('وصف AI ✨', 'AI Desc ✨'),
+                                    onPressed: () =>
+                                        _generateAIDescription(doc.id, rawName),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+
     return Directionality(
       textDirection: context.appDirection,
       child: Scaffold(
         backgroundColor: const Color(0xFFF5F7FA),
-        appBar: AppBar(
+        appBar: widget.embedded
+            ? null
+            : AppBar(
           automaticallyImplyLeading: false,
           leading: !isArabic
               ? IconButton(
@@ -1343,9 +2342,17 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
             ),
             onPressed: _handleBackNavigation,
           )
-              : null,
+              : IconButton(
+            tooltip: 'مقارنة AI',
+            icon: Icon(
+              Icons.balance_rounded,
+              color: appSecondaryColor,
+              size: 22,
+            ),
+            onPressed: () => AiProductComparisonSheet.show(context),
+          ),
           title: Text(
-            context.tr('إدارة المنتجات', 'Manage Products'),
+            context.tr('إدارة منتجات المخزون', 'Manage Stock Products'),
             style: const TextStyle(
               fontWeight: FontWeight.bold,
               fontFamily: 'Cairo',
@@ -1366,827 +2373,76 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
               ),
               onPressed: _handleBackNavigation,
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
           ]
-              : null,
+              : [
+            IconButton(
+              tooltip: 'AI Compare',
+              icon: Icon(
+                Icons.balance_rounded,
+                color: appSecondaryColor,
+                size: 22,
+              ),
+              onPressed: () =>
+                  AiProductComparisonSheet.show(context),
+            ),
+          ],
         ),
-        body: GestureDetector(
-          onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
-          child: Column(
-            children: [
-              Container(
-                color: appPrimaryColor,
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.1),
-                        blurRadius: 10,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-                  ),
-                  child: TextField(
-                    controller: _searchController,
-                    focusNode: _searchFocus,
-                    onChanged: (val) =>
-                        setState(() => searchQuery = val.toLowerCase()),
-                    style: const TextStyle(
-                      fontFamily: 'Cairo',
-                      fontWeight: FontWeight.bold,
-                    ),
-                    decoration: InputDecoration(
-                      hintText:
-                      context.tr('ابحث عن منتج...', 'Search for a product...'),
-                      hintStyle: TextStyle(
-                        color: Colors.grey.shade400,
-                        fontSize: 14,
-                      ),
-                      prefixIcon: Icon(
-                        Icons.search_rounded,
-                        color: appSecondaryColor,
-                      ),
-                      suffixIcon: searchQuery.isNotEmpty
-                          ? IconButton(
-                        icon: const Icon(
-                          Icons.clear_rounded,
-                          color: Colors.grey,
-                        ),
-                        onPressed: () {
-                          _searchController.clear();
-                          setState(() => searchQuery = '');
-                        },
-                      )
-                          : null,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 14),
-                      border: InputBorder.none,
-                    ),
-                  ),
-                ),
-              ),
-
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.only(top: 12, bottom: 8),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.03),
-                      blurRadius: 8,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Center(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            _buildModernFilterTab(
-                              context.tr('الكل', 'All'),
-                              'all',
-                              true,
-                            ),
-                            _buildModernFilterTab(
-                              context.tr('متاح', 'Active'),
-                              'active',
-                              true,
-                            ),
-                            _buildModernFilterTab(
-                              context.tr('مخفي', 'Hidden'),
-                              'archived',
-                              true,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    StreamBuilder<QuerySnapshot>(
-                      stream: _firestore.collection('categories').snapshots(),
-                      builder: (streamContext, snapshot) {
-                        if (!snapshot.hasData) return const SizedBox(height: 35);
-                        final categoryTabs = <Widget>[
-                          _buildModernFilterTab(
-                            context.tr('الكل', 'All'),
-                            'الكل',
-                            false,
-                          ),
-                          ...snapshot.data!.docs.map((doc) {
-                            final catData = doc.data() as Map<String, dynamic>?;
-                            final String nameEn =
-                            (catData?['nameEn'] ?? '').toString().trim();
-                            final String label = isArabic
-                                ? doc.id
-                                : (nameEn.isNotEmpty ? nameEn : doc.id);
-                            return _buildModernFilterTab(label, doc.id, false);
-                          }),
-                        ];
-                        return Center(
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: categoryTabs,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                ),
-              ),
-
-              Expanded(
-                child: StreamBuilder<QuerySnapshot>(
-                  stream: _firestore.collection('products').snapshots(),
-                  builder: (streamContext, snapshot) {
-                    if (snapshot.connectionState == ConnectionState.waiting) {
-                      return Center(
-                        child: CircularProgressIndicator(
-                          color: appSecondaryColor,
-                        ),
-                      );
-                    }
-                    if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-                      return _buildEmptyState();
-                    }
-
-                    final filteredDocs = snapshot.data!.docs.where((doc) {
-                      final data = Map<String, dynamic>.from(
-                        (doc.data() as Map?) ?? const {},
-                      );
-                      final String name =
-                      (data['name'] ?? '').toString().toLowerCase();
-                      final String nameEn =
-                      (data['nameEn'] ?? '').toString().toLowerCase();
-                      final String category =
-                      (data['category'] ?? '').toString();
-                      final bool isActive = data['isActive'] != false;
-                      if (searchQuery.isNotEmpty &&
-                          !name.contains(searchQuery) &&
-                          !nameEn.contains(searchQuery)) {
-                        return false;
-                      }
-                      if (currentCategoryFilter != 'الكل' &&
-                          category != currentCategoryFilter) {
-                        return false;
-                      }
-                      if (currentStatusFilter == 'active' && !isActive) {
-                        return false;
-                      }
-                      if (currentStatusFilter == 'archived' && isActive) {
-                        return false;
-                      }
-                      return true;
-                    }).toList();
-
-                    if (filteredDocs.isEmpty) return _buildEmptyState();
-
-                    return ListView.builder(
-                      physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.only(
-                        top: 16,
-                        right: 16,
-                        left: 16,
-                        bottom: 90,
-                      ),
-                      itemCount: filteredDocs.length,
-                      itemBuilder: (listContext, index) {
-                        final doc = filteredDocs[index];
-                        final data = Map<String, dynamic>.from(
-                          (doc.data() as Map?) ?? const {},
-                        );
-                        final bool isActive = data['isActive'] != false;
-                        final String rawName = (data['name'] ??
-                            (isArabic ? 'بدون اسم' : 'Untitled'))
-                            .toString();
-                        final String rawNameEn =
-                        (data['nameEn'] ?? '').toString().trim();
-                        final String displayName = isArabic
-                            ? rawName
-                            : (rawNameEn.isNotEmpty ? rawNameEn : rawName);
-                        final String category = (data['category'] ??
-                            (isArabic ? 'عام' : 'General'))
-                            .toString();
-                        final String warranty =
-                        (data['warranty'] ?? '').toString().trim();
-
-                        final double rawPrice = _toDouble(data['price']);
-                        final String formattedPrice = (rawPrice % 1 == 0)
-                            ? rawPrice.toInt().toString()
-                            : rawPrice.toStringAsFixed(2);
-
-                        final int stock = _toInt(data['stockQuantity']);
-                        final int lowStockThreshold = _toInt(
-                          data['lowStockThreshold'],
-                          defaultValue: 5,
-                        );
-                        final bool isLowStock = stock <= lowStockThreshold;
-
-                        final List<String> productImages = [];
-                        final String mainImg =
-                        (data['imageUrl'] ?? '').toString().trim();
-                        if (mainImg.isNotEmpty) productImages.add(mainImg);
-                        if (data['imageUrls'] is List) {
-                          for (final img in (data['imageUrls'] as List)) {
-                            final String imgStr = img?.toString().trim() ?? '';
-                            if (imgStr.isNotEmpty &&
-                                !productImages.contains(imgStr)) {
-                              productImages.add(imgStr);
-                            }
-                          }
-                        }
-
-                        return Card(
-                          color: isActive
-                              ? Colors.white
-                              : const Color(0xFFFAFAFA),
-                          margin: const EdgeInsets.only(bottom: 16),
-                          elevation: isActive ? 2 : 0,
-                          shadowColor: Colors.black.withValues(alpha: 0.08),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            side: BorderSide(
-                              color: isActive
-                                  ? Colors.transparent
-                                  : Colors.grey.shade300,
-                            ),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(16.0),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    GestureDetector(
-                                      onTap: () => _openFullGalleryAndManage(
-                                        doc.id,
-                                        displayName,
-                                        productImages,
-                                      ),
-                                      child: Stack(
-                                        alignment: Alignment.bottomRight,
-                                        children: [
-                                          Container(
-                                            width: 90,
-                                            height: 90,
-                                            decoration: BoxDecoration(
-                                              border: Border.all(
-                                                color: Colors.grey.shade200,
-                                              ),
-                                              borderRadius:
-                                              BorderRadius.circular(12),
-                                            ),
-                                            child: ClipRRect(
-                                              borderRadius:
-                                              BorderRadius.circular(12),
-                                              child: productImages.isNotEmpty
-                                                  ? Image.network(
-                                                productImages.first,
-                                                fit: BoxFit.cover,
-                                                errorBuilder: (c, e, s) =>
-                                                    Icon(
-                                                      Icons.broken_image,
-                                                      color: Colors
-                                                          .grey.shade400,
-                                                    ),
-                                              )
-                                                  : Icon(
-                                                Icons.add_a_photo,
-                                                color:
-                                                Colors.grey.shade300,
-                                                size: 40,
-                                              ),
-                                            ),
-                                          ),
-                                          if (productImages.length > 1)
-                                            Container(
-                                              padding:
-                                              const EdgeInsets.symmetric(
-                                                horizontal: 6,
-                                                vertical: 2,
-                                              ),
-                                              decoration: const BoxDecoration(
-                                                color: Colors.black87,
-                                                borderRadius: BorderRadius.only(
-                                                  topLeft: Radius.circular(10),
-                                                  bottomRight:
-                                                  Radius.circular(10),
-                                                ),
-                                              ),
-                                              child: Text(
-                                                '+${context.fmtNum(productImages.length - 1)}',
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.bold,
-                                                ),
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 16),
-
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                            children: [
-                                              Expanded(
-                                                child: Text(
-                                                  displayName,
-                                                  style: TextStyle(
-                                                    fontWeight: FontWeight.bold,
-                                                    fontSize: 14,
-                                                    fontFamily: 'Cairo',
-                                                    color: isActive
-                                                        ? appPrimaryColor
-                                                        : Colors.grey.shade600,
-                                                    height: 1.4,
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              Tooltip(
-                                                message: isActive
-                                                    ? context.tr(
-                                                  'المنتج متاح',
-                                                  'Product is active',
-                                                )
-                                                    : context.tr(
-                                                  'المنتج مخفي',
-                                                  'Product is hidden',
-                                                ),
-                                                child: SizedBox(
-                                                  height: 24,
-                                                  child: Switch(
-                                                    value: isActive,
-                                                    activeThumbColor:
-                                                    Colors.green,
-                                                    materialTapTargetSize:
-                                                    MaterialTapTargetSize
-                                                        .shrinkWrap,
-                                                    onChanged: (val) {
-                                                      HapticFeedback
-                                                          .lightImpact();
-                                                      _firestore
-                                                          .collection(
-                                                        'products',
-                                                      )
-                                                          .doc(doc.id)
-                                                          .update({
-                                                        'isActive': val,
-                                                      });
-                                                    },
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 6),
-                                          Text(
-                                            category,
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: Colors.grey.shade500,
-                                              fontFamily: 'Cairo',
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 12),
-
-                                          Row(
-                                            children: [
-                                              Expanded(
-                                                child: Container(
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                    vertical: 6,
-                                                    horizontal: 4,
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    color: appSecondaryColor
-                                                        .withValues(alpha: 0.1),
-                                                    borderRadius:
-                                                    BorderRadius.circular(
-                                                      8,
-                                                    ),
-                                                  ),
-                                                  child: FittedBox(
-                                                    fit: BoxFit.scaleDown,
-                                                    child: Text(
-                                                      isArabic
-                                                          ? 'سعر البيع: ${context.fmtNum(formattedPrice)} ج.م'
-                                                          : 'Price: $formattedPrice EGP',
-                                                      style: TextStyle(
-                                                        color:
-                                                        appSecondaryColor,
-                                                        fontWeight:
-                                                        FontWeight.bold,
-                                                        fontSize: 12,
-                                                        fontFamily: 'Cairo',
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 6),
-                                              Expanded(
-                                                child: Container(
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                    vertical: 6,
-                                                    horizontal: 4,
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    color: isLowStock
-                                                        ? Colors.red.withValues(
-                                                      alpha: 0.1,
-                                                    )
-                                                        : Colors.green
-                                                        .withValues(
-                                                      alpha: 0.1,
-                                                    ),
-                                                    borderRadius:
-                                                    BorderRadius.circular(
-                                                      8,
-                                                    ),
-                                                    border: Border.all(
-                                                      color: isLowStock
-                                                          ? Colors.red
-                                                          .withValues(
-                                                        alpha: 0.5,
-                                                      )
-                                                          : Colors.transparent,
-                                                    ),
-                                                  ),
-                                                  child: FittedBox(
-                                                    fit: BoxFit.scaleDown,
-                                                    child: Row(
-                                                      mainAxisAlignment:
-                                                      MainAxisAlignment
-                                                          .center,
-                                                      children: [
-                                                        if (isLowStock) ...[
-                                                          const Icon(
-                                                            Icons
-                                                                .warning_amber_rounded,
-                                                            color: Colors.red,
-                                                            size: 14,
-                                                          ),
-                                                          const SizedBox(
-                                                            width: 4,
-                                                          ),
-                                                        ],
-                                                        Text(
-                                                          isArabic
-                                                              ? 'المخزون: ${context.fmtNum(stock)}'
-                                                              : 'Stock: $stock',
-                                                          style: TextStyle(
-                                                            color: isLowStock
-                                                                ? Colors.red
-                                                                .shade700
-                                                                : Colors.green
-                                                                .shade700,
-                                                            fontWeight:
-                                                            FontWeight.bold,
-                                                            fontSize: 12,
-                                                            fontFamily: 'Cairo',
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-
-                                          const SizedBox(height: 8),
-                                          InkWell(
-                                            onTap: isActive
-                                                ? () => _showWarrantyModal(
-                                              doc.id,
-                                              displayName,
-                                              warranty,
-                                            )
-                                                : null,
-                                            borderRadius:
-                                            BorderRadius.circular(8),
-                                            child: Container(
-                                              width: double.infinity,
-                                              padding:
-                                              const EdgeInsets.symmetric(
-                                                vertical: 5,
-                                                horizontal: 8,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: warranty.isNotEmpty
-                                                    ? Colors.indigo.withValues(
-                                                  alpha: 0.08,
-                                                )
-                                                    : Colors.grey.shade100,
-                                                borderRadius:
-                                                BorderRadius.circular(8),
-                                                border: Border.all(
-                                                  color: warranty.isNotEmpty
-                                                      ? Colors.indigo
-                                                      .withValues(
-                                                    alpha: 0.35,
-                                                  )
-                                                      : Colors.grey.shade300,
-                                                ),
-                                              ),
-                                              child: Row(
-                                                children: [
-                                                  Icon(
-                                                    warranty.isNotEmpty
-                                                        ? Icons
-                                                        .verified_user_rounded
-                                                        : Icons.shield_outlined,
-                                                    size: 14,
-                                                    color: warranty.isNotEmpty
-                                                        ? Colors.indigo.shade700
-                                                        : Colors.grey.shade600,
-                                                  ),
-                                                  const SizedBox(width: 6),
-                                                  Expanded(
-                                                    child: Text(
-                                                      warranty.isNotEmpty
-                                                          ? (isArabic
-                                                          ? 'الضمان: $warranty'
-                                                          : 'Warranty: $warranty')
-                                                          : context.tr(
-                                                        'الضمان: غير محدد (اضغط للتحديد)',
-                                                        'Warranty: Not set (tap to set)',
-                                                      ),
-                                                      maxLines: 1,
-                                                      overflow:
-                                                      TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        fontFamily: 'Cairo',
-                                                        fontSize: 11.5,
-                                                        fontWeight:
-                                                        FontWeight.bold,
-                                                        color: warranty
-                                                            .isNotEmpty
-                                                            ? Colors
-                                                            .indigo.shade700
-                                                            : Colors
-                                                            .grey.shade600,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-
-                                const Padding(
-                                  padding: EdgeInsets.symmetric(vertical: 12),
-                                  child: Divider(height: 1),
-                                ),
-
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: ElevatedButton(
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: Colors.teal
-                                              .withValues(alpha: 0.1),
-                                          foregroundColor: Colors.teal.shade700,
-                                          elevation: 0,
-                                          padding: const EdgeInsets.symmetric(
-                                            vertical: 8,
-                                          ),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                            BorderRadius.circular(8),
-                                          ),
-                                        ),
-                                        onPressed: isActive
-                                            ? () => _showAddBatchModal(
-                                          doc.id,
-                                          displayName,
-                                        )
-                                            : null,
-                                        child: FittedBox(
-                                          fit: BoxFit.scaleDown,
-                                          child: Row(
-                                            mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                            children: [
-                                              const Icon(
-                                                Icons.add_box_rounded,
-                                                size: 14,
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                context.tr('كمية', 'Stock'),
-                                                style: const TextStyle(
-                                                  fontFamily: 'Cairo',
-                                                  fontWeight: FontWeight.bold,
-                                                  fontSize: 12,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: ElevatedButton(
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: appPrimaryColor
-                                              .withValues(alpha: 0.08),
-                                          foregroundColor: appPrimaryColor,
-                                          elevation: 0,
-                                          padding: const EdgeInsets.symmetric(
-                                            vertical: 8,
-                                          ),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                            BorderRadius.circular(8),
-                                          ),
-                                        ),
-                                        onPressed: isActive
-                                            ? () => _navigateToEditProduct(
-                                          doc.id,
-                                          data,
-                                        )
-                                            : null,
-                                        child: FittedBox(
-                                          fit: BoxFit.scaleDown,
-                                          child: Row(
-                                            mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                            children: [
-                                              const Icon(
-                                                Icons.edit_rounded,
-                                                size: 14,
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                context.tr('تعديل', 'Edit'),
-                                                style: const TextStyle(
-                                                  fontFamily: 'Cairo',
-                                                  fontWeight: FontWeight.bold,
-                                                  fontSize: 12,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: ElevatedButton(
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: Colors.indigo
-                                              .withValues(alpha: 0.1),
-                                          foregroundColor:
-                                          Colors.indigo.shade700,
-                                          elevation: 0,
-                                          padding: const EdgeInsets.symmetric(
-                                            vertical: 8,
-                                          ),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                            BorderRadius.circular(8),
-                                          ),
-                                        ),
-                                        onPressed: isActive
-                                            ? () => _showWarrantyModal(
-                                          doc.id,
-                                          displayName,
-                                          warranty,
-                                        )
-                                            : null,
-                                        child: FittedBox(
-                                          fit: BoxFit.scaleDown,
-                                          child: Row(
-                                            mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                            children: [
-                                              const Icon(
-                                                Icons.verified_user_rounded,
-                                                size: 14,
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                context.tr('ضمان', 'Warranty'),
-                                                style: const TextStyle(
-                                                  fontFamily: 'Cairo',
-                                                  fontWeight: FontWeight.bold,
-                                                  fontSize: 12,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: ElevatedButton(
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: Colors.purple
-                                              .withValues(alpha: 0.1),
-                                          foregroundColor:
-                                          Colors.purple.shade700,
-                                          elevation: 0,
-                                          padding: const EdgeInsets.symmetric(
-                                            vertical: 8,
-                                          ),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius:
-                                            BorderRadius.circular(8),
-                                          ),
-                                        ),
-                                        onPressed: isActive
-                                            ? () => _generateAIDescription(
-                                          doc.id,
-                                          rawName,
-                                        )
-                                            : null,
-                                        child: FittedBox(
-                                          fit: BoxFit.scaleDown,
-                                          child: Row(
-                                            mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                            children: [
-                                              const Icon(
-                                                Icons.auto_awesome,
-                                                size: 14,
-                                              ),
-                                              const SizedBox(width: 4),
-                                              Text(
-                                                context.tr('وصف AI', 'AI Desc'),
-                                                style: const TextStyle(
-                                                  fontFamily: 'Cairo',
-                                                  fontWeight: FontWeight.bold,
-                                                  fontSize: 12,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
+        body: bodyContent,
         floatingActionButtonLocation: FloatingActionButtonLocation.startFloat,
         floatingActionButton: FloatingActionButton.extended(
+          heroTag: 'manage_stock_fab',
           onPressed: () => context.push(Routes.addProduct),
           backgroundColor: appPrimaryColor,
           foregroundColor: Colors.white,
           icon: const Icon(Icons.add_rounded),
           label: Text(
-            context.tr('إضافة منتج جديد', 'Add New Product'),
+            context.tr('منتج مخزون جديد', 'Add Stock Product'),
             style: const TextStyle(
               fontFamily: 'Cairo',
               fontWeight: FontWeight.bold,
-              fontSize: 15,
+              fontSize: 14,
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _actionBtn({
+    required Color bg,
+    required Color fg,
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+  }) {
+    return SizedBox(
+      height: 36,
+      child: ElevatedButton(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: bg,
+          foregroundColor: fg,
+          elevation: 0,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        ),
+        onPressed: onPressed,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 14),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                ),
+              ),
+            ],
           ),
         ),
       ),

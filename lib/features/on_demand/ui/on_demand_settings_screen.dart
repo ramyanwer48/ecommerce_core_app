@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -21,6 +22,8 @@ class OnDemandSettingsScreen extends StatefulWidget {
 }
 
 class _OnDemandSettingsScreenState extends State<OnDemandSettingsScreen> {
+static const String _superAdminEmail = 'ramyanwer48@gmail.com';
+
 final _slaController = TextEditingController();
 final _defaultTtlController = TextEditingController();
 final _sanityPercentController = TextEditingController();
@@ -35,6 +38,14 @@ final _botUsernameController = TextEditingController();
 final _adminChatIdController = TextEditingController();
 final _magicLinkUrlController = TextEditingController();
 final _simulatorWholesaleController = TextEditingController(text: '1000');
+
+// متحكمات التكاليف الخفية وحماية الربح والشحن والسياسات
+final _packagingCostController = TextEditingController();
+final _overheadPercentController = TextEditingController();
+final _minNetProfitController = TextEditingController();
+final _freeShippingThresholdController = TextEditingController();
+final _serialThresholdController = TextEditingController();
+final _onDemandPartnerShareController = TextEditingController();
 
 // متحكمات الظهور والشارات (العربي أساسي والإنجليزي اختياري)
 final _orderLimitController = TextEditingController();
@@ -63,6 +74,10 @@ late String _whatsappCustomerConfirmTemplateAr;
 late String _whatsappSupplierBatchTemplateAr;
 
 late bool _isModuleEnabled;
+late bool _enableConsignmentModule;
+late bool _enforcePrePublishLossGuard;
+late bool _allowCouponOnBundles;
+late bool _shareOnDemandProfitsWithPartners;
 late bool _autoApplySafePriceUpdates;
 late bool _autoFreezeDisappearedItems;
 late bool _whatsappFallbackEnabled;
@@ -101,6 +116,12 @@ static const List<String> _badgePresetHexes = [
 '#7C3AED', // بنفسجي
 ];
 
+bool get _isSuperAdmin {
+final email =
+(FirebaseAuth.instance.currentUser?.email ?? '').trim().toLowerCase();
+return email == _superAdminEmail;
+}
+
 @override
 void initState() {
 super.initState();
@@ -111,6 +132,10 @@ _populateFromConfig(config);
 
 void _populateFromConfig(OnDemandConfigModel config) {
 _isModuleEnabled = config.isModuleEnabled;
+_enableConsignmentModule = config.enableConsignmentModule;
+_enforcePrePublishLossGuard = config.enforcePrePublishLossGuard;
+_allowCouponOnBundles = config.allowCouponOnBundles;
+_shareOnDemandProfitsWithPartners = config.shareOnDemandProfitsWithPartners;
 _autoApplySafePriceUpdates = config.autoApplySafePriceUpdates;
 _autoFreezeDisappearedItems = config.autoFreezeDisappearedItems;
 _whatsappFallbackEnabled = config.whatsappFallbackEnabled;
@@ -143,6 +168,16 @@ _whatsappSupplierBatchTemplateAr = config.whatsappSupplierBatchTemplateAr;
 _pricingTiers = List<PricingTierModel>.from(config.pricingTiers);
 _categoryTtlHours = _TtlMap.from(config.categoryTtlHours);
 _lastUpdatedAt = config.updatedAt;
+
+_packagingCostController.text = _cleanNum(config.orderPackagingCostEgp);
+_overheadPercentController.text = _cleanNum(config.orderOverheadPercent);
+_minNetProfitController.text = _cleanNum(config.minNetProfitEgp);
+_freeShippingThresholdController.text =
+_cleanNum(config.freeShippingThresholdEgp);
+_serialThresholdController.text =
+_cleanNum(config.serialRequiredThresholdEgp);
+_onDemandPartnerShareController.text =
+_cleanNum(config.onDemandPartnerProfitSharePercent);
 
 _slaController.text = config.supplierSlaMinutes.toString();
 _defaultTtlController.text = config.defaultTtlHours.toString();
@@ -207,6 +242,12 @@ _botUsernameController.dispose();
 _adminChatIdController.dispose();
 _magicLinkUrlController.dispose();
 _simulatorWholesaleController.dispose();
+_packagingCostController.dispose();
+_overheadPercentController.dispose();
+_minNetProfitController.dispose();
+_freeShippingThresholdController.dispose();
+_serialThresholdController.dispose();
+_onDemandPartnerShareController.dispose();
 _orderLimitController.dispose();
 _ownedBadgeArController.dispose();
 _ownedBadgeEnController.dispose();
@@ -234,7 +275,35 @@ final sortedSlots = List<String>.from(_defaultBatchSlots)..sort();
 
 return OnDemandConfigModel(
 isModuleEnabled: _isModuleEnabled,
+enableConsignmentModule: _enableConsignmentModule,
 pricingTiers: sortedTiers,
+orderPackagingCostEgp: odParseDouble(
+_packagingCostController.text,
+defaultValue: defaults.orderPackagingCostEgp,
+).clamp(0.0, 2000.0).toDouble(),
+orderOverheadPercent: odParseDouble(
+_overheadPercentController.text,
+defaultValue: defaults.orderOverheadPercent,
+).clamp(0.0, 50.0).toDouble(),
+minNetProfitEgp: odParseDouble(
+_minNetProfitController.text,
+defaultValue: defaults.minNetProfitEgp,
+).clamp(0.0, 50000.0).toDouble(),
+freeShippingThresholdEgp: odParseDouble(
+_freeShippingThresholdController.text,
+defaultValue: defaults.freeShippingThresholdEgp,
+).clamp(0.0, 500000.0).toDouble(),
+enforcePrePublishLossGuard: _enforcePrePublishLossGuard,
+allowCouponOnBundles: _allowCouponOnBundles,
+serialRequiredThresholdEgp: odParseDouble(
+_serialThresholdController.text,
+defaultValue: defaults.serialRequiredThresholdEgp,
+).clamp(0.0, 500000.0).toDouble(),
+shareOnDemandProfitsWithPartners: _shareOnDemandProfitsWithPartners,
+onDemandPartnerProfitSharePercent: odParseDouble(
+_onDemandPartnerShareController.text,
+defaultValue: defaults.onDemandPartnerProfitSharePercent,
+).clamp(0.0, 100.0).toDouble(),
 categoryTtlHours: _TtlMap.from(_categoryTtlHours),
 defaultTtlHours:
 odParseInt(_defaultTtlController.text, defaultValue: 72)
@@ -485,7 +554,9 @@ final options = [
 (
 'percent',
 isArabic ? 'نسبة مئوية من الطلب (%)' : 'Percentage (%)',
-isArabic ? 'مثال: 10% من إجمالي قطع التوريد' : 'e.g. 10% of on-demand total',
+isArabic
+? 'مثال: 10% من إجمالي قطع التوريد'
+: 'e.g. 10% of on-demand total',
 ),
 (
 'fixed',
@@ -534,9 +605,8 @@ Icon(
 isSelected
 ? Icons.radio_button_checked_rounded
 : Icons.radio_button_off_rounded,
-color: isSelected
-? OnDemandUI.brandOrange
-: Colors.white54,
+color:
+isSelected ? OnDemandUI.brandOrange : Colors.white54,
 ),
 const SizedBox(width: 10),
 Expanded(
@@ -1037,7 +1107,8 @@ _pricingTiers[index] = result;
 } else {
 _pricingTiers.add(result);
 }
-_pricingTiers.sort((a, b) => a.minWholesale.compareTo(b.minWholesale));
+_pricingTiers
+.sort((a, b) => a.minWholesale.compareTo(b.minWholesale));
 });
 });
 }
@@ -1205,7 +1276,22 @@ _categoryTtlHours = savedMap;
           final draftForSim = _buildDraftConfig();
           final simWholesale = odParseDouble(_simulatorWholesaleController.text);
           final simSelling = draftForSim.calculateSellingPrice(simWholesale);
-          final simProfit = odRoundMoney(simSelling - simWholesale);
+          final simGrossProfit = odRoundMoney(simSelling - simWholesale);
+          final simHiddenCost = draftForSim.calculateHiddenOrderCost(
+            sellingPrice: simSelling,
+          );
+          final simTrueNetProfit = draftForSim.calculateTrueNetProfit(
+            sellingPrice: simSelling,
+            baseCost: simWholesale,
+          );
+          final bool simIsLoss = draftForSim.isSellingAtLoss(
+            sellingPrice: simSelling,
+            baseCost: simWholesale,
+          );
+          final bool simBelowFloor = draftForSim.isBelowMinNetProfit(
+            sellingPrice: simSelling,
+            baseCost: simWholesale,
+          );
 
           return Scaffold(
             backgroundColor: OnDemandUI.navyBg,
@@ -1340,7 +1426,7 @@ _categoryTtlHours = savedMap;
                   ),
                   const SizedBox(height: 16),
 
-                  // 2. معلومات وحالة النظام (البندين القدام بتوع إعدادات الهيدر)
+                  // 2. معلومات وحالة النظام
                   _buildSectionCard(
                     title: context.tr(
                       'معلومات وحالة النظام',
@@ -1379,17 +1465,232 @@ _categoryTtlHours = savedMap;
                   _buildHeaderKillSwitchCard(context),
                   const SizedBox(height: 16),
 
-                  // 3. الظهور على المتجر الرئيسي ولغة المصداقية (الشارات الـ 3)
+                  // 3. التكاليف الخفية، الشحن، وسياسات حماية الربح والتشغيل
                   _buildSectionCard(
                     title: context.tr(
-                      'لغة المصداقية والشارات الـ 3 على الهوم',
-                      'Storefront Credibility & 3 Badges',
+                      'التكاليف الخفية، الشحن، وحماية الربح',
+                      'Hidden Order Costs, Shipping & Profit Guard',
+                    ),
+                    icon: Icons.shield_rounded,
+                    children: [
+                      Text(
+                        context.tr(
+                          'تُستخدم هذه القيم لحساب صافي ربحك الحقيقي في جيبك قبل نشر أي منتج (مخزون أو توريد)، وتُقيَّد مشتريات التغليف بالجملة في الخزينة تحت بند «مستلزمات تغليف وطباعة».',
+                          'Used to compute your true net profit before publishing any product.',
+                        ),
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: Colors.white60,
+                          fontSize: 11.5,
+                          height: 1.45,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _packagingCostController,
+                              keyboardType:
+                              const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              inputFormatters: [_decimalFormatter],
+                              onChanged: (_) => setState(() {}),
+                              style: const TextStyle(
+                                fontFamily: OnDemandUI.fontFamily,
+                                color: OnDemandUI.brandOrange,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              decoration: OnDemandUI.fieldDecoration(
+                                context.tr(
+                                  'تغليف وطباعة للأوردر (ج)',
+                                  'Pack & Print / Order',
+                                ),
+                                hint: '20',
+                                prefixIcon: Icons.inventory_2_outlined,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: _overheadPercentController,
+                              keyboardType:
+                              const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              inputFormatters: [_decimalFormatter],
+                              onChanged: (_) => setState(() {}),
+                              style: const TextStyle(
+                                fontFamily: OnDemandUI.fontFamily,
+                                color: OnDemandUI.infoCyan,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              decoration: OnDemandUI.fieldDecoration(
+                                context.tr(
+                                  'احتياطي عمولات وRTS (%)',
+                                  'Fees & RTS Reserve (%)',
+                                ),
+                                hint: '3',
+                                prefixIcon: Icons.percent_rounded,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _minNetProfitController,
+                              keyboardType:
+                              const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              inputFormatters: [_decimalFormatter],
+                              onChanged: (_) => setState(() {}),
+                              style: const TextStyle(
+                                fontFamily: OnDemandUI.fontFamily,
+                                color: OnDemandUI.successGreen,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              decoration: OnDemandUI.fieldDecoration(
+                                context.tr(
+                                  'أقل صافي ربح حقيقي (ج)',
+                                  'Min True Profit (EGP)',
+                                ),
+                                hint: '35',
+                                prefixIcon: Icons.savings_outlined,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: TextField(
+                              controller: _freeShippingThresholdController,
+                              keyboardType:
+                              const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              inputFormatters: [_decimalFormatter],
+                              style: const TextStyle(
+                                fontFamily: OnDemandUI.fontFamily,
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                              ),
+                              decoration: OnDemandUI.fieldDecoration(
+                                context.tr(
+                                  'حد الشحن المجاني (0=مغلق)',
+                                  'Free Ship Limit (0=Off)',
+                                ),
+                                prefixIcon: Icons.local_shipping_outlined,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _serialThresholdController,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        inputFormatters: [_decimalFormatter],
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        decoration: OnDemandUI.fieldDecoration(
+                          context.tr(
+                            'سقف السعر لتسجيل السيريال نمبر إجبارياً (ج.م — 0 اختياري)',
+                            'Mandatory Serial Threshold (EGP - 0 Optional)',
+                          ),
+                          prefixIcon: Icons.qr_code_scanner_rounded,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      _buildSwitchTile(
+                        title: context.tr(
+                          'حارس منع البيع بالخسارة قبل النشر',
+                          'Pre-Publish Loss Guard',
+                        ),
+                        subtitle: context.tr(
+                          'ينبّهك ويمنع نشر أي منتج يبيع بخسارة بعد التغليف والعمولات إلا بتأكيد تصفية',
+                          'Blocks publishing below true cost unless marked as clearance',
+                        ),
+                        value: _enforcePrePublishLossGuard,
+                        onChanged: (v) =>
+                            setState(() => _enforcePrePublishLossGuard = v),
+                      ),
+                      const SizedBox(height: 8),
+                      _buildSwitchTile(
+                        title: context.tr(
+                          'السماح بدمج الكوبونات مع العروض المجمّعة (Bundles)',
+                          'Allow Coupons on Bundle Offers',
+                        ),
+                        subtitle: context.tr(
+                          'مغلق افتراضياً لحماية الهامش من خصم مزدوج',
+                          'Disabled by default to prevent double discounting',
+                        ),
+                        value: _allowCouponOnBundles,
+                        onChanged: (v) =>
+                            setState(() => _allowCouponOnBundles = v),
+                      ),
+                      const SizedBox(height: 8),
+                      _buildSwitchTile(
+                        title: context.tr(
+                          'إدراج صافي أرباح التوريد في توزيع الشركاء',
+                          'Include On-Demand Profit in Partner Shares',
+                        ),
+                        subtitle: context.tr(
+                          'يحدد هل أرباح التوريد تتوزع مع أرباح المخزون أم تبقى مستقلة',
+                          'Controls whether on-demand profit enters partner distribution',
+                        ),
+                        value: _shareOnDemandProfitsWithPartners,
+                        onChanged: (v) => setState(
+                              () => _shareOnDemandProfitsWithPartners = v,
+                        ),
+                      ),
+                      if (_shareOnDemandProfitsWithPartners) ...[
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _onDemandPartnerShareController,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          inputFormatters: [_decimalFormatter],
+                          style: const TextStyle(
+                            fontFamily: OnDemandUI.fontFamily,
+                            color: OnDemandUI.brandOrange,
+                            fontWeight: FontWeight.bold,
+                          ),
+                          decoration: OnDemandUI.fieldDecoration(
+                            context.tr(
+                              'نسبة أرباح التوريد الداخلة في توزيع الشركاء (%)',
+                              'On-Demand Profit Share Pool (%)',
+                            ),
+                            prefixIcon: Icons.pie_chart_outline_rounded,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // 4. الظهور على المتجر الرئيسي ولغة المصداقية والشارات
+                  _buildSectionCard(
+                    title: context.tr(
+                      'لغة المصداقية والشارات على الهوم',
+                      'Storefront Credibility & Badges',
                     ),
                     icon: Icons.verified_rounded,
                     children: [
                       _buildSwitchTile(
                         title: context.tr(
-                          'إظهار منتجات التوريد والأمانة في الهوم',
+                          'إظهار منتجات التوريد في الصفحة الرئيسية',
                           'Show On-Demand Products in Home',
                         ),
                         subtitle: context.tr(
@@ -1421,8 +1722,8 @@ _categoryTtlHours = savedMap;
                           'Show Availability Badge on Card',
                         ),
                         subtitle: context.tr(
-                          'تمييز واضح بين المخزون الفوري والتجهيز والتوريد عند الطلب',
-                          'Clearly distinguish owned stock, ready to pack & on-demand',
+                          'تمييز واضح بين المخزون الفوري والتوريد عند الطلب',
+                          'Clearly distinguish owned stock & on-demand items',
                         ),
                         value: _showOnDemandBadgeOnHomeCard,
                         onChanged: (v) =>
@@ -1470,28 +1771,31 @@ _categoryTtlHours = savedMap;
                         onSelect: (hex) =>
                             setState(() => _ownedStockBadgeColorHex = hex),
                       ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _consignBadgeArController,
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: Colors.white,
-                          fontSize: 13,
-                        ),
-                        decoration: OnDemandUI.fieldDecoration(
-                          context.tr(
-                            'شارة بضاعة الأمانة للعميل (عربي)',
-                            'Consignment Client Badge (AR)',
+                      if (_enableConsignmentModule) ...[
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _consignBadgeArController,
+                          style: const TextStyle(
+                            fontFamily: OnDemandUI.fontFamily,
+                            color: Colors.white,
+                            fontSize: 13,
+                          ),
+                          decoration: OnDemandUI.fieldDecoration(
+                            context.tr(
+                              'شارة بضاعة الأمانة للعميل (عربي)',
+                              'Consignment Client Badge (AR)',
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      _buildColorHexPickerRow(
-                        label: context.tr('لون شارة الأمانة:', 'Consign Color:'),
-                        selectedHex: _consignmentBadgeColorHex,
-                        onSelect: (hex) =>
-                            setState(() => _consignmentBadgeColorHex = hex),
-                      ),
+                        const SizedBox(height: 8),
+                        _buildColorHexPickerRow(
+                          label:
+                          context.tr('لون شارة الأمانة:', 'Consign Color:'),
+                          selectedHex: _consignmentBadgeColorHex,
+                          onSelect: (hex) =>
+                              setState(() => _consignmentBadgeColorHex = hex),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       TextField(
                         controller: _onDemandBadgeArController,
@@ -1517,9 +1821,10 @@ _categoryTtlHours = savedMap;
                       ),
                       const SizedBox(height: 10),
                       InkWell(
-                        onTap: () => setState(() =>
-                        _showOptionalEnglishFields =
-                        !_showOptionalEnglishFields),
+                        onTap: () => setState(
+                              () => _showOptionalEnglishFields =
+                          !_showOptionalEnglishFields,
+                        ),
                         borderRadius: BorderRadius.circular(10),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(vertical: 6),
@@ -1568,19 +1873,21 @@ _categoryTtlHours = savedMap;
                             'Owned Stock Badge (EN - Optional)',
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        TextField(
-                          controller: _consignBadgeEnController,
-                          textDirection: TextDirection.ltr,
-                          style: const TextStyle(
-                            fontFamily: OnDemandUI.fontFamily,
-                            color: Colors.white,
-                            fontSize: 12.5,
+                        if (_enableConsignmentModule) ...[
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _consignBadgeEnController,
+                            textDirection: TextDirection.ltr,
+                            style: const TextStyle(
+                              fontFamily: OnDemandUI.fontFamily,
+                              color: Colors.white,
+                              fontSize: 12.5,
+                            ),
+                            decoration: OnDemandUI.fieldDecoration(
+                              'Consignment Badge (EN - Optional)',
+                            ),
                           ),
-                          decoration: OnDemandUI.fieldDecoration(
-                            'Consignment Badge (EN - Optional)',
-                          ),
-                        ),
+                        ],
                         const SizedBox(height: 8),
                         TextField(
                           controller: _onDemandBadgeEnController,
@@ -1616,7 +1923,7 @@ _categoryTtlHours = savedMap;
                   ),
                   const SizedBox(height: 16),
 
-                  // 4. نظام الدفعات المجمعة للموردين
+                  // 5. نظام الدفعات المجمعة للموردين
                   _buildSectionCard(
                     title: context.tr(
                       'نظام الدفعات المجمّعة للموردين (بدون إزعاج)',
@@ -1719,7 +2026,8 @@ _categoryTtlHours = savedMap;
                                 : null,
                             onDeleted: _defaultBatchSlots.length > 1
                                 ? () => setState(
-                                    () => _defaultBatchSlots.remove(slot))
+                                  () => _defaultBatchSlots.remove(slot),
+                            )
                                 : null,
                           );
                         }).toList(),
@@ -1748,7 +2056,7 @@ _categoryTtlHours = savedMap;
                   ),
                   const SizedBox(height: 16),
 
-                  // 5. سياسة العربون الذكي والسلة المختلطة وبوابات الدفع
+                  // 6. سياسة العربون الذكي والسلة المختلطة وبوابات الدفع
                   _buildSectionCard(
                     title: context.tr(
                       'العربون الذكي، السلة المختلطة، والدفع',
@@ -1840,7 +2148,8 @@ _categoryTtlHours = savedMap;
                         ),
                         value: _defaultCombineMixedCartShipment,
                         onChanged: (v) => setState(
-                                () => _defaultCombineMixedCartShipment = v),
+                              () => _defaultCombineMixedCartShipment = v,
+                        ),
                       ),
                       const SizedBox(height: 8),
                       _buildSwitchTile(
@@ -1896,7 +2205,7 @@ _categoryTtlHours = savedMap;
                   ),
                   const SizedBox(height: 16),
 
-                  // 6. محرك التسعير التلقائي والحد الأدنى للربح
+                  // 7. محرك التسعير التلقائي والحد الأدنى للربح + المحاكي الحقيقي
                   _buildSectionCard(
                     title: context.tr(
                       'محرك التسعير التلقائي والحد الأدنى للربح',
@@ -2044,8 +2353,9 @@ _categoryTtlHours = savedMap;
                           ),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color:
-                            OnDemandUI.brandOrange.withValues(alpha: 0.45),
+                            color: simIsLoss
+                                ? OnDemandUI.dangerRed
+                                : OnDemandUI.brandOrange.withValues(alpha: 0.5),
                           ),
                         ),
                         child: Column(
@@ -2053,8 +2363,8 @@ _categoryTtlHours = savedMap;
                           children: [
                             Text(
                               context.tr(
-                                'اختبار التسعير الفوري (تجربة حية)',
-                                'Live Pricing Simulator',
+                                'اختبار التسعير الفوري وصافي الربح الحقيقي',
+                                'Live Pricing & True Net Profit Simulator',
                               ),
                               style: const TextStyle(
                                 fontFamily: OnDemandUI.fontFamily,
@@ -2105,16 +2415,32 @@ _categoryTtlHours = savedMap;
                                           fontWeight: FontWeight.bold,
                                         ),
                                       ),
-                                      const SizedBox(height: 3),
+                                      const SizedBox(height: 2),
                                       Text(
                                         context.tr(
-                                          'الربح: ${OnDemandUI.formatMoney(context, simProfit)}',
-                                          'Margin: ${OnDemandUI.formatMoney(context, simProfit)}',
+                                          'ظاهري: ${OnDemandUI.formatMoney(context, simGrossProfit)} • خفي: -${OnDemandUI.formatMoney(context, simHiddenCost)}',
+                                          'Gross: ${OnDemandUI.formatMoney(context, simGrossProfit)} • Hidden: -${OnDemandUI.formatMoney(context, simHiddenCost)}',
                                         ),
                                         style: const TextStyle(
                                           fontFamily: OnDemandUI.fontFamily,
-                                          color: OnDemandUI.successGreen,
-                                          fontSize: 12.5,
+                                          color: Colors.white60,
+                                          fontSize: 10.8,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        context.tr(
+                                          'صافي في جيبك: ${OnDemandUI.formatMoney(context, simTrueNetProfit)}',
+                                          'True Net: ${OnDemandUI.formatMoney(context, simTrueNetProfit)}',
+                                        ),
+                                        style: TextStyle(
+                                          fontFamily: OnDemandUI.fontFamily,
+                                          color: simIsLoss
+                                              ? OnDemandUI.dangerRed
+                                              : (simBelowFloor
+                                              ? OnDemandUI.brandOrange
+                                              : OnDemandUI.successGreen),
+                                          fontSize: 12.8,
                                           fontWeight: FontWeight.bold,
                                         ),
                                       ),
@@ -2130,7 +2456,7 @@ _categoryTtlHours = savedMap;
                   ),
                   const SizedBox(height: 16),
 
-                  // 7. بوت التليجرام والرابط السحري والأتمتة
+                  // 8. بوت التليجرام والرابط السحري والأتمتة
                   _buildSectionCard(
                     title: context.tr(
                       'بوت التليجرام والرابط السحري والأتمتة',
@@ -2237,7 +2563,7 @@ _categoryTtlHours = savedMap;
                   ),
                   const SizedBox(height: 16),
 
-                  // 8. حراس الأمان والمهل الزمنية
+                  // 9. حراس الأمان والمهل الزمنية
                   _buildSectionCard(
                     title: context.tr(
                       'حراس الأمان والمهل الزمنية (SLA & TTL)',
@@ -2361,28 +2687,30 @@ _categoryTtlHours = savedMap;
                               ),
                             ),
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: TextField(
-                              controller: _consignmentAlertController,
-                              keyboardType: TextInputType.number,
-                              inputFormatters: [
-                                FilteringTextInputFormatter.digitsOnly,
-                              ],
-                              style: const TextStyle(
-                                fontFamily: OnDemandUI.fontFamily,
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                              ),
-                              decoration: OnDemandUI.fieldDecoration(
-                                context.tr(
-                                  'تنبيه الأمانة (يوم)',
-                                  'Consignment Alert (d)',
+                          if (_enableConsignmentModule) ...[
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextField(
+                                controller: _consignmentAlertController,
+                                keyboardType: TextInputType.number,
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                ],
+                                style: const TextStyle(
+                                  fontFamily: OnDemandUI.fontFamily,
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
                                 ),
-                                prefixIcon: Icons.event_available_rounded,
+                                decoration: OnDemandUI.fieldDecoration(
+                                  context.tr(
+                                    'تنبيه الأمانة (يوم)',
+                                    'Consignment Alert (d)',
+                                  ),
+                                  prefixIcon: Icons.event_available_rounded,
+                                ),
                               ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                       const SizedBox(height: 12),
@@ -2425,7 +2753,7 @@ _categoryTtlHours = savedMap;
                   ),
                   const SizedBox(height: 16),
 
-                  // 9. مختبر السوق 80/20
+                  // 10. مختبر السوق 80/20
                   _buildSectionCard(
                     title: context.tr(
                       'معايير مختبر السوق 80/20 (التخرج للمخزون الخاص)',
@@ -2560,66 +2888,69 @@ _categoryTtlHours = savedMap;
                       ),
                     ),
                   ),
-                  const SizedBox(height: 18),
 
-                  // 10. صيانة وتنظيف قاعدة البيانات الانتقائي (بالهوية الكحلي والبرتقالي)
-                  _buildSectionCard(
-                    title: context.tr(
-                      'صيانة وتنظيف قاعدة البيانات (Firebase)',
-                      'Database Maintenance & Selective Reset',
+                  // 11. صيانة وتنظيف قاعدة البيانات الانتقائي (للمدير العام فقط)
+                  if (_isSuperAdmin) ...[
+                    const SizedBox(height: 18),
+                    _buildSectionCard(
+                      title: context.tr(
+                        'صيانة وتنظيف قاعدة البيانات (المدير العام فقط)',
+                        'Database Maintenance (Super Admin Only)',
+                      ),
+                      icon: Icons.cleaning_services_rounded,
+                      children: [
+                        Text(
+                          context.tr(
+                            'تصفير انتقائي لبيانات الاختبار أو بعد الجرد مع حماية تامة لجميع الإعدادات والثوابت.',
+                            'Selectively clear test or post-audit data while protecting all settings & constants.',
+                          ),
+                          style: const TextStyle(
+                            fontFamily: OnDemandUI.fontFamily,
+                            color: Colors.white70,
+                            fontSize: 12,
+                            height: 1.5,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          height: 48,
+                          child: ElevatedButton.icon(
+                            onPressed: () => showModalBottomSheet(
+                              context: context,
+                              isScrollControlled: true,
+                              backgroundColor: Colors.transparent,
+                              builder: (_) =>
+                              const SelectiveFirebaseResetSheet(),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: OnDemandUI.navyBg,
+                              foregroundColor: OnDemandUI.brandOrange,
+                              elevation: 0,
+                              side: const BorderSide(
+                                color: OnDemandUI.brandOrange,
+                                width: 1.4,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            icon: const Icon(Icons.cleaning_services_rounded),
+                            label: Text(
+                              context.tr(
+                                'التنظيف الانتقائي لقاعدة البيانات',
+                                'Selective Firebase Reset',
+                              ),
+                              style: const TextStyle(
+                                fontFamily: OnDemandUI.fontFamily,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                    icon: Icons.cleaning_services_rounded,
-                    children: [
-                      Text(
-                        context.tr(
-                          'تصفير انتقائي لبيانات الاختبار أو بعد الجرد مع حماية تامة لجميع الإعدادات والثوابت.',
-                          'Selectively clear test or post-audit data while protecting all settings & constants.',
-                        ),
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: Colors.white70,
-                          fontSize: 12,
-                          height: 1.5,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        height: 48,
-                        child: ElevatedButton.icon(
-                          onPressed: () => showModalBottomSheet(
-                            context: context,
-                            isScrollControlled: true,
-                            backgroundColor: Colors.transparent,
-                            builder: (_) => const SelectiveFirebaseResetSheet(),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: OnDemandUI.navyBg,
-                            foregroundColor: OnDemandUI.brandOrange,
-                            elevation: 0,
-                            side: const BorderSide(
-                              color: OnDemandUI.brandOrange,
-                              width: 1.4,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                          icon: const Icon(Icons.cleaning_services_rounded),
-                          label: Text(
-                            context.tr(
-                              'التنظيف الانتقائي لقاعدة البيانات',
-                              'Selective Firebase Reset',
-                            ),
-                            style: const TextStyle(
-                              fontFamily: OnDemandUI.fontFamily,
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -2793,6 +3124,43 @@ _categoryTtlHours = savedMap;
             onChanged: (v) => setState(() => _isModuleEnabled = v),
           ),
           const Divider(color: OnDemandUI.borderPetrol, height: 14),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: Text(
+              context.tr(
+                'تفعيل وحدة بضاعة الأمانة (خيار مؤجل)',
+                'Enable Consignment Module (Optional)',
+              ),
+              style: const TextStyle(
+                fontFamily: OnDemandUI.fontFamily,
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
+                fontSize: 13.5,
+              ),
+            ),
+            subtitle: Text(
+              _enableConsignmentModule
+                  ? context.tr(
+                'مفعّلة — تظهر شارات وإعدادات الأمانة في الشاشات',
+                'Active — Consignment options & badges visible',
+              )
+                  : context.tr(
+                'مخفية حالياً لتبسيط التشغيل — يمكنك تفعيلها في أي وقت',
+                'Hidden for simplicity — enable anytime when needed',
+              ),
+              style: const TextStyle(
+                fontFamily: OnDemandUI.fontFamily,
+                color: Colors.white60,
+                fontSize: 11,
+              ),
+            ),
+            value: _enableConsignmentModule,
+            activeThumbColor: OnDemandUI.brandOrange,
+            activeTrackColor: OnDemandUI.brandOrange.withValues(alpha: 0.35),
+            onChanged: (v) => setState(() => _enableConsignmentModule = v),
+          ),
+          const Divider(color: OnDemandUI.borderPetrol, height: 14),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -2858,7 +3226,7 @@ _categoryTtlHours = savedMap;
                   ),
                 ),
               ),
-              if (trailing != null) trailing,
+              ?trailing,
             ],
           ),
           const SizedBox(height: 12),
