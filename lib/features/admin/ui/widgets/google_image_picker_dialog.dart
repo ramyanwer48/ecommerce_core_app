@@ -59,9 +59,9 @@ class _GoogleImagePickerDialogState extends State<GoogleImagePickerDialog> {
   }
 
   Future<bool> _hasInternetConnection() async {
-    for (final host in const ['google.com', 'cloudflare.com']) {
+    for (final String host in const ['google.com', 'cloudflare.com']) {
       try {
-        final result = await InternetAddress.lookup(host)
+        final List<InternetAddress> result = await InternetAddress.lookup(host)
             .timeout(const Duration(seconds: 2));
         if (result.isNotEmpty && result.first.rawAddress.isNotEmpty) {
           return true;
@@ -72,11 +72,11 @@ class _GoogleImagePickerDialogState extends State<GoogleImagePickerDialog> {
   }
 
   String _fmtCount(int value, bool isArabic) {
-    final s = value.toString();
+    final String s = value.toString();
     if (!isArabic) return s;
-    const western = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
-    const arabic = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-    var out = s;
+    const List<String> western = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+    const List<String> arabic = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
+    String out = s;
     for (int i = 0; i < 10; i++) {
       out = out.replaceAll(western[i], arabic[i]);
     }
@@ -84,7 +84,7 @@ class _GoogleImagePickerDialogState extends State<GoogleImagePickerDialog> {
   }
 
   Future<void> _fetchImages(String rawQuery, {bool isInitial = false}) async {
-    final query = rawQuery.trim();
+    final String query = rawQuery.trim();
     if (query.isEmpty) {
       if (isInitial) {
         _isLoading = false;
@@ -114,7 +114,7 @@ class _GoogleImagePickerDialogState extends State<GoogleImagePickerDialog> {
       });
     }
 
-    final online = await _hasInternetConnection();
+    final bool online = await _hasInternetConnection();
     if (!mounted) return;
     if (!online) {
       setState(() {
@@ -126,7 +126,7 @@ class _GoogleImagePickerDialogState extends State<GoogleImagePickerDialog> {
     }
 
     try {
-      final urls = await GoogleImageService.fetchImageUrls(query);
+      final List<String> urls = await GoogleImageService.fetchImageUrls(query);
       if (!mounted) return;
       setState(() {
         _imageUrls = urls;
@@ -135,7 +135,7 @@ class _GoogleImagePickerDialogState extends State<GoogleImagePickerDialog> {
       });
     } catch (e) {
       if (!mounted) return;
-      final clean =
+      final String clean =
       e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
       setState(() {
         _errorMessage = clean;
@@ -149,7 +149,7 @@ class _GoogleImagePickerDialogState extends State<GoogleImagePickerDialog> {
     FocusManager.instance.primaryFocus?.unfocus();
 
     final bool isArabic = context.isArabicRead;
-    final online = await _hasInternetConnection();
+    final bool online = await _hasInternetConnection();
     if (!mounted) return;
     if (!online) {
       setState(() {
@@ -166,28 +166,37 @@ class _GoogleImagePickerDialogState extends State<GoogleImagePickerDialog> {
       _errorMessage = null;
     });
 
+    bool succeeded = false;
+    List<String> firebaseStorageUrls = const [];
+
     try {
-      final firebaseStorageUrls =
+      firebaseStorageUrls =
       await GoogleImageService.downloadAndUploadMultipleImages(
         _selectedUrls.toList(),
         folder: widget.storageFolder,
       );
+      succeeded = true;
+    } catch (e) {
+      if (mounted) {
+        final String clean =
+        e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
+        setState(() {
+          _errorMessage = clean.isNotEmpty
+              ? clean
+              : (isArabic
+              ? 'تعذر حفظ الصور، جرّب صوراً أخرى'
+              : 'Failed to save images, try others');
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isUploading = false);
+      }
+    }
 
-      if (!mounted) return;
+    if (succeeded && mounted) {
       FocusManager.instance.primaryFocus?.unfocus();
       Navigator.pop(context, firebaseStorageUrls);
-    } catch (e) {
-      if (!mounted) return;
-      final clean =
-      e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
-      setState(() {
-        _isUploading = false;
-        _errorMessage = clean.isNotEmpty
-            ? clean
-            : (isArabic
-            ? 'تعذر حفظ الصور، جرّب صوراً أخرى'
-            : 'Failed to save images, try others');
-      });
     }
   }
 
@@ -730,8 +739,8 @@ class _GoogleImagePickerDialogState extends State<GoogleImagePickerDialog> {
                     ),
                     itemCount: visibleUrls.length,
                     itemBuilder: (context, index) {
-                      final url = visibleUrls[index];
-                      final isSelected =
+                      final String url = visibleUrls[index];
+                      final bool isSelected =
                       _selectedUrls.contains(url);
 
                       return GestureDetector(
@@ -779,7 +788,8 @@ class _GoogleImagePickerDialogState extends State<GoogleImagePickerDialog> {
                                   },
                                   errorBuilder: (_, _, _) {
                                     _markUrlFailed(url);
-                                    return const SizedBox.shrink();
+                                    return const SizedBox
+                                        .shrink();
                                   },
                                 ),
                               ),

@@ -26,6 +26,7 @@ import '../../partners/ui/supplier_screen.dart';
 import '../../partners/ui/customers_screen.dart';
 import '../../partners/ui/partners_management_screen.dart';
 import 'manage_returns_screen.dart';
+import 'widgets/internal_stock_issue_sheet.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_staging_inbox_screen.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_suppliers_screen.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_runners_screen.dart';
@@ -59,7 +60,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     bool isDialogOpen = true;
     BuildContext? dialogContext;
 
-    showGeneralDialog(
+    showGeneralDialog<void>(
       context: context,
       useRootNavigator: true,
       barrierDismissible: true,
@@ -151,34 +152,35 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   Future<void> _loadUserProfile() async {
     if (currentUser == null) return;
     try {
-      var doc = await FirebaseFirestore.instance
+      final DocumentSnapshot doc = await FirebaseFirestore.instance
           .collection('users')
           .doc(currentUser!.uid)
           .get();
-      if (doc.exists && doc.data() != null) {
+      if (doc.exists && doc.data() is Map) {
         if (!mounted) return;
+        final Map data = doc.data() as Map;
         setState(() {
-          profileImageUrl = doc.data()?['profileImage'];
+          profileImageUrl = data['profileImage']?.toString();
         });
       }
     } catch (e) {
-      debugPrint("Error loading profile: $e");
+      debugPrint('Error loading profile: $e');
     }
   }
 
   Future<void> _updateProfileImage() async {
-    final user = FirebaseAuth.instance.currentUser;
+    final User? user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
 
-    final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(
+    final ImagePicker picker = ImagePicker();
+    final XFile? pickedFile = await picker.pickImage(
       source: ImageSource.gallery,
       maxWidth: 800,
       imageQuality: 75,
     );
     if (pickedFile == null || !mounted) return;
 
-    showDialog(
+    showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (_) => const Center(
@@ -249,7 +251,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   void _showReconciliationDialog(BuildContext context) {
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -259,7 +261,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   void _showLowStockSheet(BuildContext context, List lowStockItems) {
     final bool isArabic = context.isArabicRead;
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -351,12 +353,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 child: ListView.separated(
                   shrinkWrap: true,
                   itemCount: lowStockItems.length,
-                  separatorBuilder: (ctx, index) => const Divider(),
+                  separatorBuilder: (_, _) => const Divider(),
                   itemBuilder: (ctx, index) {
-                    final item = lowStockItems[index] as Map;
-                    final name = item['name'] ??
+                    final Map item = lowStockItems[index] as Map;
+                    final Object name = item['name'] ??
                         (isArabic ? 'منتج غير معروف' : 'Unknown Product');
-                    final stock = item['stockQuantity'] ?? 0;
+                    final Object stock = item['stockQuantity'] ?? 0;
                     return ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: CircleAvatar(
@@ -608,7 +610,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   Widget _buildReturnsCard(int count, double total, BuildContext context) {
     final bool isArabic = context.isArabic;
-    bool hasReturns = count > 0;
+    final bool hasReturns = count > 0;
     return Card(
       elevation: 0,
       margin: EdgeInsets.zero,
@@ -773,16 +775,19 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                 activeProducts = 0,
                                 inactiveProducts = 0,
                                 lowStockCount = 0;
-                            final pDocs = productsSnapshot.data?.docs ?? [];
+                            final List<QueryDocumentSnapshot> pDocs =
+                                productsSnapshot.data?.docs ?? [];
                             totalProducts = pDocs.length;
-                            for (var doc in pDocs) {
-                              final data = doc.data() as Map<String, dynamic>;
-                              final bool isActive = data['isActive'] ?? true;
-                              final double price =
-                                  double.tryParse(data['price'].toString()) ??
-                                      0;
+                            for (final doc in pDocs) {
+                              final Object? raw = doc.data();
+                              if (raw is! Map) continue;
+                              final bool isActive = raw['isActive'] != false;
+                              final double price = double.tryParse(
+                                (raw['price'] ?? 0).toString(),
+                              ) ??
+                                  0;
                               final int stock = int.tryParse(
-                                data['stockQuantity'].toString(),
+                                (raw['stockQuantity'] ?? 0).toString(),
                               ) ??
                                   0;
                               if (isActive) {
@@ -865,13 +870,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                             waybill = 0,
                             shipping = 0,
                             delivered = 0;
-                        for (var doc in snapshot.data?.docs ?? []) {
-                          final data = doc.data() as Map<String, dynamic>;
+                        for (final doc in snapshot.data?.docs ?? []) {
+                          final Object? raw = doc.data();
+                          if (raw is! Map) continue;
                           final String status =
-                              data['status']?.toString().toLowerCase() ?? 'new';
+                          (raw['status'] ?? 'new').toString().toLowerCase();
                           if (status == 'new' ||
                               status == 'جديد' ||
-                              status == 'pending') {
+                              status == 'pending' ||
+                              status == 'pending transfer review') {
                             newOrders++;
                           } else if (status == 'preparing' ||
                               status == 'تجهيز' ||
@@ -945,21 +952,24 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     ),
                     const SizedBox(height: 16),
 
-                    // كارت تنبيه وإدارة المرتجعات المباشر (بديل الكارت المكرر)
+                    // كارت تنبيه وإدارة المرتجعات المباشر (5 مسارات)
                     StreamBuilder<QuerySnapshot>(
                       stream: FirebaseFirestore.instance
                           .collection('return_requests')
                           .where('status', isEqualTo: 'Pending Approval')
                           .snapshots(),
                       builder: (context, snapshot) {
-                        final rDocs = snapshot.data?.docs ?? [];
+                        final List<QueryDocumentSnapshot> rDocs =
+                            snapshot.data?.docs ?? [];
                         double totalRefund = 0.0;
-                        for (var doc in rDocs) {
-                          final data = doc.data() as Map<String, dynamic>;
-                          totalRefund += double.tryParse(
-                            (data['totalRefund'] ?? 0).toString(),
-                          ) ??
-                              0.0;
+                        for (final doc in rDocs) {
+                          final Object? raw = doc.data();
+                          if (raw is Map) {
+                            totalRefund += double.tryParse(
+                              (raw['totalRefund'] ?? 0).toString(),
+                            ) ??
+                                0.0;
+                          }
                         }
                         return _buildReturnsCard(
                           rDocs.length,
@@ -987,8 +997,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           'Store & Online Orders',
                         ),
                         subtitle: context.tr(
-                          'طلبات المخزون ودفعات التوريد',
-                          'Stock & On-Demand tabs',
+                          'اعتماد التحويلات، السيريال والتوريد',
+                          'Transfers, serials & On-Demand',
                         ),
                         icon: Icons.language_rounded,
                         color: Colors.orange.shade700,
@@ -998,8 +1008,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       _buildDirectActionCard(
                         title: context.tr('بوالص الشحن', 'Waybills'),
                         subtitle: context.tr(
-                          'إسناد وطباعة SideUp / بوسطة',
-                          'Assign & Print',
+                          'إسناد وطباعة وترحيل العهدة',
+                          'Assign, print & custody',
                         ),
                         icon: Icons.receipt_long_rounded,
                         color: Colors.deepPurple.shade600,
@@ -1016,8 +1026,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           'Shipping Carriers',
                         ),
                         subtitle: context.tr(
-                          'حسابات ومستحقات الشحن',
-                          'Courier clearing',
+                          'تسوية التحويل البنكي وRTS',
+                          'Bank settlement & RTS',
                         ),
                         icon: Icons.directions_car_rounded,
                         color: Colors.lightBlue.shade700,
@@ -1063,7 +1073,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     _buildCardsGrid([
                       _buildDirectActionCard(
                         title: context.tr('المبيعات المباشرة (POS)', 'POS Cashier'),
-                        subtitle: context.tr('كاشير المقر السريع', 'In-store cashier'),
+                        subtitle: context.tr(
+                          'خصم FIFO، سيريال وخزينة',
+                          'FIFO POS, serials & vault',
+                        ),
                         icon: Icons.storefront_rounded,
                         color: Colors.green.shade700,
                         onTap: () => Navigator.push(
@@ -1100,7 +1113,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     const SizedBox(height: 20),
 
                     // =====================================================
-                    // 3. المنتجات والمخزون والجرد
+                    // 3. المنتجات والمخزون والجرد والصرف الداخلي
                     // =====================================================
                     _buildSectionTitle(
                       context.tr(
@@ -1125,6 +1138,20 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         onTap: () => _openUnifiedProductsHub(),
                       ),
                       _buildDirectActionCard(
+                        title: context.tr(
+                          'الصرف الداخلي والهدايا',
+                          'Gifts & Internal Issue',
+                        ),
+                        subtitle: context.tr(
+                          'عينات تصوير أو هدية على جاري الشريك',
+                          'Samples or partner personal gift',
+                        ),
+                        icon: Icons.card_giftcard_rounded,
+                        color: Colors.teal.shade700,
+                        badgeText: 'FIFO',
+                        onTap: () => InternalStockIssueSheet.show(context),
+                      ),
+                      _buildDirectActionCard(
                         title: context.tr('التصنيفات والأقسام', 'Categories'),
                         subtitle: context.tr(
                           'إدارة هيكلة أقسام المتجر',
@@ -1135,10 +1162,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         onTap: () => context.push(Routes.manageCategories),
                       ),
                       _buildDirectActionCard(
-                        title: context.tr('إدارة الجرد والتوالف', 'Inventory Audit'),
+                        title: context.tr(
+                          'إدارة الجرد وتقييم FIFO',
+                          'FIFO Audit & Value',
+                        ),
                         subtitle: context.tr(
-                          'اعتمادات الجرد والفروق',
-                          'Audits & damages',
+                          'اعتمادات الجرد ومزامنة الدفعات',
+                          'Audits & FIFO sync',
                         ),
                         icon: Icons.fact_check_rounded,
                         color: Colors.grey.shade800,
@@ -1217,8 +1247,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           'On-Demand AI Inbox ✨',
                         ),
                         subtitle: context.tr(
-                          'منتجات البوت والحجر الصحي',
-                          'Bot items & review',
+                          'منتجات البوت وكشف التقاطع',
+                          'Bot items & overlap',
                         ),
                         icon: Icons.auto_awesome_motion_rounded,
                         color: Colors.indigo.shade600,
@@ -1290,24 +1320,25 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     const SizedBox(height: 20),
 
                     // =====================================================
-                    // 5. المالية والخزينة والشركاء
+                    // 5. المالية والخزائن والشركاء
                     // =====================================================
                     _buildSectionTitle(
                       context.tr(
-                        'المالية والخزينة والشركاء',
-                        'Finance, Treasury & Partners',
+                        'المالية والخزائن والشركاء',
+                        'Finance, 5 Vaults & Partners',
                       ),
                       Icons.account_balance_rounded,
                     ),
                     _buildCardsGrid([
                       _buildDirectActionCard(
-                        title: context.tr('المركز المالي والخزينة', 'Treasury'),
+                        title: context.tr('الخزائن الـ 5 والأرباح', '5 Vaults & P&L'),
                         subtitle: context.tr(
-                          'النقدية، المصروفات، والأرباح',
-                          'Cash & profit',
+                          'السيولة، العهد، التحويل و6 بنود مصاريف',
+                          '5 vaults, transfers & 6 expenses',
                         ),
                         icon: Icons.account_balance_wallet_rounded,
                         color: Colors.green.shade800,
+                        badgeText: context.tr('5 خزائن', '5 Vaults'),
                         onTap: () => Navigator.push(
                           context,
                           MaterialPageRoute(
@@ -1321,8 +1352,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           'Partners & Shares',
                         ),
                         subtitle: context.tr(
-                          'رأس المال ونسب التوزيع',
-                          'Capital & shares',
+                          'مخزون + توريد وجاري الشريك',
+                          'Capital, profits & current acct',
                         ),
                         icon: Icons.handshake_rounded,
                         color: const Color(0xFF0D1B2A),
@@ -1412,8 +1443,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 }
 
-
-// ================= [نهاية الجزء 1 من 2 — الصق الجزء 2 أسفل هذا السطر مباشرة] =================
 // ============================================================================
 // نافذة إدارة بوابات الدفع والتحصيل والـ QR
 // ============================================================================
@@ -1439,6 +1468,11 @@ class _PaymentGatewaysBottomSheetState
   TextEditingController(text: '01012345678');
   final TextEditingController etisalatPhoneController =
   TextEditingController(text: '01111111111');
+  final TextEditingController orangePayLinkController = TextEditingController();
+  final TextEditingController vodafonePayLinkController =
+  TextEditingController();
+  final TextEditingController etisalatPayLinkController =
+  TextEditingController();
   String? orangeQrUrl;
   String? vodafoneQrUrl;
   String? etisalatQrUrl;
@@ -1448,6 +1482,8 @@ class _PaymentGatewaysBottomSheetState
   TextEditingController(text: 'store@nbk');
   final TextEditingController ahlyVpaController =
   TextEditingController(text: 'store@ahly');
+  final TextEditingController nbkPayLinkController = TextEditingController();
+  final TextEditingController ahlyPayLinkController = TextEditingController();
   String? nbkQrUrl;
   String? ahlyQrUrl;
 
@@ -1462,8 +1498,13 @@ class _PaymentGatewaysBottomSheetState
     orangePhoneController.dispose();
     vodafonePhoneController.dispose();
     etisalatPhoneController.dispose();
+    orangePayLinkController.dispose();
+    vodafonePayLinkController.dispose();
+    etisalatPayLinkController.dispose();
     nbkVpaController.dispose();
     ahlyVpaController.dispose();
+    nbkPayLinkController.dispose();
+    ahlyPayLinkController.dispose();
     super.dispose();
   }
 
@@ -1480,29 +1521,42 @@ class _PaymentGatewaysBottomSheetState
 
   Future<void> _loadPaymentSettings() async {
     try {
-      final doc = await FirebaseFirestore.instance
+      final DocumentSnapshot doc = await FirebaseFirestore.instance
           .collection('settings')
           .doc('payment_methods')
           .get();
-      if (doc.exists && doc.data() != null) {
-        final data = doc.data()!;
+      if (doc.exists && doc.data() is Map) {
+        final Map data = doc.data() as Map;
+        if (!mounted) return;
         setState(() {
-          selectedWallet = data['selectedWallet'] ?? 'orange';
-          orangePhoneController.text = data['orangePhone'] ?? '01281776444';
-          vodafonePhoneController.text = data['vodafonePhone'] ?? '01012345678';
-          etisalatPhoneController.text = data['etisalatPhone'] ?? '01111111111';
-          orangeQrUrl = data['orangeQrUrl'];
-          vodafoneQrUrl = data['vodafoneQrUrl'];
-          etisalatQrUrl = data['etisalatQrUrl'];
-          selectedInstaPayBank = data['selectedInstaPayBank'] ?? 'nbk';
-          nbkVpaController.text = data['nbkVpa'] ?? 'store@nbk';
-          ahlyVpaController.text = data['ahlyVpa'] ?? 'store@ahly';
-          nbkQrUrl = data['nbkQrUrl'];
-          ahlyQrUrl = data['ahlyQrUrl'];
+          selectedWallet = (data['selectedWallet'] ?? 'orange').toString();
+          orangePhoneController.text =
+              (data['orangePhone'] ?? '01281776444').toString();
+          vodafonePhoneController.text =
+              (data['vodafonePhone'] ?? '01012345678').toString();
+          etisalatPhoneController.text =
+              (data['etisalatPhone'] ?? '01111111111').toString();
+          orangePayLinkController.text =
+              (data['orangePayLink'] ?? '').toString();
+          vodafonePayLinkController.text =
+              (data['vodafonePayLink'] ?? '').toString();
+          etisalatPayLinkController.text =
+              (data['etisalatPayLink'] ?? '').toString();
+          orangeQrUrl = data['orangeQrUrl']?.toString();
+          vodafoneQrUrl = data['vodafoneQrUrl']?.toString();
+          etisalatQrUrl = data['etisalatQrUrl']?.toString();
+          selectedInstaPayBank =
+              (data['selectedInstaPayBank'] ?? 'nbk').toString();
+          nbkVpaController.text = (data['nbkVpa'] ?? 'store@nbk').toString();
+          ahlyVpaController.text = (data['ahlyVpa'] ?? 'store@ahly').toString();
+          nbkPayLinkController.text = (data['nbkPayLink'] ?? '').toString();
+          ahlyPayLinkController.text = (data['ahlyPayLink'] ?? '').toString();
+          nbkQrUrl = data['nbkQrUrl']?.toString();
+          ahlyQrUrl = data['ahlyQrUrl']?.toString();
         });
       }
     } catch (e) {
-      debugPrint("Error loading payment settings: $e");
+      debugPrint('Error loading payment settings: $e');
     } finally {
       if (mounted) setState(() => isLoading = false);
     }
@@ -1510,11 +1564,11 @@ class _PaymentGatewaysBottomSheetState
 
   Future<void> _uploadQrImage(String type) async {
     final bool isArabic = context.isArabicRead;
-    final pickedFile = await ImagePicker()
+    final XFile? pickedFile = await ImagePicker()
         .pickImage(source: ImageSource.gallery, imageQuality: 70);
     if (pickedFile == null || !mounted) return;
 
-    showDialog(
+    showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (_) => const Center(
@@ -1527,9 +1581,13 @@ class _PaymentGatewaysBottomSheetState
           'qrs/${type}_${DateTime.now().millisecondsSinceEpoch}.jpg';
       final TaskSnapshot snap = await FirebaseStorage.instance
           .ref(fileName)
-          .putFile(File(pickedFile.path));
+          .putFile(
+        File(pickedFile.path),
+        SettableMetadata(contentType: 'image/jpeg'),
+      );
       final String downloadUrl = await snap.ref.getDownloadURL();
 
+      if (!mounted) return;
       setState(() {
         if (type == 'orange') orangeQrUrl = downloadUrl;
         if (type == 'vodafone') vodafoneQrUrl = downloadUrl;
@@ -1538,7 +1596,6 @@ class _PaymentGatewaysBottomSheetState
         if (type == 'ahly') ahlyQrUrl = downloadUrl;
       });
 
-      if (!mounted) return;
       Navigator.pop(context);
       _showInternalMessage(
         isArabic
@@ -1567,12 +1624,17 @@ class _PaymentGatewaysBottomSheetState
         'orangePhone': orangePhoneController.text.trim(),
         'vodafonePhone': vodafonePhoneController.text.trim(),
         'etisalatPhone': etisalatPhoneController.text.trim(),
+        'orangePayLink': orangePayLinkController.text.trim(),
+        'vodafonePayLink': vodafonePayLinkController.text.trim(),
+        'etisalatPayLink': etisalatPayLinkController.text.trim(),
         'orangeQrUrl': orangeQrUrl,
         'vodafoneQrUrl': vodafoneQrUrl,
         'etisalatQrUrl': etisalatQrUrl,
         'selectedInstaPayBank': selectedInstaPayBank,
         'nbkVpa': nbkVpaController.text.trim(),
         'ahlyVpa': ahlyVpaController.text.trim(),
+        'nbkPayLink': nbkPayLinkController.text.trim(),
+        'ahlyPayLink': ahlyPayLinkController.text.trim(),
         'nbkQrUrl': nbkQrUrl,
         'ahlyQrUrl': ahlyQrUrl,
         'updatedAt': FieldValue.serverTimestamp(),
@@ -1775,6 +1837,15 @@ class _PaymentGatewaysBottomSheetState
                         orangePhoneController,
                       ),
                       const SizedBox(height: 10),
+                      _buildTextField(
+                        context.tr(
+                          'رابط الدفع المباشر لأورنج كاش (اختياري)',
+                          'Orange Cash Direct Pay Link (Optional)',
+                        ),
+                        orangePayLinkController,
+                        hintText: 'https://...',
+                      ),
+                      const SizedBox(height: 10),
                       _buildQrUploadSection(
                         isArabic,
                         context.tr(
@@ -1793,6 +1864,15 @@ class _PaymentGatewaysBottomSheetState
                         vodafonePhoneController,
                       ),
                       const SizedBox(height: 10),
+                      _buildTextField(
+                        context.tr(
+                          'رابط الدفع المباشر لفودافون كاش (اختياري)',
+                          'Vodafone Cash Direct Pay Link (Optional)',
+                        ),
+                        vodafonePayLinkController,
+                        hintText: 'https://...',
+                      ),
+                      const SizedBox(height: 10),
                       _buildQrUploadSection(
                         isArabic,
                         context.tr(
@@ -1809,6 +1889,15 @@ class _PaymentGatewaysBottomSheetState
                           'Etisalat Cash Merchant Number',
                         ),
                         etisalatPhoneController,
+                      ),
+                      const SizedBox(height: 10),
+                      _buildTextField(
+                        context.tr(
+                          'رابط الدفع المباشر لاتصالات كاش (اختياري)',
+                          'Etisalat Cash Direct Pay Link (Optional)',
+                        ),
+                        etisalatPayLinkController,
+                        hintText: 'https://...',
                       ),
                       const SizedBox(height: 10),
                       _buildQrUploadSection(
@@ -1846,7 +1935,8 @@ class _PaymentGatewaysBottomSheetState
                             'nbk',
                             selectedInstaPayBank,
                                 (val) => setState(
-                                    () => selectedInstaPayBank = val),
+                                  () => selectedInstaPayBank = val,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -1859,7 +1949,8 @@ class _PaymentGatewaysBottomSheetState
                             'ahly',
                             selectedInstaPayBank,
                                 (val) => setState(
-                                    () => selectedInstaPayBank = val),
+                                  () => selectedInstaPayBank = val,
+                            ),
                           ),
                         ),
                       ],
@@ -1872,6 +1963,15 @@ class _PaymentGatewaysBottomSheetState
                           'NBK VPA Address',
                         ),
                         nbkVpaController,
+                      ),
+                      const SizedBox(height: 10),
+                      _buildTextField(
+                        context.tr(
+                          'رابط الدفع المباشر لبنك الكويت الوطني (ipn.eg)',
+                          'NBK Direct InstaPay Link (ipn.eg)',
+                        ),
+                        nbkPayLinkController,
+                        hintText: 'https://ipn.eg/...',
                       ),
                       const SizedBox(height: 10),
                       _buildQrUploadSection(
@@ -1890,6 +1990,15 @@ class _PaymentGatewaysBottomSheetState
                           'NBE VPA Address',
                         ),
                         ahlyVpaController,
+                      ),
+                      const SizedBox(height: 10),
+                      _buildTextField(
+                        context.tr(
+                          'رابط الدفع المباشر للبنك الأهلي (ipn.eg)',
+                          'NBE Direct InstaPay Link (ipn.eg)',
+                        ),
+                        ahlyPayLinkController,
+                        hintText: 'https://ipn.eg/...',
                       ),
                       const SizedBox(height: 10),
                       _buildQrUploadSection(
@@ -1984,12 +2093,17 @@ class _PaymentGatewaysBottomSheetState
     );
   }
 
-  Widget _buildTextField(String label, TextEditingController controller) {
+  Widget _buildTextField(
+      String label,
+      TextEditingController controller, {
+        String? hintText,
+      }) {
     return TextFormField(
       controller: controller,
       keyboardType: TextInputType.text,
       decoration: InputDecoration(
         labelText: label,
+        hintText: hintText,
         labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
         contentPadding:
@@ -2081,7 +2195,7 @@ class _PaymentGatewaysBottomSheetState
 }
 
 // ============================================================================
-// نافذة المطابقة والتدقيق المالي
+// نافذة المطابقة والتدقيق المالي (متوافقة مع الخزائن الـ 5 وعهد الشحن والتحويلات المعلّقة)
 // ============================================================================
 class ReconciliationBottomSheet extends StatefulWidget {
   const ReconciliationBottomSheet({super.key});
@@ -2096,6 +2210,8 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
   double totalSales = 0,
       totalReceipts = 0,
       totalCustomerBalance = 0,
+      totalCourierCustody = 0,
+      totalPendingTransfers = 0,
       expectedCash = 0,
       discrepancy = 0;
   String analysisNote = '';
@@ -2107,57 +2223,138 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
     _fetchReconciliationData();
   }
 
+  double _safeDouble(dynamic value) {
+    if (value == null) return 0.0;
+    if (value is num) return value.toDouble();
+    return double.tryParse(value.toString().trim()) ?? 0.0;
+  }
+
+  bool _isLiquidTreasuryAccount(String account) {
+    final String lower = account.toLowerCase();
+    if (lower.contains('بانتظار مراجعة')) return false;
+    return lower.contains('الخزينة') ||
+        lower.contains('درج الكاشير') ||
+        lower.contains('إنستا باي') ||
+        lower.contains('انستا باي') ||
+        lower.contains('البنك') ||
+        lower.contains('المحفظة الإلكترونية') ||
+        lower.contains('بوابة الدفع');
+  }
+
   Future<void> _fetchReconciliationData() async {
     final bool isArabic = context.isArabicRead;
     try {
-      final ordersSnap = await FirebaseFirestore.instance
-          .collection('orders')
-          .where('status', isNotEqualTo: 'Cancelled')
-          .get();
-      final ledgerSnap =
+      final QuerySnapshot ordersSnap =
+      await FirebaseFirestore.instance.collection('orders').get();
+      final QuerySnapshot ledgerSnap =
       await FirebaseFirestore.instance.collection('ledger_entries').get();
-      final customersSnap =
+      final QuerySnapshot customersSnap =
       await FirebaseFirestore.instance.collection('customers').get();
+      final QuerySnapshot couriersSnap =
+      await FirebaseFirestore.instance.collection('couriers').get();
 
-      double tSales = 0, tReceipts = 0, tBalance = 0;
+      double tSales = 0.0;
+      double tReceipts = 0.0;
+      double tBalance = 0.0;
+      double tCourierCustody = 0.0;
+      double tPendingTransfers = 0.0;
 
-      for (var doc in ordersSnap.docs) {
-        tSales += double.tryParse(
-          (doc.data()['totalPrice'] ?? doc.data()['totalAmount'] ?? 0)
-              .toString(),
-        ) ??
-            0;
-      }
-      for (var doc in ledgerSnap.docs) {
-        final data = doc.data();
-        final String type = data['type'] ?? '';
-        final double amt =
-            double.tryParse((data['amount'] ?? 0).toString()) ?? 0;
-        if (type == 'receipt' || type == 'income' || type == 'sale') {
-          tReceipts += amt;
+      for (final doc in ordersSnap.docs) {
+        final Object? raw = doc.data();
+        if (raw is! Map) continue;
+        final String status = (raw['status'] ?? '').toString().toLowerCase();
+        if (status == 'cancelled' ||
+            status == 'ملغي' ||
+            status == 'returned' ||
+            status == 'rts') {
+          continue;
+        }
+        final double orderVal = _safeDouble(
+          raw['totalPrice'] ?? raw['totalAmount'],
+        );
+        tSales += orderVal;
+
+        if (raw['transferVerified'] == false) {
+          tPendingTransfers += orderVal;
         }
       }
-      for (var doc in customersSnap.docs) {
-        tBalance +=
-            double.tryParse((doc.data()['balance'] ?? 0).toString()) ?? 0;
+
+      for (final doc in customersSnap.docs) {
+        final Object? raw = doc.data();
+        if (raw is Map) {
+          tBalance += _safeDouble(raw['balance']);
+        }
       }
 
-      final double tExpected = tSales - tBalance;
+      for (final doc in couriersSnap.docs) {
+        final Object? raw = doc.data();
+        if (raw is Map) {
+          tCourierCustody += _safeDouble(raw['custodyBalance']);
+        }
+      }
+
+      for (final doc in ledgerSnap.docs) {
+        final Object? raw = doc.data();
+        if (raw is! Map) continue;
+        if (raw['isReversal'] == true || raw['isReversed'] == true) continue;
+
+        final String type = (raw['type'] ?? '').toString().toLowerCase();
+        final String txType =
+        (raw['transactionType'] ?? '').toString().toLowerCase();
+
+        if (type == 'internal_transfer' ||
+            type == 'capital_deposit' ||
+            type == 'expense' ||
+            type == 'purchase' ||
+            type == 'courier_custody_cod') {
+          continue;
+        }
+
+        final Object? rawEntries = raw['entries'];
+        if (rawEntries is List && rawEntries.isNotEmpty) {
+          if (type == 'courier_settlement') {
+            tReceipts += _safeDouble(raw['grossCodSettled']);
+            continue;
+          }
+          if (type == 'receipt' ||
+              txType == 'pos_receipt' ||
+              type == 'income' ||
+              type == 'sales' ||
+              type == 'transfer_verified' ||
+              type == 'deposit_verified') {
+            for (final entry in rawEntries) {
+              if (entry is! Map) continue;
+              final String account = (entry['account'] ?? '').toString();
+              if (_isLiquidTreasuryAccount(account)) {
+                tReceipts += _safeDouble(entry['debit']);
+              }
+            }
+          }
+        } else {
+          // دعم السجلات القديمة بدون ازدواجية (نجمع receipt و income فقط بدون sale)
+          if (type == 'receipt' || type == 'income') {
+            tReceipts += _safeDouble(raw['amount']);
+          }
+        }
+      }
+
+      final double tExpected =
+          tSales - tBalance - tCourierCustody - tPendingTransfers;
       final double tDiscrepancy = tReceipts - tExpected;
       String tNote = '';
 
       if (tDiscrepancy.abs() <= 5) {
         tNote = isArabic
-            ? 'الحسابات مسطرة 100%. كل المبيعات إما دخلت الخزينة نقداً أو مسجلة كمديونية على العملاء.'
-            : 'Accounts match 100%. All sales either entered treasury as cash or are recorded as customer receivables.';
+            ? 'الحسابات مسطرة 100%. كل المبيعات إما دخلت الخزائن السائلة أو مسجلة كمديونية عملاء أو عهدة شركات شحن أو تحويلات قيد المراجعة.'
+            : 'Accounts match 100%. All sales are reconciled across liquid vaults, customer receivables, courier custody, and pending transfers.';
       } else if (tDiscrepancy < -5) {
         tNote = isArabic
-            ? '🚨 يوجد عجز في الخزينة!\nالمشكلة: في بضاعة طلعت واتسجلت مبيعات، لكن فلوسها لا دخلت الخزينة ولا اتسجلت مديونية على العميل.'
-            : '🚨 Treasury shortage detected!\nCause: Goods were sold, but funds neither entered treasury nor were recorded as customer credit.';
+            ? '🚨 يوجد عجز في التحصيل!\nالمشكلة: في بضاعة اتباعت، لكن فلوسها لا دخلت الخزائن ولا اتسجلت كمديونية عميل ولا عهدة شركة شحن.'
+            : '🚨 Collection shortage detected!\nCause: Sold goods are missing from treasury, customer balance, and courier custody.';
       } else {
         tNote = isArabic
-            ? '⚠️ يوجد زيادة غير مبررة في الخزينة!\nالمشكلة: في فلوس دخلت الدرج ومفيش فاتورة مبيعات تقابلها، أو العميل سدد دينه وإنت نسيت تنزله من رصيده.'
-            : '⚠️ Unexplained treasury surplus detected!\nCause: Cash entered without a matching invoice, or a customer payment was not deducted from their balance.';
+            ? '⚠️ يوجد زيادة غير مبررة في التحصيل!\nالمشكلة: في مقبوضات دخلت الخزينة بدون فاتورة مبيعات مقابلة أو عميل سدد دينه ولم يُخصم من رصيده.'
+            : '⚠️ Unexplained receipt surplus!\nCause: Cash entered without a matching invoice or a customer payment was not deducted from their balance.';
       }
 
       if (mounted) {
@@ -2165,6 +2362,8 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
           totalSales = tSales;
           totalReceipts = tReceipts;
           totalCustomerBalance = tBalance;
+          totalCourierCustody = tCourierCustody;
+          totalPendingTransfers = tPendingTransfers;
           expectedCash = tExpected;
           discrepancy = tDiscrepancy;
           analysisNote = tNote;
@@ -2192,19 +2391,22 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
-          label,
-          style: const TextStyle(
-            fontFamily: 'Cairo',
-            fontSize: 13,
-            fontWeight: FontWeight.bold,
+        Expanded(
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 12.5,
+              fontWeight: FontWeight.bold,
+            ),
           ),
         ),
+        const SizedBox(width: 8),
         Text(
-          '${isMinus ? '-' : ''}${AppLanguageHelper.formatNumbers(amount.toStringAsFixed(2), isArabic)} $currency',
+          '${isMinus && amount > 0 ? '-' : ''}${AppLanguageHelper.formatNumbers(amount.toStringAsFixed(2), isArabic)} $currency',
           style: TextStyle(
             fontFamily: 'Cairo',
-            fontSize: 15,
+            fontSize: 14.5,
             fontWeight: FontWeight.bold,
             color: color,
           ),
@@ -2221,6 +2423,9 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
     return Directionality(
       textDirection: context.appDirection,
       child: Container(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.of(context).size.height * 0.88,
+        ),
         padding: EdgeInsets.only(
           bottom: MediaQuery.of(context).viewInsets.bottom,
           left: 20,
@@ -2330,8 +2535,8 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
                                 'Perfect Match (0.00)',
                               )
                                   : (isArabic
-                                  ? 'نتيجة الفحص: ${discrepancy < 0 ? 'عجز في الخزينة' : 'زيادة في الخزينة'}'
-                                  : 'Audit Result: ${discrepancy < 0 ? 'Treasury Shortage' : 'Treasury Surplus'}'),
+                                  ? 'نتيجة الفحص: ${discrepancy < 0 ? 'عجز في التحصيل' : 'زيادة في التحصيل'}'
+                                  : 'Audit Result: ${discrepancy < 0 ? 'Collection Shortage' : 'Collection Surplus'}'),
                               style: TextStyle(
                                 fontFamily: 'Cairo',
                                 fontWeight: FontWeight.bold,
@@ -2415,7 +2620,7 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 20),
                       Text(
                         context.tr(
                           'تفاصيل المعادلة المحاسبية:',
@@ -2428,14 +2633,14 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
                           color: Colors.grey,
                         ),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       _buildReportRow(
                         isArabic,
-                        context.tr('1. إجمالي المبيعات', '1. Total Sales'),
+                        context.tr('1. إجمالي المبيعات النشطة', '1. Active Sales'),
                         totalSales,
                         Colors.blue.shade700,
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 6),
                       _buildReportRow(
                         isArabic,
                         context.tr(
@@ -2446,22 +2651,44 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
                         Colors.orange.shade700,
                         isMinus: true,
                       ),
+                      const SizedBox(height: 6),
+                      _buildReportRow(
+                        isArabic,
+                        context.tr(
+                          '3. يخصم: عهد شركات الشحن',
+                          '3. Less: Couriers Custody',
+                        ),
+                        totalCourierCustody,
+                        Colors.deepPurple.shade600,
+                        isMinus: true,
+                      ),
+                      const SizedBox(height: 6),
+                      _buildReportRow(
+                        isArabic,
+                        context.tr(
+                          '4. يخصم: تحويلات بانتظار المراجعة',
+                          '4. Less: Pending Transfers',
+                        ),
+                        totalPendingTransfers,
+                        Colors.deepOrange.shade700,
+                        isMinus: true,
+                      ),
                       const Divider(height: 20),
                       _buildReportRow(
                         isArabic,
                         context.tr(
-                          'المفروض يكون في الخزينة (=)',
-                          'Expected Treasury Cash (=)',
+                          'المفروض تحصيله بالخزائن السائلة (=)',
+                          'Expected Liquid Receipts (=)',
                         ),
                         expectedCash,
                         Colors.black87,
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                       _buildReportRow(
                         isArabic,
                         context.tr(
-                          'الموجود بالخزينة فعلياً',
-                          'Actual Treasury Cash',
+                          'المحصّل فعلياً بالخزائن السائلة',
+                          'Actual Liquid Receipts',
                         ),
                         totalReceipts,
                         Colors.green.shade700,
@@ -2567,7 +2794,7 @@ class _StaffManagementBottomSheetState
 
   void _openUserSelectionModal() {
     final bool isArabic = context.isArabicRead;
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -2634,7 +2861,8 @@ class _StaffManagementBottomSheetState
                         child: CircularProgressIndicator(color: Colors.orange),
                       );
                     }
-                    final usersDocs = snap.data?.docs ?? [];
+                    final List<QueryDocumentSnapshot> usersDocs =
+                        snap.data?.docs ?? [];
                     if (usersDocs.isEmpty) {
                       return Center(
                         child: Text(
@@ -2646,11 +2874,13 @@ class _StaffManagementBottomSheetState
                     return ListView.builder(
                       itemCount: usersDocs.length,
                       itemBuilder: (context, index) {
-                        final doc = usersDocs[index];
+                        final QueryDocumentSnapshot doc = usersDocs[index];
+                        final Object? raw = doc.data();
+                        final Map map = raw is Map ? raw : const {};
                         final String email =
-                            (doc.data() as Map)['email'] ?? doc.id;
+                        (map['email'] ?? doc.id).toString();
                         final String name =
-                            (doc.data() as Map)['name'] ?? email.split('@')[0];
+                        (map['name'] ?? email.split('@')[0]).toString();
                         return Card(
                           elevation: 0,
                           margin: const EdgeInsets.only(bottom: 12),
@@ -2727,19 +2957,21 @@ class _StaffManagementBottomSheetState
       flashMessage = null;
     });
     try {
-      final doc = await FirebaseFirestore.instance
+      final DocumentSnapshot doc = await FirebaseFirestore.instance
           .collection('staff_roles')
           .doc(email)
           .get();
-      if (doc.exists && doc.data() != null) {
-        final List<dynamic> allowed = doc.data()!['allowedScreens'] ?? [];
+      if (doc.exists && doc.data() is Map && mounted) {
+        final Map data = doc.data() as Map;
+        final List<dynamic> allowed =
+            (data['allowedScreens'] as List?) ?? const [];
         setState(() {
           selectedPermissions = allowed.map((e) => e.toString()).toList();
-          isSuperAdmin = doc.data()!['isAdmin'] ?? false;
+          isSuperAdmin = data['isAdmin'] == true;
         });
       }
     } catch (e) {
-      debugPrint("Error fetching user roles: $e");
+      debugPrint('Error fetching user roles: $e');
     }
   }
 
@@ -3081,7 +3313,7 @@ class _StaffManagementBottomSheetState
                             physics: const NeverScrollableScrollPhysics(),
                             padding: EdgeInsets.zero,
                             itemCount: _allSystemScreens.length,
-                            separatorBuilder: (_, __) =>
+                            separatorBuilder: (_, _) =>
                                 Divider(height: 1, color: Colors.grey.shade200),
                             itemBuilder: (context, index) {
                               final String screenKey =
@@ -3134,7 +3366,8 @@ class _StaffManagementBottomSheetState
                             child: Center(child: CircularProgressIndicator()),
                           );
                         }
-                        final docs = snapshot.data?.docs.toList() ?? [];
+                        final List<QueryDocumentSnapshot> docs =
+                            snapshot.data?.docs.toList() ?? [];
                         if (docs.isEmpty) {
                           return Center(
                             child: Text(
@@ -3151,14 +3384,19 @@ class _StaffManagementBottomSheetState
                         }
 
                         docs.sort((a, b) {
-                          final aData = a.data() as Map<String, dynamic>;
-                          final bData = b.data() as Map<String, dynamic>;
-                          final bool aIsAdmin = aData['isAdmin'] ?? false;
-                          final bool bIsAdmin = bData['isAdmin'] ?? false;
+                          final Object? rawA = a.data();
+                          final Object? rawB = b.data();
+                          final bool aIsAdmin =
+                              rawA is Map && rawA['isAdmin'] == true;
+                          final bool bIsAdmin =
+                              rawB is Map && rawB['isAdmin'] == true;
                           if (aIsAdmin && !bIsAdmin) return -1;
                           if (!aIsAdmin && bIsAdmin) return 1;
-                          return (aData['email'] ?? '')
-                              .compareTo(bData['email'] ?? '');
+                          final String emailA =
+                          rawA is Map ? (rawA['email'] ?? '').toString() : '';
+                          final String emailB =
+                          rawB is Map ? (rawB['email'] ?? '').toString() : '';
+                          return emailA.compareTo(emailB);
                         });
 
                         return ListView.builder(
@@ -3166,11 +3404,12 @@ class _StaffManagementBottomSheetState
                           physics: const NeverScrollableScrollPhysics(),
                           itemCount: docs.length,
                           itemBuilder: (context, index) {
-                            final doc = docs[index];
-                            final data = doc.data() as Map<String, dynamic>;
+                            final QueryDocumentSnapshot doc = docs[index];
+                            final Object? raw = doc.data();
+                            final Map data = raw is Map ? raw : const {};
                             final List<dynamic> allowedKeys =
-                                data['allowedScreens'] ?? [];
-                            final bool adminRole = data['isAdmin'] ?? false;
+                                (data['allowedScreens'] as List?) ?? const [];
+                            final bool adminRole = data['isAdmin'] == true;
                             final List<String> screenNames = allowedKeys
                                 .map((k) =>
                                 _screenLabel(k.toString(), isArabic))
@@ -3188,6 +3427,9 @@ class _StaffManagementBottomSheetState
                                 'No screens assigned',
                               );
                             }
+
+                            final String emailStr =
+                            (data['email'] ?? '').toString();
 
                             return Container(
                               margin: const EdgeInsets.only(bottom: 12),
@@ -3217,8 +3459,7 @@ class _StaffManagementBottomSheetState
                                           CrossAxisAlignment.start,
                                           children: [
                                             Text(
-                                              data['email']?.split('@')[0] ??
-                                                  '',
+                                              emailStr.split('@').first,
                                               style: const TextStyle(
                                                 fontFamily: 'Cairo',
                                                 fontWeight: FontWeight.bold,
@@ -3451,23 +3692,23 @@ class _TickerControlBottomSheetState extends State<TickerControlBottomSheet> {
 
   Future<void> _loadTickerSettings() async {
     try {
-      final doc = await FirebaseFirestore.instance
+      final DocumentSnapshot doc = await FirebaseFirestore.instance
           .collection('settings')
           .doc('ticker_settings')
           .get();
-      if (doc.exists && doc.data() != null) {
-        final data = doc.data()!;
+      if (doc.exists && doc.data() is Map && mounted) {
+        final Map data = doc.data() as Map;
         setState(() {
-          isEnabled = data['isEnabled'] ?? true;
-          showOrders = data['showOrders'] ?? true;
-          showReviews = data['showReviews'] ?? true;
-          showCoupons = data['showCoupons'] ?? true;
+          isEnabled = data['isEnabled'] != false;
+          showOrders = data['showOrders'] != false;
+          showReviews = data['showReviews'] != false;
+          showCoupons = data['showCoupons'] != false;
           _announcementController.text =
               (data['customAnnouncement'] ?? '').toString();
         });
       }
     } catch (e) {
-      debugPrint("Error loading ticker settings: $e");
+      debugPrint('Error loading ticker settings: $e');
     } finally {
       if (mounted) setState(() => isLoading = false);
     }
@@ -3919,7 +4160,7 @@ class StoreDailyPulseSection extends StatelessWidget {
     final bool isArabic = context.isArabicRead;
     final String currency = isArabic ? 'ج.م' : 'EGP';
 
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -4091,7 +4332,7 @@ class StoreDailyPulseSection extends StatelessWidget {
                         )
                       else
                         ...todayBuyersDetails.map((item) {
-                          final buyer = item as Map;
+                          final Map buyer = item as Map;
                           final bool isNew = buyer['isNewBuyer'] == true;
                           final double spent =
                               (buyer['todaySpent'] as num?)?.toDouble() ?? 0.0;
@@ -4194,7 +4435,7 @@ class StoreDailyPulseSection extends StatelessWidget {
                         )
                       else
                         ...todayRegisteredUsers.map((item) {
-                          final u = item as Map;
+                          final Map u = item as Map;
                           return ListTile(
                             contentPadding:
                             const EdgeInsets.symmetric(horizontal: 8),
@@ -4250,19 +4491,20 @@ class StoreDailyPulseSection extends StatelessWidget {
             int totalCustomers = 0, registeredToday = 0;
             final List todayRegisteredList = [];
 
-            for (var doc in usersSnap.data?.docs ?? []) {
-              final data = doc.data() as Map;
-              if ((data['role'] ?? 'customer').toString().toLowerCase() ==
+            for (final doc in usersSnap.data?.docs ?? []) {
+              final Object? raw = doc.data();
+              if (raw is! Map) continue;
+              if ((raw['role'] ?? 'customer').toString().toLowerCase() ==
                   'admin') {
                 continue;
               }
               totalCustomers++;
-              final DateTime? created = _parseDate(data['createdAt']);
+              final DateTime? created = _parseDate(raw['createdAt']);
               if (created != null && _isSameDay(created, now)) {
                 registeredToday++;
                 todayRegisteredList.add({
-                  'name': (data['name'] ?? 'مستخدم جديد').toString(),
-                  'email': (data['email'] ?? '').toString(),
+                  'name': (raw['name'] ?? 'مستخدم جديد').toString(),
+                  'email': (raw['email'] ?? '').toString(),
                 });
               }
             }
@@ -4273,18 +4515,19 @@ class StoreDailyPulseSection extends StatelessWidget {
             double todayRevenue = 0.0;
             int todayOrdersCount = 0;
 
-            for (var doc in ordersSnap.data?.docs ?? []) {
-              final data = doc.data() as Map;
+            for (final doc in ordersSnap.data?.docs ?? []) {
+              final Object? raw = doc.data();
+              if (raw is! Map) continue;
               final String status =
-              (data['status'] ?? '').toString().toLowerCase();
+              (raw['status'] ?? '').toString().toLowerCase();
               if (status == 'cancelled' || status == 'ملغي') continue;
 
-              final shipping = data['shippingAddress'] is Map
-                  ? data['shippingAddress'] as Map
+              final Map? shipping = raw['shippingAddress'] is Map
+                  ? raw['shippingAddress'] as Map
                   : null;
-              final String userId = (data['userId'] ?? '').toString().trim();
+              final String userId = (raw['userId'] ?? '').toString().trim();
               final String phone =
-              (shipping?['phone'] ?? data['phone'] ?? '').toString().trim();
+              (shipping?['phone'] ?? raw['phone'] ?? '').toString().trim();
               final String buyerKey = userId.isNotEmpty
                   ? userId
                   : (phone.isNotEmpty ? phone : doc.id);
@@ -4292,19 +4535,18 @@ class StoreDailyPulseSection extends StatelessWidget {
                   (allTimeOrderCount[buyerKey] ?? 0) + 1;
 
               final DateTime? orderDate =
-              _parseDate(data['createdAt'] ?? data['orderDate']);
+              _parseDate(raw['createdAt'] ?? raw['orderDate']);
               if (orderDate != null && orderDate.isBefore(startOfToday)) {
                 historicalBuyers.add(buyerKey);
               } else if (orderDate != null && _isSameDay(orderDate, now)) {
                 todayOrdersCount++;
                 final double amount = double.tryParse(
-                  (data['totalPrice'] ?? data['totalAmount'] ?? 0)
-                      .toString(),
+                  (raw['totalPrice'] ?? raw['totalAmount'] ?? 0).toString(),
                 ) ??
                     0.0;
                 todayRevenue += amount;
                 String name =
-                (shipping?['fullName'] ?? data['customerName'] ?? 'عميل')
+                (shipping?['fullName'] ?? raw['customerName'] ?? 'عميل')
                     .toString()
                     .trim();
                 if (name.isEmpty || name == 'عميل') name = 'عميل المتجر';
@@ -4315,7 +4557,7 @@ class StoreDailyPulseSection extends StatelessWidget {
                     'todaySpent': amount,
                   };
                 } else {
-                  final existing = todayBuyersMap[buyerKey] as Map;
+                  final Map existing = todayBuyersMap[buyerKey] as Map;
                   existing['todaySpent'] =
                       ((existing['todaySpent'] as num?)?.toDouble() ?? 0.0) +
                           amount;
@@ -4326,7 +4568,7 @@ class StoreDailyPulseSection extends StatelessWidget {
             int newBuyersToday = 0, returningBuyersToday = 0;
             final List todayBuyersDetails = [];
             todayBuyersMap.forEach((key, value) {
-              final info = value as Map;
+              final Map info = value as Map;
               final bool isNew = !historicalBuyers.contains(key);
               if (isNew) {
                 newBuyersToday++;
@@ -4566,14 +4808,14 @@ class _CashbackControlBottomSheetState
 
   Future<void> _loadLoyaltySettings() async {
     try {
-      final doc = await FirebaseFirestore.instance
+      final DocumentSnapshot doc = await FirebaseFirestore.instance
           .collection('settings')
           .doc('loyalty_settings')
           .get();
-      if (doc.exists && doc.data() != null) {
-        final data = doc.data()!;
+      if (doc.exists && doc.data() is Map && mounted) {
+        final Map data = doc.data() as Map;
         setState(() {
-          isCashbackEnabled = data['isCashbackEnabled'] ?? true;
+          isCashbackEnabled = data['isCashbackEnabled'] != false;
           _percentageController.text =
               (data['cashbackPercentage'] ?? 3).toString();
           _maxCashbackController.text =
@@ -4930,7 +5172,7 @@ class _CashbackControlBottomSheetState
 }
 
 // ============================================================================
-// الهيدر الديناميكي الاحترافي (بدون ترس الإعدادات المكرر)
+// الهيدر الديناميكي الاحترافي
 // ============================================================================
 class AdminDynamicHeader extends StatefulWidget {
   final String? profileImageUrl;
@@ -4969,12 +5211,13 @@ class _AdminDynamicHeaderState extends State<AdminDynamicHeader> {
 
   Future<void> _loadHeaderImage() async {
     try {
-      final doc = await FirebaseFirestore.instance
+      final DocumentSnapshot doc = await FirebaseFirestore.instance
           .collection('settings')
           .doc('dashboard_branding')
           .get();
-      if (!mounted) return;
-      final url = doc.data()?['headerImageUrl'] as String?;
+      if (!mounted || !doc.exists || doc.data() is! Map) return;
+      final Map data = doc.data() as Map;
+      final String? url = data['headerImageUrl']?.toString();
       if (url != null && url.isNotEmpty) setState(() => _headerImageUrl = url);
     } catch (e) {
       debugPrint('Error loading header image: $e');
@@ -4983,7 +5226,7 @@ class _AdminDynamicHeaderState extends State<AdminDynamicHeader> {
 
   Future<void> _updateHeaderImage() async {
     if (_isUploadingHeader) return;
-    final pickedFile = await ImagePicker().pickImage(
+    final XFile? pickedFile = await ImagePicker().pickImage(
       source: ImageSource.gallery,
       maxWidth: 1200,
       imageQuality: 75,
@@ -4992,7 +5235,7 @@ class _AdminDynamicHeaderState extends State<AdminDynamicHeader> {
 
     final File selectedFile = File(pickedFile.path);
     setState(() => _isUploadingHeader = true);
-    showDialog(
+    showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (_) => const Center(
@@ -5061,7 +5304,7 @@ class _AdminDynamicHeaderState extends State<AdminDynamicHeader> {
           fit: BoxFit.cover,
           alignment: Alignment.topCenter,
         ),
-        errorBuilder: (_, __, ___) => Image.asset(
+        errorBuilder: (_, _, _) => Image.asset(
           _defaultHeaderAsset,
           fit: BoxFit.cover,
           alignment: Alignment.topCenter,
@@ -5258,20 +5501,21 @@ class _AdminDynamicHeaderState extends State<AdminDynamicHeader> {
                                 builder: (context, snapshot) {
                                   int lowStockCount = 0;
                                   final List lowStockList = [];
-                                  for (var doc in snapshot.data?.docs ?? []) {
-                                    final data =
-                                    doc.data() as Map<String, dynamic>;
+                                  for (final doc in snapshot.data?.docs ?? []) {
+                                    final Object? raw = doc.data();
+                                    if (raw is! Map) continue;
                                     final double price = double.tryParse(
-                                      data['price'].toString(),
+                                      (raw['price'] ?? 0).toString(),
                                     ) ??
                                         0;
                                     final int stock = int.tryParse(
-                                      data['stockQuantity'].toString(),
+                                      (raw['stockQuantity'] ?? 0)
+                                          .toString(),
                                     ) ??
                                         0;
                                     if (stock <= (price >= 1500 ? 2 : 5)) {
                                       lowStockCount++;
-                                      lowStockList.add(data);
+                                      lowStockList.add(raw);
                                     }
                                   }
 

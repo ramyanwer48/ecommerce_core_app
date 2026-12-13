@@ -79,25 +79,56 @@ class CheckoutCubit extends Cubit<CheckoutState> {
 
   void initCheckout(double cartTotal) {
     subTotal = _roundMoney(cartTotal);
+    appliedCoupon = null;
     _safeEmit(CheckoutInitial());
   }
 
-  Future<void> applyCoupon(String code) async {
+  /// إعادة التحقق الحي من السعر والتوفر لحظة تأكيد الطلب
+  Future<LiveCartValidationResult> validateCartLivePricesAndStock({
+    required List<JsonMap> cartItems,
+    bool isArabic = true,
+  }) {
+    return _repo.validateCartLivePricesAndStock(
+      cartItems: cartItems,
+      isArabic: isArabic,
+    );
+  }
+
+  Future<void> applyCoupon(
+      String code, {
+        bool hasBundleOrOfferItems = false,
+        bool blockCouponWithOffers = false,
+      }) async {
     _safeEmit(CheckoutCouponLoading());
     try {
-      final coupon = await _repo.validateCoupon(code.trim());
+      final CouponModel? coupon = await _repo.validateCoupon(
+        code.trim(),
+        hasBundleOrOfferItems: hasBundleOrOfferItems,
+        blockCouponWithOffers: blockCouponWithOffers,
+      );
       if (coupon != null) {
         appliedCoupon = coupon;
         final double discountAmount =
         _roundMoney((subTotal * coupon.discountPercentage) / 100.0);
-        final double finalTotal =
-        _roundMoney((subTotal - discountAmount).clamp(0.0, double.infinity));
+        final double finalTotal = _roundMoney(
+          (subTotal - discountAmount).clamp(0.0, double.infinity).toDouble(),
+        );
         _safeEmit(CheckoutCouponApplied(coupon, discountAmount, finalTotal));
       } else {
+        appliedCoupon = null;
         _safeEmit(CheckoutCouponError('الكوبون غير صحيح أو منتهي الصلاحية ❌'));
       }
     } catch (e) {
-      _safeEmit(CheckoutCouponError('حدث خطأ أثناء الاتصال بالخادم'));
+      appliedCoupon = null;
+      final String cleanMessage =
+      e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
+      _safeEmit(
+        CheckoutCouponError(
+          cleanMessage.isNotEmpty
+              ? cleanMessage
+              : 'حدث خطأ أثناء الاتصال بالخادم',
+        ),
+      );
     }
   }
 
@@ -166,10 +197,24 @@ class CheckoutCubit extends Cubit<CheckoutState> {
     double earnedCashback = 0.0,
     double usedCashback = 0.0,
     double? itemsSubtotal,
+    double? explicitDiscountAmount,
     bool hasOnDemandCompanion = false,
     bool combineWithOnDemandShipment = true,
     double extraSplitShippingFee = 0.0,
     String idempotencyKey = '',
+    double shippingFeeCharged = 0.0,
+    double actualShippingCost = 0.0,
+    double depositAmount = 0.0,
+    String depositPaymentMethod = '',
+    String depositReference = '',
+    String transferReceiptUrl = '',
+    bool transferVerified = false,
+    double paymentCommission = 0.0,
+    String sourceTrack = '',
+    String couponCode = '',
+    bool isOfferBundleOrder = false,
+    CheckoutStringList serialNumbers = const [],
+    bool enforceLivePriceCheck = false,
   }) async {
     if (_isPlacingOrder) return;
     _isPlacingOrder = true;
@@ -178,23 +223,38 @@ class CheckoutCubit extends Cubit<CheckoutState> {
     try {
       final double effectiveSubtotal = _roundMoney(itemsSubtotal ?? subTotal);
       final double cleanSelling = _roundMoney(totalSellingAmount);
-      final double discountAmount = _roundMoney(
-        (effectiveSubtotal - cleanSelling).clamp(0.0, double.infinity),
+      final double cleanShipping = _roundMoney(
+        shippingFeeCharged < 0 ? 0.0 : shippingFeeCharged,
       );
+      final double derivedDiscount = _roundMoney(
+        (effectiveSubtotal + cleanShipping - cleanSelling)
+            .clamp(0.0, double.infinity)
+            .toDouble(),
+      );
+      final double finalDiscountAmount = explicitDiscountAmount != null
+          ? _roundMoney(
+        explicitDiscountAmount
+            .clamp(0.0, effectiveSubtotal)
+            .toDouble(),
+      )
+          : derivedDiscount;
+
       final String finalStatus = (orderType == 'pos') ? 'Delivered' : 'Pending';
       final String effectiveKey = idempotencyKey.trim().isNotEmpty
           ? idempotencyKey.trim()
           : 'ord_${userId}_${DateTime.now().millisecondsSinceEpoch}';
 
+      final List<JsonMap> normalizedItems = cartItems
+          .map((item) => JsonMap.from(item as Map))
+          .toList();
+
       final String createdOrderId = await _repo.placeOrderWithFIFO(
         userId: userId,
-        cartItems: cartItems
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList(),
+        cartItems: normalizedItems,
         subtotal: effectiveSubtotal,
-        discountAmount: discountAmount,
+        discountAmount: finalDiscountAmount,
         totalSellingAmount: cleanSelling,
-        shippingAddress: Map<String, dynamic>.from(shippingAddress),
+        shippingAddress: JsonMap.from(shippingAddress),
         paymentMethod: paymentMethod,
         orderType: orderType,
         status: finalStatus,
@@ -204,12 +264,31 @@ class CheckoutCubit extends Cubit<CheckoutState> {
         combineWithOnDemandShipment: combineWithOnDemandShipment,
         extraSplitShippingFee: _roundMoney(extraSplitShippingFee),
         idempotencyKey: effectiveKey,
+        shippingFeeCharged: cleanShipping,
+        actualShippingCost: _roundMoney(actualShippingCost),
+        depositAmount: _roundMoney(depositAmount),
+        depositPaymentMethod: depositPaymentMethod,
+        depositReference: depositReference,
+        transferReceiptUrl: transferReceiptUrl,
+        transferVerified: transferVerified,
+        paymentCommission: _roundMoney(paymentCommission),
+        sourceTrack: sourceTrack,
+        couponCode: couponCode.trim().isNotEmpty
+            ? couponCode.trim()
+            : (appliedCoupon?.code ?? ''),
+        isOfferBundleOrder: isOfferBundleOrder,
+        serialNumbers: serialNumbers,
+        enforceLivePriceCheck: enforceLivePriceCheck,
       );
 
       _safeEmit(CheckoutOrderSuccess(createdOrderId));
     } catch (e) {
+      final String cleanMessage =
+      e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
       _safeEmit(
-        CheckoutOrderError(e.toString().replaceAll('Exception: ', '')),
+        CheckoutOrderError(
+          cleanMessage.isNotEmpty ? cleanMessage : e.toString(),
+        ),
       );
     } finally {
       _isPlacingOrder = false;

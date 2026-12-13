@@ -114,11 +114,11 @@ class _UnifiedProductsHubScreenState extends State<UnifiedProductsHubScreen>
                     .collection('products')
                     .snapshots(),
                 builder: (context, stockSnap) {
-                  final stockCount = stockSnap.data?.docs.length ?? 0;
+                  final int stockCount = stockSnap.data?.docs.length ?? 0;
 
                   return BlocBuilder<OnDemandCubit, OnDemandState>(
                     builder: (context, odState) {
-                      final odCount = odState.products
+                      final int odCount = odState.products
                           .where((p) => !p.isArchived)
                           .length;
 

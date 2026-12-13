@@ -2,144 +2,214 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/models/erp_models.dart';
 import 'partners_profit_state.dart';
 
+typedef PartnerAmountMap = Map<String, double>;
+
 class PartnersProfitCubit extends Cubit<PartnersProfitState> {
   PartnersProfitCubit() : super(PartnersProfitInitial());
 
-  // الدالة الرئيسية لحساب الأرباح بناءً على فترة الفلتر
+  void _safeEmit(PartnersProfitState nextState) {
+    if (!isClosed) emit(nextState);
+  }
+
+  double _roundMoney(double value) {
+    if (!value.isFinite) return 0.0;
+    return (value * 100).round() / 100.0;
+  }
+
+  /// الدالة الرئيسية لحساب أرباح الشركاء (مخزون + توريد حسب الإعدادات + خصم جاري وهدايا كل شريك)
   void calculateProfitsForPeriod({
     required DateTime startDate,
     required DateTime endDate,
     required double totalSales,
     required double totalExpenses,
-    required List<PartnerModel> partners, // سيتم تمريرهم من الـ Repo مستقبلاً
-    required List<LedgerEntryModel> capitalLedgers, // حركات الخزينة/رأس المال للشركاء
+    required List<PartnerModel> partners,
+    required List<LedgerEntryModel> capitalLedgers,
+    double? stockNetProfitOverride,
+    double onDemandRawProfit = 0.0,
+    bool shareOnDemandProfitsWithPartners = true,
+    double onDemandPartnerProfitSharePercent = 100.0,
+    PartnerAmountMap partnerPersonalGifts = const {},
+    PartnerAmountMap partnerCashDrawings = const {},
   }) {
-    emit(PartnersProfitLoading());
+    _safeEmit(PartnersProfitLoading());
     try {
-      // 1. حساب صافي الربح التشغيلي (المبيعات - المصروفات)
-      double netProfit = totalSales - totalExpenses;
-      if (netProfit < 0) netProfit = 0; // معالجة الخسارة لاحقاً إن وجدت
+      final double safeStockNet = _roundMoney(
+        stockNetProfitOverride ?? (totalSales - totalExpenses),
+      );
+      final double safeSharePercent =
+      onDemandPartnerProfitSharePercent.clamp(0.0, 100.0).toDouble();
+      final double includedOnDemandProfit = shareOnDemandProfitsWithPartners
+          ? _roundMoney(onDemandRawProfit * (safeSharePercent / 100.0))
+          : 0.0;
 
-      double totalManagementProfit = 0;
-      double totalOperationProfit = 0;
-      double totalWeightedCapital = 0;
+      // صافي الربح القابل للتوزيع (لا يوزع أرباحاً في حالة الخسارة الصافية)
+      final double rawCombinedProfit =
+      _roundMoney(safeStockNet + includedOnDemandProfit);
+      final double distributableProfit =
+      rawCombinedProfit > 0 ? rawCombinedProfit : 0.0;
 
-      List<PartnerCalculationResult> tempResults = [];
+      double totalManagementProfit = 0.0;
+      double totalOperationProfit = 0.0;
+      double totalWeightedCapital = 0.0;
 
-      // 2. المرور على الشركاء لحساب نسب (الإدارة والتشغيل) و (وزن رأس المال)
-      for (var partner in partners) {
-        // حساب أرباح المجهود الثابتة
-        double mngProfit = netProfit * (partner.managementRatio / 100);
-        double opProfit = netProfit * (partner.operationRatio / 100);
+      final List<PartnerCalculationResult> tempResults = [];
 
-        totalManagementProfit += mngProfit;
-        totalOperationProfit += opProfit;
+      // 1. حساب أرباح الإدارة والتشغيل ووزن رأس المال بالأيام لكل شريك
+      for (final partner in partners) {
+        final double mngProfit = _roundMoney(
+          distributableProfit * (partner.managementRatio / 100.0),
+        );
+        final double opProfit = _roundMoney(
+          distributableProfit * (partner.operationRatio / 100.0),
+        );
 
-        // حساب وزن رأس المال في هذه الفترة الزمنية
-        double partnerWeightedCapital = _calculateWeightedCapital(
-            partnerId: partner.id,
-            start: startDate,
-            end: endDate,
-            ledgers: capitalLedgers
+        totalManagementProfit = _roundMoney(totalManagementProfit + mngProfit);
+        totalOperationProfit = _roundMoney(totalOperationProfit + opProfit);
+
+        final double partnerWeightedCapital = _calculateWeightedCapital(
+          partnerId: partner.id,
+          start: startDate,
+          end: endDate,
+          ledgers: capitalLedgers,
         );
 
         totalWeightedCapital += partnerWeightedCapital;
 
-        // حفظ مبدئي في القائمة
-        tempResults.add(PartnerCalculationResult(
-          partner: partner,
-          managementProfit: mngProfit,
-          operationProfit: opProfit,
-          capitalProfit: 0, // سيتم حسابه في الخطوة القادمة
-          totalProfit: 0,
-          timeWeightedCapital: partnerWeightedCapital,
-        ));
+        tempResults.add(
+          PartnerCalculationResult(
+            partner: partner,
+            managementProfit: mngProfit,
+            operationProfit: opProfit,
+            capitalProfit: 0.0,
+            totalProfit: 0.0,
+            timeWeightedCapital: partnerWeightedCapital,
+          ),
+        );
       }
 
-      // 3. الربح المتبقي لتوزيعه على رؤوس الأموال
-      double remainingProfitForCapital = netProfit - totalManagementProfit - totalOperationProfit;
+      // 2. الربح المتبقي للتوزيع على رؤوس الأموال
+      final double remainingProfitForCapital = _roundMoney(
+        (distributableProfit - totalManagementProfit - totalOperationProfit)
+            .clamp(0.0, double.infinity)
+            .toDouble(),
+      );
 
-      // 4. توزيع ربح رأس المال بناءً على الأوزان (Weight)
-      List<PartnerCalculationResult> finalResults = [];
+      // 3. توزيع ربح رأس المال + خصم الهدايا الشخصية ومسحوبات جاري كل شريك على حدة
+      final List<PartnerCalculationResult> finalResults = [];
 
-      for (var res in tempResults) {
-        double capitalProfitRatio = totalWeightedCapital > 0
+      for (final res in tempResults) {
+        final double capitalProfitRatio = totalWeightedCapital > 0
             ? (res.timeWeightedCapital / totalWeightedCapital)
-            : 0;
+            : 0.0;
 
-        double capProfit = remainingProfitForCapital * capitalProfitRatio;
-        double total = res.managementProfit + res.operationProfit + capProfit;
+        final double capProfit =
+        _roundMoney(remainingProfitForCapital * capitalProfitRatio);
+        final double grossPartnerProfit = _roundMoney(
+          res.managementProfit + res.operationProfit + capProfit,
+        );
 
-        finalResults.add(PartnerCalculationResult(
-          partner: res.partner,
-          managementProfit: res.managementProfit,
-          operationProfit: res.operationProfit,
-          capitalProfit: capProfit,
-          totalProfit: total,
-          timeWeightedCapital: res.timeWeightedCapital,
-        ));
+        final double personalGifts = _roundMoney(
+          (partnerPersonalGifts[res.partner.id] ?? 0.0)
+              .clamp(0.0, double.infinity)
+              .toDouble(),
+        );
+        final double cashDrawings = _roundMoney(
+          (partnerCashDrawings[res.partner.id] ?? 0.0)
+              .clamp(0.0, double.infinity)
+              .toDouble(),
+        );
+        final double netPayable = _roundMoney(
+          grossPartnerProfit - personalGifts - cashDrawings,
+        );
+
+        finalResults.add(
+          PartnerCalculationResult(
+            partner: res.partner,
+            managementProfit: res.managementProfit,
+            operationProfit: res.operationProfit,
+            capitalProfit: capProfit,
+            totalProfit: grossPartnerProfit,
+            timeWeightedCapital: res.timeWeightedCapital,
+            personalGiftsDeduction: personalGifts,
+            cashDrawingsDeduction: cashDrawings,
+            netPayableProfit: netPayable,
+          ),
+        );
       }
 
-      emit(PartnersProfitLoaded(
-        calculatedResults: finalResults,
-        totalSales: totalSales,
-        totalExpenses: totalExpenses,
-        netOperatingProfit: netProfit,
-        startDate: startDate,
-        endDate: endDate,
-      ));
+      _safeEmit(
+        PartnersProfitLoaded(
+          calculatedResults: finalResults,
+          totalSales: _roundMoney(totalSales),
+          totalExpenses: _roundMoney(totalExpenses),
+          netOperatingProfit: rawCombinedProfit,
+          stockNetProfit: safeStockNet,
+          onDemandRawProfit: _roundMoney(onDemandRawProfit),
+          includedOnDemandProfit: includedOnDemandProfit,
+          isOnDemandShared: shareOnDemandProfitsWithPartners,
+          onDemandSharePercent: safeSharePercent,
+          startDate: startDate,
+          endDate: endDate,
+        ),
+      );
     } catch (e) {
-      emit(PartnersProfitError(message: e.toString()));
+      _safeEmit(PartnersProfitError(message: e.toString()));
     }
   }
 
-  // --- دالة مساعدة لحساب "الوزن النسبي" لرأس مال شريك في فترة معينة ---
+  /// حساب الوزن النسبي لرأس مال الشريك بالأيام (يشمل الإيداع ورسملة الأرباح وسحب رأس المال)
   double _calculateWeightedCapital({
     required String partnerId,
     required DateTime start,
     required DateTime end,
     required List<LedgerEntryModel> ledgers,
   }) {
-    // فلترة حركات الإيداع والسحب الخاصة بهذا الشريك فقط والتي تمت قبل أو خلال الفترة
-    var partnerLedgers = ledgers.where((l) =>
-    l.accountId == partnerId &&
-        (l.transactionType == 'capital_deposit' || l.transactionType == 'capital_withdrawal') &&
-        !l.timestamp.isAfter(end)
-    ).toList();
+    final DateTime startDay = DateTime(start.year, start.month, start.day);
+    final DateTime endDay =
+    DateTime(end.year, end.month, end.day, 23, 59, 59, 999);
+
+    final List<LedgerEntryModel> partnerLedgers = ledgers.where((ledger) {
+      return ledger.accountId == partnerId &&
+          (ledger.transactionType == 'capital_deposit' ||
+              ledger.transactionType == 'profit_capitalization' ||
+              ledger.transactionType == 'capital_withdrawal') &&
+          !ledger.timestamp.isAfter(endDay);
+    }).toList();
 
     double totalWeight = 0.0;
-    int totalDaysInFilter = end.difference(start).inDays + 1; // +1 لاحتساب اليوم نفسه
+    final int totalDaysInFilter =
+        DateTime(end.year, end.month, end.day).difference(startDay).inDays + 1;
 
-    for (var ledger in partnerLedgers) {
-      int activeDays = 0;
+    for (final ledger in partnerLedgers) {
+      final DateTime txDay = DateTime(
+        ledger.timestamp.year,
+        ledger.timestamp.month,
+        ledger.timestamp.day,
+      );
 
-      if (ledger.timestamp.isBefore(start)) {
-        // الفلوس موجودة من قبل بداية الفلتر، إذن عملت طوال أيام الفلتر
-        activeDays = totalDaysInFilter;
-      } else {
-        // الفلوس دخلت أو سُحبت خلال فترة الفلتر، نحسب الأيام من تاريخ حركتها لنهاية الفلتر
-        activeDays = end.difference(ledger.timestamp).inDays + 1;
-      }
+      final int activeDays = txDay.isBefore(startDay)
+          ? totalDaysInFilter
+          : (DateTime(end.year, end.month, end.day).difference(txDay).inDays +
+          1);
 
-      // الدائن (إيداع/زيادة رأس مال) يزيد الوزن، والمدين (سحب) يقلل الوزن
-      double amount = ledger.credit - ledger.debit;
+      final double amount = ledger.credit - ledger.debit;
       totalWeight += (amount * activeDays);
     }
 
     return totalWeight > 0 ? totalWeight : 0.0;
   }
 
-  // إضافة رأس مال جديد لشريك معين وتحديث سجله (Capital History)
   void addCapitalToPartner({
     required String partnerId,
     required double additionalAmount,
-  }) async {
-    emit(PartnersProfitLoading());
+  }) {
+    _safeEmit(PartnersProfitLoading());
     try {
-      // تنفيذ عملية التحديث في Firestore لاحقاً
-      emit(PartnersProfitActionSuccess(message: 'تم إضافة رأس المال بنجاح'));
+      _safeEmit(
+        PartnersProfitActionSuccess(message: 'تم إضافة رأس المال بنجاح'),
+      );
     } catch (e) {
-      emit(PartnersProfitError(message: e.toString()));
+      _safeEmit(PartnersProfitError(message: e.toString()));
     }
   }
 }

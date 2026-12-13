@@ -271,12 +271,234 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
     );
   }
 
+  void _showDescriptionSheet({
+    required String productName,
+    required String description,
+    String? docId,
+    bool isGeneratedDraft = false,
+  }) {
+    final bool isArabic = context.isArabicRead;
+    final TextEditingController descController =
+    TextEditingController(text: description);
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Directionality(
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+        child: Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+          child: Container(
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(25)),
+            ),
+            padding: const EdgeInsets.fromLTRB(22, 14, 22, 24),
+            child: SingleChildScrollView(
+              physics: const BouncingScrollPhysics(),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade300,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Icon(
+                        isGeneratedDraft
+                            ? Icons.auto_awesome
+                            : Icons.description_rounded,
+                        color: isGeneratedDraft ? Colors.purple : appSecondaryColor,
+                        size: 22,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          isGeneratedDraft
+                              ? (isArabic
+                              ? 'اعتماد وصف AI: $productName'
+                              : 'Approve AI Description: $productName')
+                              : (isArabic
+                              ? 'وصف المنتج: $productName'
+                              : 'Product Description: $productName'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                            color: appPrimaryColor,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          color: Colors.grey,
+                          size: 26,
+                        ),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  if (isGeneratedDraft && docId != null)
+                    TextField(
+                      controller: descController,
+                      maxLines: 5,
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 13.5,
+                        height: 1.55,
+                        fontWeight: FontWeight.w600,
+                        color: appPrimaryColor,
+                      ),
+                      decoration: InputDecoration(
+                        filled: true,
+                        fillColor: const Color(0xFFF5F7FA),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide(color: Colors.grey.shade300),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide(
+                            color: appSecondaryColor,
+                            width: 1.5,
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF5F7FA),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: Colors.grey.shade200),
+                      ),
+                      child: Text(
+                        description.isNotEmpty
+                            ? description
+                            : (isArabic
+                            ? 'لا يوجد وصف مسجل لهذا المنتج بعد.'
+                            : 'No description recorded for this product yet.'),
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 13.5,
+                          height: 1.6,
+                          fontWeight: FontWeight.w600,
+                          color: description.isNotEmpty
+                              ? appPrimaryColor
+                              : Colors.grey.shade600,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 18),
+                  if (isGeneratedDraft && docId != null)
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: appSecondaryColor,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        elevation: 0,
+                      ),
+                      onPressed: () async {
+                        final String finalText = descController.text.trim();
+                        if (finalText.isEmpty) {
+                          _showErrorCenterDialog(
+                            isArabic
+                                ? 'لا يمكن اعتماد وصف فارغ.'
+                                : 'Cannot approve an empty description.',
+                          );
+                          return;
+                        }
+                        Navigator.pop(ctx);
+                        _showLoadingDialog(
+                          isArabic
+                              ? 'جاري اعتماد الوصف...'
+                              : 'Saving description...',
+                        );
+                        try {
+                          await _firestore
+                              .collection('products')
+                              .doc(docId)
+                              .update({'description': finalText});
+                          if (!mounted) return;
+                          Navigator.of(context, rootNavigator: true).pop();
+                          _showSuccessCenterDialog(
+                            isArabic
+                                ? 'تم الوصف بنجاح'
+                                : 'Description saved successfully',
+                          );
+                        } catch (e) {
+                          if (!mounted) return;
+                          Navigator.of(context, rootNavigator: true).pop();
+                          _showErrorCenterDialog(
+                            isArabic
+                                ? 'تعذر حفظ الوصف: $e'
+                                : 'Failed to save description: $e',
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.check_circle_rounded, size: 18),
+                      label: Text(
+                        isArabic ? 'اعتماد الوصف' : 'Approve Description',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                        ),
+                      ),
+                    )
+                  else
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: appPrimaryColor,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        elevation: 0,
+                      ),
+                      onPressed: () => Navigator.pop(ctx),
+                      child: Text(
+                        isArabic ? 'إغلاق' : 'Close',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _generateAIDescription(String docId, String productName) async {
     final bool isArabic = context.isArabicRead;
     _showLoadingDialog(
-      isArabic
-          ? 'جاري توليد الوصف الذكي ✨...'
-          : 'Generating AI description ✨...',
+      isArabic ? 'جاري توليد الوصف...' : 'Generating description...',
     );
 
     try {
@@ -296,19 +518,18 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
       final String generatedDescription = result.data is Map
           ? (result.data['description'] ?? result.data['result'] ?? '')
           .toString()
-          : result.data.toString();
+          .trim()
+          : result.data.toString().trim();
+
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
 
       if (generatedDescription.isNotEmpty) {
-        await _firestore.collection('products').doc(docId).update({
-          'description': generatedDescription.trim(),
-        });
-
-        if (!mounted) return;
-        Navigator.of(context, rootNavigator: true).pop();
-        _showSuccessCenterDialog(
-          isArabic
-              ? 'تم توليد الوصف الذكي للمنتج وإضافته لقاعدة البيانات بنجاح'
-              : 'AI description generated and saved to database successfully',
+        _showDescriptionSheet(
+          productName: productName,
+          description: generatedDescription,
+          docId: docId,
+          isGeneratedDraft: true,
         );
       } else {
         throw Exception(
@@ -2132,7 +2353,6 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
                             ),
 
                             const SizedBox(height: 8),
-                            // شارة صافي الربح الحقيقي بعد التغليف والعمولات
                             ProductIntelligenceHelpers.buildTrueNetProfitChip(
                               context: context,
                               config: _config,
@@ -2140,7 +2360,6 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
                               baseCost: costSnap.effectiveCost,
                             ),
 
-                            // كاشف التقاطع مع كتالوج التوريد بقرار الأدمن
                             if (matchedOnDemand != null)
                               ProductIntelligenceHelpers.buildOverlapBanner(
                                 context: context,
@@ -2225,12 +2444,77 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
                               ),
                             ),
 
+                            const SizedBox(height: 6),
+                            InkWell(
+                              onTap: () => _showDescriptionSheet(
+                                productName: displayName,
+                                description: description,
+                              ),
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 5,
+                                  horizontal: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: description.isNotEmpty
+                                      ? Colors.purple.withValues(alpha: 0.06)
+                                      : Colors.grey.shade100,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: description.isNotEmpty
+                                        ? Colors.purple.withValues(alpha: 0.28)
+                                        : Colors.grey.shade300,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.description_outlined,
+                                      size: 14,
+                                      color: description.isNotEmpty
+                                          ? Colors.purple.shade700
+                                          : Colors.grey.shade600,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        description.isNotEmpty
+                                            ? (isArabic
+                                            ? 'الوصف: $description'
+                                            : 'Description: $description')
+                                            : context.tr(
+                                          'الوصف: غير مضاف بعد (اضغط للمعاينة)',
+                                          'Description: Not set (tap to view)',
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontFamily: 'Cairo',
+                                          fontSize: 11.2,
+                                          fontWeight: FontWeight.w600,
+                                          color: description.isNotEmpty
+                                              ? Colors.purple.shade800
+                                              : Colors.grey.shade600,
+                                        ),
+                                      ),
+                                    ),
+                                    Icon(
+                                      Icons.open_in_new_rounded,
+                                      size: 13,
+                                      color: Colors.grey.shade600,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+
                             const Padding(
                               padding: EdgeInsets.symmetric(vertical: 10),
                               child: Divider(height: 1),
                             ),
 
-                            // الصف الأول: كمية | تعديل | ضمان
                             Row(
                               children: [
                                 Expanded(
@@ -2275,7 +2559,6 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
                               ],
                             ),
                             const SizedBox(height: 6),
-                            // الصف الثاني: فحص أسعار السوق | وصف AI
                             Row(
                               children: [
                                 Expanded(

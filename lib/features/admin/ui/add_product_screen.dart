@@ -64,10 +64,9 @@ class _AddProductScreenState extends State<AddProductScreen> {
   void initState() {
     super.initState();
     if (widget.productData != null) {
-      final data = widget.productData!;
+      final Map<String, dynamic> data = widget.productData!;
       _nameController.text = (data['name'] ?? '').toString();
 
-      // تطبيق تنسيق السعر الذكي
       final double price =
           double.tryParse((data['price'] ?? 0).toString()) ?? 0.0;
       _priceController.text = _formatPrice(price);
@@ -77,7 +76,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
       _variationsController.text =
           (data['variations'] as List<dynamic>?)?.join(', ') ?? '';
 
-      _inStock = data['isActive'] ?? data['inStock'] ?? true;
+      _inStock = (data['isActive'] ?? data['inStock']) != false;
       _selectedMainCategory = data['category']?.toString();
       _selectedSubCategory = data['subCategory']?.toString();
 
@@ -121,11 +120,10 @@ class _AddProductScreenState extends State<AddProductScreen> {
     super.dispose();
   }
 
-  // 🌟 رسالة النجاح في منتصف الشاشة بهوية التطبيق
   void _showSuccessCenterDialog(String message) {
     if (!mounted) return;
     final bool isArabic = context.isArabicRead;
-    showDialog(
+    showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => Directionality(
@@ -207,11 +205,10 @@ class _AddProductScreenState extends State<AddProductScreen> {
     );
   }
 
-  // 🌟 رسالة الخطأ في منتصف الشاشة
   void _showErrorCenterDialog(String message) {
     if (!mounted) return;
     final bool isArabic = context.isArabicRead;
-    showDialog(
+    showDialog<void>(
       context: context,
       barrierDismissible: true,
       builder: (ctx) => Directionality(
@@ -329,7 +326,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
       return;
     }
 
-    final selectedImageUrls = await showDialog<StringList>(
+    final StringList? selectedImageUrls = await showDialog<StringList>(
       context: context,
       barrierDismissible: false,
       builder: (context) => GoogleImagePickerDialog(productName: productName),
@@ -341,11 +338,16 @@ class _AddProductScreenState extends State<AddProductScreen> {
       setState(() => _isDownloadingGoogleImage = true);
 
       try {
-        final documentDirectory = await getTemporaryDirectory();
+        final Directory documentDirectory = await getTemporaryDirectory();
 
         for (int i = 0; i < selectedImageUrls.length; i++) {
-          final response = await http.get(Uri.parse(selectedImageUrls[i]));
-          final file = File(
+          final http.Response response = await http
+              .get(Uri.parse(selectedImageUrls[i]))
+              .timeout(const Duration(seconds: 15));
+          if (response.statusCode != 200 || response.bodyBytes.isEmpty) {
+            continue;
+          }
+          final File file = File(
             '${documentDirectory.path}/google_img_${DateTime.now().millisecondsSinceEpoch}_$i.jpg',
           );
           await file.writeAsBytes(response.bodyBytes);
@@ -361,23 +363,22 @@ class _AddProductScreenState extends State<AddProductScreen> {
             }
           });
         }
+      } catch (_) {
         if (mounted) {
-          setState(() => _isDownloadingGoogleImage = false);
-        }
-      } catch (e) {
-        if (mounted) {
-          setState(() => _isDownloadingGoogleImage = false);
           _showErrorCenterDialog(
             isArabic
                 ? 'حدث خطأ أثناء معالجة الصور'
                 : 'An error occurred while processing images',
           );
         }
+      } finally {
+        if (mounted) {
+          setState(() => _isDownloadingGoogleImage = false);
+        }
       }
     }
   }
 
-  // التحديث المباشر للمنتج (في وضع التعديل)
   Future<void> _updateProductDirectly() async {
     final bool isArabic = context.isArabicRead;
     if (!_formKey.currentState!.validate()) {
@@ -403,13 +404,15 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
     try {
       String? finalMainImageUrl = _existingMainImageUrl;
-      final List<String> finalExtraUrls = List.from(_existingExtraImageUrls);
+      final List<String> finalExtraUrls = List<String>.from(
+        _existingExtraImageUrls,
+      );
       final List<StringFuture> uploadTasks = [];
 
       if (_selectedImage != null) {
         uploadTasks.add(_uploadImage(_selectedImage!, 'main'));
       }
-      for (final file in _extraImages) {
+      for (final File file in _extraImages) {
         uploadTasks.add(_uploadImage(file, 'extra'));
       }
 
@@ -437,7 +440,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
 
       await FirebaseFirestore.instance
           .collection('products')
-          .doc(widget.productData!['id'])
+          .doc(widget.productData!['id'].toString())
           .update({
         'name': _nameController.text.trim(),
         'price': double.tryParse(_priceController.text.trim()) ?? 0,
@@ -459,7 +462,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
               : 'Product updated successfully',
         );
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         _showErrorCenterDialog(
           isArabic ? 'حدث خطأ أثناء التحديث' : 'An error occurred while updating',
@@ -471,7 +474,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
   }
 
   Future<String> _uploadImage(File file, String suffix) async {
-    final ref = FirebaseStorage.instance.ref().child(
+    final Reference ref = FirebaseStorage.instance.ref().child(
       'products_images/${DateTime.now().millisecondsSinceEpoch}_${file.path.split('/').last}_$suffix.jpg',
     );
     await ref.putFile(file);
@@ -482,11 +485,11 @@ class _AddProductScreenState extends State<AddProductScreen> {
       String title,
       List<String> items,
       String? selectedItem,
-      Function(String) onSelect,
+      ValueChanged<String> onSelect,
       ) {
     final bool isArabic = context.isArabicRead;
     FocusManager.instance.primaryFocus?.unfocus();
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
@@ -546,8 +549,8 @@ class _AddProductScreenState extends State<AddProductScreen> {
                   shrinkWrap: true,
                   itemCount: items.length,
                   itemBuilder: (context, index) {
-                    final item = items[index];
-                    final isSelected = item == selectedItem;
+                    final String item = items[index];
+                    final bool isSelected = item == selectedItem;
                     return ListTile(
                       onTap: () {
                         HapticFeedback.selectionClick();
@@ -613,7 +616,7 @@ class _AddProductScreenState extends State<AddProductScreen> {
         const SizedBox(height: 8),
         FormField<String>(
           initialValue: value,
-          validator: (val) =>
+          validator: (_) =>
           value == null ? context.trRead('مطلوب', 'Required') : null,
           builder: (FormFieldState<String> state) {
             return Column(
@@ -1216,7 +1219,8 @@ class _AddProductScreenState extends State<AddProductScreen> {
                                 );
                               }
 
-                              final docs = snapshot.data!.docs;
+                              final List<QueryDocumentSnapshot> docs =
+                                  snapshot.data!.docs;
                               final List<String> mainCategories =
                               docs.map((doc) => doc.id).toList();
 
@@ -1245,13 +1249,17 @@ class _AddProductScreenState extends State<AddProductScreen> {
                                           setState(() {
                                             _selectedMainCategory = val;
                                             _selectedSubCategory = null;
-                                            final docData = docs
+                                            final Object? rawData = docs
                                                 .firstWhere((d) => d.id == val)
-                                                .data() as Map<String, dynamic>;
+                                                .data();
+                                            final Map docData = rawData is Map
+                                                ? rawData
+                                                : const {};
                                             _currentSubCategories =
                                             List<String>.from(
-                                              docData['subCategories'] ??
-                                                  ['General'],
+                                              (docData['subCategories']
+                                              as List?) ??
+                                                  const ['General'],
                                             );
                                           });
                                         },

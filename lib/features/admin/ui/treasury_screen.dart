@@ -1,7 +1,72 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import '../../../core/localization/locale_cubit.dart';
+
+typedef TreasuryJsonMap = Map<String, dynamic>;
+typedef TreasuryDocList = List<QueryDocumentSnapshot>;
+
+class _TreasuryAccountMeta {
+  final String key;
+  final String labelAr;
+  final String labelEn;
+  final String ledgerAccountName;
+  final IconData icon;
+  final Color color;
+  final bool isLiquidCash;
+
+  const _TreasuryAccountMeta({
+    required this.key,
+    required this.labelAr,
+    required this.labelEn,
+    required this.ledgerAccountName,
+    required this.icon,
+    required this.color,
+    required this.isLiquidCash,
+  });
+}
+
+class _ExpenseCategoryMeta {
+  final String key;
+  final String labelAr;
+  final String labelEn;
+  final IconData icon;
+  final Color color;
+
+  const _ExpenseCategoryMeta({
+    required this.key,
+    required this.labelAr,
+    required this.labelEn,
+    required this.icon,
+    required this.color,
+  });
+}
+
+class _TreasuryMovementRow {
+  final String id;
+  final String note;
+  final String partner;
+  final String treasuryKey;
+  final String type;
+  final double amount;
+  final bool isIncome;
+  final bool isInternalTransfer;
+  final DateTime date;
+
+  const _TreasuryMovementRow({
+    required this.id,
+    required this.note,
+    required this.partner,
+    required this.treasuryKey,
+    required this.type,
+    required this.amount,
+    required this.isIncome,
+    required this.isInternalTransfer,
+    required this.date,
+  });
+}
 
 class TreasuryScreen extends StatefulWidget {
   const TreasuryScreen({super.key});
@@ -10,13 +75,113 @@ class TreasuryScreen extends StatefulWidget {
   State<TreasuryScreen> createState() => _TreasuryScreenState();
 }
 
-class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProviderStateMixin {
+class _TreasuryScreenState extends State<TreasuryScreen>
+    with SingleTickerProviderStateMixin {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final FirebaseAuth _auth = FirebaseAuth.instance;
   final Color primaryNavy = const Color(0xFF0D1B2A);
   final Color brandOrange = Colors.orange.shade600;
+  final Color successGreen = const Color(0xFF10B981);
+
+  static final TextInputFormatter _decimalFormatter =
+  FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'));
+
+  static const List<_TreasuryAccountMeta> _treasuryAccounts = [
+    _TreasuryAccountMeta(
+      key: 'cash_drawer',
+      labelAr: 'كاش الدرج',
+      labelEn: 'Cash Drawer',
+      ledgerAccountName: 'الخزينة (كاش)',
+      icon: Icons.payments_rounded,
+      color: Color(0xFF10B981),
+      isLiquidCash: true,
+    ),
+    _TreasuryAccountMeta(
+      key: 'bank_instapay',
+      labelAr: 'بنك / إنستا باي',
+      labelEn: 'Bank / InstaPay',
+      ledgerAccountName: 'حساب إنستا باي / البنك',
+      icon: Icons.account_balance_rounded,
+      color: Color(0xFF1D4ED8),
+      isLiquidCash: true,
+    ),
+    _TreasuryAccountMeta(
+      key: 'e_wallet',
+      labelAr: 'المحفظة الإلكترونية',
+      labelEn: 'E-Wallet',
+      ledgerAccountName: 'المحفظة الإلكترونية',
+      icon: Icons.account_balance_wallet_rounded,
+      color: Color(0xFFD97706),
+      isLiquidCash: true,
+    ),
+    _TreasuryAccountMeta(
+      key: 'courier_custody',
+      labelAr: 'عهد شركات الشحن',
+      labelEn: 'Couriers Custody',
+      ledgerAccountName: 'عهد شركات الشحن',
+      icon: Icons.local_shipping_rounded,
+      color: Color(0xFF7C3AED),
+      isLiquidCash: false,
+    ),
+    _TreasuryAccountMeta(
+      key: 'runner_custody',
+      labelAr: 'عهد المناديب',
+      labelEn: 'Runners Custody',
+      ledgerAccountName: 'عهد المناديب',
+      icon: Icons.delivery_dining_rounded,
+      color: Color(0xFF0891B2),
+      isLiquidCash: false,
+    ),
+  ];
+
+  static const List<_ExpenseCategoryMeta> _expenseCategories = [
+    _ExpenseCategoryMeta(
+      key: 'marketing_ads',
+      labelAr: 'إعلانات وتسويق ممول',
+      labelEn: 'Paid Ads & Marketing',
+      icon: Icons.campaign_rounded,
+      color: Color(0xFF2563EB),
+    ),
+    _ExpenseCategoryMeta(
+      key: 'packaging_supplies',
+      labelAr: 'تغليف ومطبوعات',
+      labelEn: 'Packaging & Printing',
+      icon: Icons.inventory_2_outlined,
+      color: Color(0xFFD97706),
+    ),
+    _ExpenseCategoryMeta(
+      key: 'shipping_rts',
+      labelAr: 'شحن ومرتجعات RTS',
+      labelEn: 'Shipping & RTS',
+      icon: Icons.local_shipping_outlined,
+      color: Color(0xFFDC2626),
+    ),
+    _ExpenseCategoryMeta(
+      key: 'payment_fees',
+      labelAr: 'عمولات دفع وتحصيل',
+      labelEn: 'Payment & COD Fees',
+      icon: Icons.percent_rounded,
+      color: Color(0xFF7C3AED),
+    ),
+    _ExpenseCategoryMeta(
+      key: 'marketing_gifts',
+      labelAr: 'هدايا عملاء وعينات',
+      labelEn: 'Client Gifts & Samples',
+      icon: Icons.card_giftcard_rounded,
+      color: Color(0xFF0D9488),
+    ),
+    _ExpenseCategoryMeta(
+      key: 'admin_operations',
+      labelAr: 'تشغيل وإدارة ومرافق',
+      labelEn: 'Admin & Operations',
+      icon: Icons.business_center_outlined,
+      color: Color(0xFF475569),
+    ),
+  ];
 
   late TabController _tabController;
   DateTimeRange? _selectedDateRange;
+  String _selectedTreasuryFilter = 'all';
 
   @override
   void initState() {
@@ -30,6 +195,16 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
     super.dispose();
   }
 
+  void _disposeControllersSafely(List<TextEditingController> controllers) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final controller in controllers) {
+        try {
+          controller.dispose();
+        } catch (_) {}
+      }
+    });
+  }
+
   void _handleBackNavigation(BuildContext context) {
     if (Navigator.canPop(context)) {
       Navigator.pop(context);
@@ -41,7 +216,116 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
   double _parseSafeDouble(dynamic val) {
     if (val == null) return 0.0;
     if (val is num) return val.toDouble();
-    return double.tryParse(val.toString()) ?? 0.0;
+    return double.tryParse(val.toString().trim()) ?? 0.0;
+  }
+
+  double _roundMoney(double value) {
+    if (!value.isFinite) return 0.0;
+    return (value * 100).round() / 100.0;
+  }
+
+  _TreasuryAccountMeta _getTreasuryMeta(String key) {
+    return _treasuryAccounts.firstWhere(
+          (acc) => acc.key == key,
+      orElse: () => _treasuryAccounts.first,
+    );
+  }
+
+  _ExpenseCategoryMeta _getExpenseCategoryMeta(String key) {
+    return _expenseCategories.firstWhere(
+          (cat) => cat.key == key,
+      orElse: () => _expenseCategories.last,
+    );
+  }
+
+  /// تصنيف اسم الحساب في القيد المزدوج إلى إحدى الخزائن الـ 5 (إن كان حساب خزينة/عهدة)
+  String? _classifyTreasuryAccountName(String accountName) {
+    final String lower = accountName.trim().toLowerCase();
+    if (lower.isEmpty) return null;
+
+    if (lower.contains('بانتظار مراجعة')) return null;
+
+    if (lower.contains('عهدة شركة الشحن') ||
+        lower.contains('عهد شركات الشحن') ||
+        lower.contains('courier_custody')) {
+      return 'courier_custody';
+    }
+    if (lower.contains('عهدة المندوب') ||
+        lower.contains('عهد المناديب') ||
+        lower.contains('runner_custody')) {
+      return 'runner_custody';
+    }
+    if (lower.contains('إنستا باي') ||
+        lower.contains('انستا باي') ||
+        lower.contains('instapay') ||
+        lower.contains('البنك') ||
+        lower.contains('بنك') ||
+        lower.contains('بوابة الدفع') ||
+        lower.contains('paymob')) {
+      return 'bank_instapay';
+    }
+    if (lower.contains('المحفظة الإلكترونية') ||
+        lower.contains('محفظة إلكترونية') ||
+        lower.contains('e_wallet') ||
+        lower.contains('wallet')) {
+      return 'e_wallet';
+    }
+    if (lower.contains('الخزينة') ||
+        lower.contains('درج الكاشير') ||
+        lower.contains('كاش الدرج') ||
+        lower.contains('cash_drawer')) {
+      return 'cash_drawer';
+    }
+    return null;
+  }
+
+  /// استنتاج مفتاح بند المصروف من الحقول أو نص الحساب
+  String _resolveExpenseCategoryKey(TreasuryJsonMap data, [String account = '']) {
+    final String explicit =
+    (data['expenseCategory'] ?? '').toString().trim().toLowerCase();
+    for (final cat in _expenseCategories) {
+      if (cat.key == explicit) return cat.key;
+    }
+
+    final String text =
+    '${data['category'] ?? ''} ${data['note'] ?? ''} ${data['description'] ?? ''} $account'
+        .toLowerCase();
+    if (text.contains('إعلان') ||
+        text.contains('اعلان') ||
+        text.contains('فيسبوك') ||
+        text.contains('ممول') ||
+        text.contains('ads')) {
+      return 'marketing_ads';
+    }
+    if (text.contains('تغليف') ||
+        text.contains('فلاير') ||
+        text.contains('استيكر') ||
+        text.contains('ستيكر') ||
+        text.contains('مطبوع') ||
+        text.contains('packaging')) {
+      return 'packaging_supplies';
+    }
+    if (text.contains('شحن') ||
+        text.contains('نولون') ||
+        text.contains('rts') ||
+        text.contains('فرق وزن') ||
+        text.contains('مرتجعات شحن')) {
+      return 'shipping_rts';
+    }
+    if (text.contains('عمول') ||
+        text.contains('تحصيل') ||
+        text.contains('cod') ||
+        text.contains('بوابة دفع') ||
+        text.contains('commission')) {
+      return 'payment_fees';
+    }
+    if (text.contains('هدي') ||
+        text.contains('هدايا') ||
+        text.contains('عين') ||
+        text.contains('gift')) {
+      return 'marketing_gifts';
+    }
+    return 'admin_operations';
   }
 
   void _showCustomSnackBar(String message, {bool isError = false}) {
@@ -51,12 +335,19 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
       SnackBar(
         content: Row(
           children: [
-            Icon(isError ? Icons.error_outline : Icons.check_circle_outline, color: Colors.white),
+            Icon(
+              isError ? Icons.error_outline : Icons.check_circle_outline,
+              color: Colors.white,
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
                 message,
-                style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14),
+                style: const TextStyle(
+                  fontFamily: 'Cairo',
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13.5,
+                ),
               ),
             ),
           ],
@@ -80,7 +371,11 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
       lastDate: DateTime.now(),
       builder: (context, child) => Theme(
         data: ThemeData.light().copyWith(
-          colorScheme: ColorScheme.light(primary: brandOrange, onPrimary: Colors.white, onSurface: primaryNavy),
+          colorScheme: ColorScheme.light(
+            primary: brandOrange,
+            onPrimary: Colors.white,
+            onSurface: primaryNavy,
+          ),
         ),
         child: Directionality(
           textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
@@ -95,29 +390,113 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
 
   bool _isWithinDateRange(Timestamp? timestamp) {
     if (_selectedDateRange == null || timestamp == null) return true;
-    DateTime dt = timestamp.toDate();
-    DateTime justDt = DateTime(dt.year, dt.month, dt.day);
-    DateTime start = DateTime(_selectedDateRange!.start.year, _selectedDateRange!.start.month, _selectedDateRange!.start.day);
-    DateTime end = DateTime(_selectedDateRange!.end.year, _selectedDateRange!.end.month, _selectedDateRange!.end.day);
+    final DateTime dt = timestamp.toDate();
+    final DateTime justDt = DateTime(dt.year, dt.month, dt.day);
+    final DateTime start = DateTime(
+      _selectedDateRange!.start.year,
+      _selectedDateRange!.start.month,
+      _selectedDateRange!.start.day,
+    );
+    final DateTime end = DateTime(
+      _selectedDateRange!.end.year,
+      _selectedDateRange!.end.month,
+      _selectedDateRange!.end.day,
+    );
     return !(justDt.isBefore(start) || justDt.isAfter(end));
   }
 
-  void _showAddExpenseSheet() {
+  /// نافذة التحويل الداخلي بين الخزائن الـ 5 (Modal — قيد مزدوج متوازن بلا تأثير على الأرباح)
+  void _showInternalTransferSheet() {
     final bool isArabic = context.isArabicRead;
-    TextEditingController amountCtrl = TextEditingController();
-    TextEditingController noteCtrl = TextEditingController();
+    final TextEditingController amountCtrl = TextEditingController();
+    final TextEditingController noteCtrl = TextEditingController();
+    String fromKey = 'cash_drawer';
+    String toKey = 'bank_instapay';
     bool isSaving = false;
 
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => StatefulBuilder(
-        builder: (sheetContext, setSheetState) {
+        builder: (sheetCtx, setSheetState) {
+          Widget buildAccountSelector({
+            required String title,
+            required String selectedKey,
+            required ValueChanged<String> onSelected,
+          }) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12.5,
+                    color: primaryNavy,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: _treasuryAccounts.map((acc) {
+                    final bool active = acc.key == selectedKey;
+                    return InkWell(
+                      onTap: isSaving ? null : () => onSelected(acc.key),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: active
+                              ? acc.color.withValues(alpha: 0.14)
+                              : const Color(0xFFF5F7FA),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: active ? acc.color : Colors.grey.shade300,
+                            width: active ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(acc.icon, size: 15, color: acc.color),
+                            const SizedBox(width: 5),
+                            Text(
+                              isArabic ? acc.labelAr : acc.labelEn,
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.bold,
+                                color: active ? acc.color : primaryNavy,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            );
+          }
+
           return Directionality(
             textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
             child: Container(
-              padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom, left: 20, right: 20, top: 20),
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.88,
+              ),
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+                left: 20,
+                right: 20,
+                top: 16,
+              ),
               decoration: const BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -127,6 +506,17 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade300,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -134,65 +524,127 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
                           children: [
                             Container(
                               padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(color: Colors.red.shade50, shape: BoxShape.circle),
-                              child: const Icon(Icons.money_off_rounded, color: Colors.red, size: 20),
+                              decoration: BoxDecoration(
+                                color: primaryNavy.withValues(alpha: 0.08),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                Icons.swap_horiz_rounded,
+                                color: brandOrange,
+                                size: 22,
+                              ),
                             ),
-                            const SizedBox(width: 12),
+                            const SizedBox(width: 10),
                             Text(
-                              isArabic ? 'تسجيل مصروف جديد' : 'Record New Expense',
-                              style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: primaryNavy, fontSize: 16),
+                              isArabic
+                                  ? 'تحويل داخلي بين الخزائن'
+                                  : 'Internal Treasury Transfer',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontWeight: FontWeight.bold,
+                                color: primaryNavy,
+                                fontSize: 16,
+                              ),
                             ),
                           ],
                         ),
-                        IconButton(icon: const Icon(Icons.close, color: Colors.grey), onPressed: () => Navigator.pop(ctx)),
+                        IconButton(
+                          icon: const Icon(Icons.close, color: Colors.grey),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
                       ],
                     ),
                     const Divider(),
-                    const SizedBox(height: 10),
-
+                    const SizedBox(height: 6),
+                    buildAccountSelector(
+                      title: isArabic ? 'من خزينة / عهدة:' : 'From Account:',
+                      selectedKey: fromKey,
+                      onSelected: (k) => setSheetState(() => fromKey = k),
+                    ),
+                    const SizedBox(height: 14),
+                    buildAccountSelector(
+                      title: isArabic ? 'إلى خزينة / عهدة:' : 'To Account:',
+                      selectedKey: toKey,
+                      onSelected: (k) => setSheetState(() => toKey = k),
+                    ),
+                    const SizedBox(height: 14),
                     TextField(
                       controller: amountCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.red),
+                      keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: [_decimalFormatter],
                       textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: primaryNavy,
+                      ),
                       decoration: InputDecoration(
-                        labelText: isArabic ? 'المبلغ (ج.م)' : 'Amount (EGP)',
-                        labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
-                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Colors.red, width: 2)),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                        prefixIcon: const Icon(Icons.attach_money),
+                        labelText: isArabic
+                            ? 'المبلغ المحوّل (ج.م)'
+                            : 'Transfer Amount (EGP)',
+                        labelStyle: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 13,
+                        ),
+                        prefixIcon: const Icon(Icons.payments_outlined),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(color: brandOrange, width: 2),
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                     TextField(
                       controller: noteCtrl,
-                      style: const TextStyle(fontFamily: 'Cairo'),
+                      style: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
                       decoration: InputDecoration(
-                        labelText: isArabic ? 'بند المصروف والبيان' : 'Expense Category & Note',
-                        hintText: isArabic ? 'مثال: كهرباء، بوفيه، رواتب...' : 'e.g., Electricity, Utilities, Salaries...',
-                        labelStyle: const TextStyle(fontFamily: 'Cairo', fontSize: 13),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Colors.red, width: 2)),
-                        prefixIcon: const Icon(Icons.notes),
+                        labelText: isArabic
+                            ? 'بيان التحويل / المرجع (اختياري)'
+                            : 'Transfer Note / Reference (Optional)',
+                        labelStyle: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 12.5,
+                        ),
+                        prefixIcon: const Icon(Icons.notes_rounded),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 24),
-
-                    ElevatedButton(
+                    const SizedBox(height: 18),
+                    ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.red.shade600,
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        backgroundColor: primaryNavy,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 15),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
                       ),
                       onPressed: isSaving
                           ? null
                           : () async {
-                        double amount = double.tryParse(amountCtrl.text) ?? 0.0;
-                        String note = noteCtrl.text.trim();
-
-                        if (amount <= 0 || note.isEmpty) {
+                        final double amount = _roundMoney(
+                          _parseSafeDouble(amountCtrl.text),
+                        );
+                        if (amount <= 0) {
                           _showCustomSnackBar(
-                            isArabic ? 'يرجى إدخال المبلغ والبيان' : 'Please enter amount and note',
+                            isArabic
+                                ? 'أدخل مبلغ التحويل بشكل صحيح'
+                                : 'Enter a valid transfer amount',
+                            isError: true,
+                          );
+                          return;
+                        }
+                        if (fromKey == toKey) {
+                          _showCustomSnackBar(
+                            isArabic
+                                ? 'لا يمكن التحويل لنفس الخزينة، اختر خزينة مختلفة'
+                                : 'Source and target accounts must differ',
                             isError: true,
                           );
                           return;
@@ -200,20 +652,456 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
 
                         setSheetState(() => isSaving = true);
                         try {
-                          WriteBatch batch = _firestore.batch();
-                          DocumentReference ledgerRef = _firestore.collection('ledger_entries').doc();
-                          DocumentReference expenseRef = _firestore.collection('expenses').doc(ledgerRef.id);
+                          final _TreasuryAccountMeta fromMeta =
+                          _getTreasuryMeta(fromKey);
+                          final _TreasuryAccountMeta toMeta =
+                          _getTreasuryMeta(toKey);
+                          final Timestamp nowTs = Timestamp.now();
+                          final String userNote = noteCtrl.text.trim();
+                          final String desc =
+                              'تحويل داخلي من ${fromMeta.labelAr} إلى ${toMeta.labelAr}${userNote.isNotEmpty ? ' ($userNote)' : ''}';
 
-                          Map<String, dynamic> expenseData = {
+                          final DocumentReference ledgerRef =
+                          _firestore.collection('ledger_entries').doc();
+                          await ledgerRef.set({
+                            'id': ledgerRef.id,
+                            'date': nowTs,
+                            'timestamp': nowTs,
+                            'type': 'internal_transfer',
+                            'transactionType': 'treasury_transfer',
+                            'sourceTrack': 'shared_treasury',
+                            'fromTreasury': fromKey,
+                            'toTreasury': toKey,
+                            'treasuryAccount': toKey,
+                            'amount': amount,
+                            'totalDebit': amount,
+                            'totalCredit': amount,
+                            'note': desc,
+                            'description': desc,
+                            'partnerName':
+                            '${fromMeta.labelAr} ← ${toMeta.labelAr}',
+                            'performedBy':
+                            _auth.currentUser?.email ?? 'admin',
+                            'entries': [
+                              {
+                                'account': toMeta.ledgerAccountName,
+                                'debit': amount,
+                                'credit': 0.0,
+                              },
+                              {
+                                'account': fromMeta.ledgerAccountName,
+                                'debit': 0.0,
+                                'credit': amount,
+                              },
+                            ],
+                          });
+
+                          if (ctx.mounted) {
+                            Navigator.pop(ctx);
+                            _showCustomSnackBar(
+                              isArabic
+                                  ? 'تم تنفيذ التحويل الداخلي وتحديث الخزائن بنجاح ✅'
+                                  : 'Internal transfer completed ✅',
+                            );
+                          }
+                        } catch (e) {
+                          if (sheetCtx.mounted) {
+                            setSheetState(() => isSaving = false);
+                          }
+                          _showCustomSnackBar(
+                            isArabic
+                                ? 'حدث خطأ أثناء التحويل'
+                                : 'Transfer failed',
+                            isError: true,
+                          );
+                        }
+                      },
+                      icon: isSaving
+                          ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                          : Icon(Icons.swap_horiz_rounded, color: brandOrange),
+                      label: Text(
+                        isArabic
+                            ? 'تأكيد التحويل الداخلي'
+                            : 'Confirm Internal Transfer',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    ).whenComplete(() => _disposeControllersSafely([amountCtrl, noteCtrl]));
+  }
+
+  /// نافذة تسجيل مصروف جديد بالبنود الـ 6 القياسية واختيار الخزينة المستقطَع منها
+  void _showAddExpenseSheet() {
+    final bool isArabic = context.isArabicRead;
+    final TextEditingController amountCtrl = TextEditingController();
+    final TextEditingController noteCtrl = TextEditingController();
+    String selectedCategoryKey = 'admin_operations';
+    String selectedTreasuryKey = 'cash_drawer';
+    bool isSaving = false;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          final List<_TreasuryAccountMeta> liquidAccounts = _treasuryAccounts
+              .where((acc) => acc.isLiquidCash)
+              .toList();
+
+          return Directionality(
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+            child: Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.90,
+              ),
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+                left: 20,
+                right: 20,
+                top: 16,
+              ),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade300,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: Colors.red.shade50,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.money_off_rounded,
+                                color: Colors.red,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              isArabic
+                                  ? 'تسجيل مصروف تشغيلي (6 بنود)'
+                                  : 'Record Expense (6 Categories)',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontWeight: FontWeight.bold,
+                                color: primaryNavy,
+                                fontSize: 15.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close, color: Colors.grey),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ],
+                    ),
+                    const Divider(),
+                    const SizedBox(height: 8),
+
+                    // اختيار بند المصروف من البنود الـ 6
+                    Text(
+                      isArabic ? 'بند المصروف القياسي:' : 'Expense Category:',
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12.5,
+                        color: primaryNavy,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: _expenseCategories.map((cat) {
+                        final bool active = cat.key == selectedCategoryKey;
+                        return InkWell(
+                          onTap: isSaving
+                              ? null
+                              : () => setSheetState(
+                                () => selectedCategoryKey = cat.key,
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: active
+                                  ? cat.color.withValues(alpha: 0.14)
+                                  : const Color(0xFFF5F7FA),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color:
+                                active ? cat.color : Colors.grey.shade300,
+                                width: active ? 1.5 : 1,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(cat.icon, size: 15, color: cat.color),
+                                const SizedBox(width: 5),
+                                Text(
+                                  isArabic ? cat.labelAr : cat.labelEn,
+                                  style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: active ? cat.color : primaryNavy,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // اختيار الخزينة التي يُصرف منها المصروف
+                    Text(
+                      isArabic ? 'الخزينة المصروف منها:' : 'Paid From Treasury:',
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12.5,
+                        color: primaryNavy,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: liquidAccounts.map((acc) {
+                        final bool active = acc.key == selectedTreasuryKey;
+                        return Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            child: InkWell(
+                              onTap: isSaving
+                                  ? null
+                                  : () => setSheetState(
+                                    () => selectedTreasuryKey = acc.key,
+                              ),
+                              borderRadius: BorderRadius.circular(10),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 8,
+                                  horizontal: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: active
+                                      ? primaryNavy
+                                      : const Color(0xFFF5F7FA),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: active
+                                        ? brandOrange
+                                        : Colors.grey.shade300,
+                                  ),
+                                ),
+                                child: Column(
+                                  children: [
+                                    Icon(
+                                      acc.icon,
+                                      size: 16,
+                                      color: active ? brandOrange : acc.color,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      isArabic ? acc.labelAr : acc.labelEn,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: active
+                                            ? Colors.white
+                                            : primaryNavy,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 14),
+
+                    TextField(
+                      controller: amountCtrl,
+                      keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: [_decimalFormatter],
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.red,
+                      ),
+                      textAlign: TextAlign.center,
+                      decoration: InputDecoration(
+                        labelText: isArabic ? 'المبلغ (ج.م)' : 'Amount (EGP)',
+                        labelStyle: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 13,
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide:
+                          const BorderSide(color: Colors.red, width: 2),
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        prefixIcon: const Icon(Icons.attach_money),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: noteCtrl,
+                      style: const TextStyle(fontFamily: 'Cairo'),
+                      decoration: InputDecoration(
+                        labelText: isArabic
+                            ? 'تفاصيل المصروف والبيان *'
+                            : 'Expense Details & Note *',
+                        hintText: isArabic
+                            ? 'مثال: حملة فيسبوك، بابل رول، كهرباء...'
+                            : 'e.g., Facebook Ads, Bubble wrap, Electricity...',
+                        labelStyle: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 13,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide:
+                          const BorderSide(color: Colors.red, width: 2),
+                        ),
+                        prefixIcon: const Icon(Icons.notes),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.red.shade600,
+                        padding: const EdgeInsets.symmetric(vertical: 15),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: isSaving
+                          ? null
+                          : () async {
+                        final double amount = _roundMoney(
+                          _parseSafeDouble(amountCtrl.text),
+                        );
+                        final String note = noteCtrl.text.trim();
+
+                        if (amount <= 0 || note.isEmpty) {
+                          _showCustomSnackBar(
+                            isArabic
+                                ? 'يرجى إدخال المبلغ والبيان'
+                                : 'Please enter amount and note',
+                            isError: true,
+                          );
+                          return;
+                        }
+
+                        setSheetState(() => isSaving = true);
+                        try {
+                          final _ExpenseCategoryMeta catMeta =
+                          _getExpenseCategoryMeta(
+                            selectedCategoryKey,
+                          );
+                          final _TreasuryAccountMeta treasuryMeta =
+                          _getTreasuryMeta(selectedTreasuryKey);
+                          final Timestamp nowTs = Timestamp.now();
+
+                          final WriteBatch batch = _firestore.batch();
+                          final DocumentReference ledgerRef = _firestore
+                              .collection('ledger_entries')
+                              .doc();
+                          final DocumentReference expenseRef = _firestore
+                              .collection('expenses')
+                              .doc(ledgerRef.id);
+
+                          final TreasuryJsonMap expenseData = {
                             'id': ledgerRef.id,
                             'type': 'expense',
                             'transactionType': 'expense',
+                            'sourceTrack': 'shared_operations',
+                            'expenseCategory': catMeta.key,
+                            'category': catMeta.labelAr,
+                            'treasuryAccount': treasuryMeta.key,
                             'amount': amount,
-                            'date': FieldValue.serverTimestamp(),
-                            'timestamp': FieldValue.serverTimestamp(),
+                            'totalDebit': amount,
+                            'totalCredit': amount,
+                            'date': nowTs,
+                            'timestamp': nowTs,
                             'note': note,
-                            'description': note,
-                            'partnerName': 'مصروفات تشغيلية',
+                            'description':
+                            '${catMeta.labelAr}: $note (${treasuryMeta.labelAr})',
+                            'partnerName': catMeta.labelAr,
+                            'performedBy':
+                            _auth.currentUser?.email ?? 'admin',
+                            'isReversed': false,
+                            'entries': [
+                              {
+                                'account': 'مصروف: ${catMeta.labelAr}',
+                                'debit': amount,
+                                'credit': 0.0,
+                              },
+                              {
+                                'account': treasuryMeta.ledgerAccountName,
+                                'debit': 0.0,
+                                'credit': amount,
+                              },
+                            ],
                           };
 
                           batch.set(ledgerRef, expenseData);
@@ -224,26 +1112,43 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
                             Navigator.pop(ctx);
                             _showCustomSnackBar(
                               isArabic
-                                  ? 'تم تسجيل المصروف وخصمه من الخزينة بنجاح'
-                                  : 'Expense recorded and deducted from treasury successfully',
+                                  ? 'تم تسجيل المصروف (${catMeta.labelAr}) وخصمه من ${treasuryMeta.labelAr} ✅'
+                                  : 'Expense recorded & deducted from ${treasuryMeta.labelEn} ✅',
                             );
                           }
-                        } catch (e) {
-                          setSheetState(() => isSaving = false);
+                        } catch (_) {
+                          if (sheetContext.mounted) {
+                            setSheetState(() => isSaving = false);
+                          }
                           _showCustomSnackBar(
-                            isArabic ? 'حدث خطأ أثناء الحفظ' : 'Error while saving',
+                            isArabic
+                                ? 'حدث خطأ أثناء الحفظ'
+                                : 'Error while saving',
                             isError: true,
                           );
                         }
                       },
                       child: isSaving
-                          ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                          ? const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
                           : Text(
-                        isArabic ? 'حفظ وخصم من الخزينة' : 'Save & Deduct from Treasury',
-                        style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16, color: Colors.white),
+                        isArabic
+                            ? 'حفظ وخصم من الخزينة المختارة'
+                            : 'Save & Deduct from Treasury',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15.5,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 20),
                   ],
                 ),
               ),
@@ -251,7 +1156,118 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
           );
         },
       ),
-    );
+    ).whenComplete(() => _disposeControllersSafely([amountCtrl, noteCtrl]));
+  }
+
+  /// عكس مصروف مسجل بقيد عكسي رسمي بدون حذف السجل التاريخي
+  Future<void> _reverseExpenseEntry(
+      String docId,
+      TreasuryJsonMap expenseData,
+      ) async {
+    final bool isArabic = context.isArabicRead;
+    final double amount = _roundMoney(_parseSafeDouble(expenseData['amount']));
+    if (amount <= 0) return;
+
+    final String catKey = _resolveExpenseCategoryKey(expenseData);
+    final _ExpenseCategoryMeta catMeta = _getExpenseCategoryMeta(catKey);
+    final String treasuryKey =
+    (expenseData['treasuryAccount'] ?? 'cash_drawer').toString();
+    final _TreasuryAccountMeta treasuryMeta = _getTreasuryMeta(treasuryKey);
+    final bool isNonCash = expenseData['isNonCashStockIssue'] == true;
+    final Timestamp nowTs = Timestamp.now();
+
+    try {
+      final DocumentReference origLedgerRef =
+      _firestore.collection('ledger_entries').doc(docId);
+      final DocumentReference origExpenseRef =
+      _firestore.collection('expenses').doc(docId);
+      final DocumentReference revLedgerRef =
+      _firestore.collection('ledger_entries').doc('rev_exp_$docId');
+
+      await _firestore.runTransaction((tx) async {
+        final DocumentSnapshot origSnap = await tx.get(origLedgerRef);
+        final DocumentSnapshot origExpSnap = await tx.get(origExpenseRef);
+        final DocumentSnapshot revSnap = await tx.get(revLedgerRef);
+
+        if (revSnap.exists) {
+          throw Exception('تم عكس هذا المصروف مسبقاً');
+        }
+        if (origSnap.exists && origSnap.data() is Map) {
+          final TreasuryJsonMap data =
+          TreasuryJsonMap.from(origSnap.data() as Map);
+          if (data['isReversed'] == true) {
+            throw Exception('تم عكس هذا المصروف مسبقاً');
+          }
+          tx.update(origLedgerRef, {
+            'isReversed': true,
+            'reversedAt': nowTs,
+            'reversedBy': _auth.currentUser?.email ?? 'admin',
+          });
+        }
+        if (origExpSnap.exists) {
+          tx.update(origExpenseRef, {
+            'isReversed': true,
+            'reversedAt': nowTs,
+          });
+        }
+
+        final String note =
+        (expenseData['note'] ?? expenseData['description'] ?? '')
+            .toString();
+        tx.set(revLedgerRef, {
+          'id': revLedgerRef.id,
+          'reversesEntryId': docId,
+          'isReversal': true,
+          'type': 'expense_reversal',
+          'transactionType': 'expense_reversal',
+          'expenseCategory': catMeta.key,
+          'treasuryAccount': treasuryMeta.key,
+          'isNonCashStockIssue': isNonCash,
+          'amount': amount,
+          'totalDebit': amount,
+          'totalCredit': amount,
+          'date': nowTs,
+          'timestamp': nowTs,
+          'note': 'قيد عكسي لإلغاء مصروف: $note',
+          'description': 'قيد عكسي لإلغاء مصروف (${catMeta.labelAr}): $note',
+          'partnerName': 'قيد عكسي مصروفات',
+          'performedBy': _auth.currentUser?.email ?? 'admin',
+          'entries': [
+            {
+              'account': isNonCash
+                  ? 'المخزون'
+                  : treasuryMeta.ledgerAccountName,
+              'debit': amount,
+              'credit': 0.0,
+            },
+            {
+              'account': 'مصروف: ${catMeta.labelAr}',
+              'debit': 0.0,
+              'credit': amount,
+            },
+          ],
+        });
+      });
+
+      if (mounted) {
+        _showCustomSnackBar(
+          isArabic
+              ? 'تم إنشاء قيد عكسي ورد المبلغ للخزينة مع حفظ السجل المحاسبي ✅'
+              : 'Reversal entry posted & balance restored ✅',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        final String cleanErr =
+        e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
+        _showCustomSnackBar(
+          cleanErr.isNotEmpty
+              ? cleanErr
+              : (isArabic ? 'تعذر عكس المصروف' : 'Failed to reverse expense'),
+          isError: true,
+        );
+      }
+    }
   }
 
   @override
@@ -266,23 +1282,50 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
           automaticallyImplyLeading: false,
           leading: !isArabic
               ? IconButton(
-            icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
+            icon: const Icon(
+              Icons.arrow_back_ios_new_rounded,
+              color: Colors.white,
+              size: 20,
+            ),
             onPressed: () => _handleBackNavigation(context),
           )
               : null,
           title: Text(
-            context.tr('المركز المالي والخزينة', 'Financial Center & Treasury'),
-            style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.white, fontSize: 18),
+            context.tr('المركز المالي والخزائن (5)', 'Financial Center (5 Vaults)'),
+            style: const TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+              fontSize: 17,
+            ),
           ),
           centerTitle: true,
           backgroundColor: primaryNavy,
           elevation: 0,
           actions: [
+            IconButton(
+              icon: Icon(
+                Icons.swap_horiz_rounded,
+                color: brandOrange,
+                size: 25,
+              ),
+              onPressed: _showInternalTransferSheet,
+              tooltip: context.tr(
+                'تحويل داخلي بين الخزائن',
+                'Internal Treasury Transfer',
+              ),
+            ),
             Stack(
               alignment: Alignment.center,
               children: [
                 IconButton(
-                  icon: Icon(Icons.filter_list_rounded, color: _selectedDateRange != null ? brandOrange : Colors.white, size: 26),
+                  icon: Icon(
+                    Icons.filter_list_rounded,
+                    color: _selectedDateRange != null
+                        ? brandOrange
+                        : Colors.white,
+                    size: 25,
+                  ),
                   onPressed: _pickDateRange,
                   tooltip: context.tr('تصفية حسب الفترة', 'Filter by period'),
                 ),
@@ -290,8 +1333,15 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
                   Positioned(
                     top: 10,
                     right: 10,
-                    child: Container(width: 8, height: 8, decoration: BoxDecoration(color: brandOrange, shape: BoxShape.circle)),
-                  )
+                    child: Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: brandOrange,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
               ],
             ),
             if (_selectedDateRange != null)
@@ -301,13 +1351,17 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
                 tooltip: context.tr('إلغاء الفلتر', 'Clear filter'),
               ),
             if (isArabic) ...[
-              const SizedBox(width: 4),
+              const SizedBox(width: 2),
               IconButton(
-                icon: const Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 20),
+                icon: const Icon(
+                  Icons.arrow_forward_ios_rounded,
+                  color: Colors.white,
+                  size: 20,
+                ),
                 onPressed: () => _handleBackNavigation(context),
               ),
             ],
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
           ],
         ),
         floatingActionButton: FloatingActionButton.extended(
@@ -316,200 +1370,394 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
           icon: const Icon(Icons.remove_circle_outline, color: Colors.white),
           label: Text(
             context.tr('تسجيل مصروف', 'Add Expense'),
-            style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.white),
+            style: const TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
           ),
         ),
         body: StreamBuilder<QuerySnapshot>(
-          stream: _firestore.collection('orders').where('status', isNotEqualTo: 'Cancelled').snapshots(),
-          builder: (context, ordersSnap) {
+          stream: _firestore.collection('ledger_entries').snapshots(),
+          builder: (context, ledgerSnap) {
             return StreamBuilder<QuerySnapshot>(
-              stream: _firestore.collection('ledger_entries').snapshots(),
-              builder: (context, ledgerSnap) {
-                return StreamBuilder<QuerySnapshot>(
-                  stream: _firestore.collection('products').snapshots(),
-                  builder: (context, productsSnap) {
-                    if (ordersSnap.connectionState == ConnectionState.waiting ||
-                        ledgerSnap.connectionState == ConnectionState.waiting ||
-                        productsSnap.connectionState == ConnectionState.waiting) {
-                      return Center(child: CircularProgressIndicator(color: brandOrange));
-                    }
+              stream: _firestore.collection('products').snapshots(),
+              builder: (context, productsSnap) {
+                if (ledgerSnap.connectionState == ConnectionState.waiting ||
+                    productsSnap.connectionState == ConnectionState.waiting) {
+                  return Center(
+                    child: CircularProgressIndicator(color: brandOrange),
+                  );
+                }
 
-                    double totalRevenues = 0;
-                    double totalCOGS = 0;
-                    double totalReturns = 0;
+                // 1. أرصدة الخزائن الـ 5 (تُحسب بدقة من القيود المزدوجة)
+                final Map<String, double> treasuryBalances = {
+                  for (final acc in _treasuryAccounts) acc.key: 0.0,
+                };
+                final Map<String, double> expensesByCategory = {
+                  for (final cat in _expenseCategories) cat.key: 0.0,
+                };
 
-                    double totalCashIn = 0;
-                    double totalCashOut = 0;
-                    double totalExpenses = 0;
+                double totalRevenues = 0.0;
+                double totalReturns = 0.0;
+                double totalCOGS = 0.0;
+                double totalExpenses = 0.0;
+                double totalAuditSpoilageFromLedger = 0.0;
 
-                    List<QueryDocumentSnapshot> allMovements = [];
-                    List<QueryDocumentSnapshot> expenseMovements = [];
+                double totalCashIn = 0.0;
+                double totalCashOut = 0.0;
 
-                    var ledgerDocs = ledgerSnap.data?.docs.toList() ?? [];
-                    ledgerDocs.sort((a, b) {
-                      var dA = a.data() as Map<String, dynamic>;
-                      var dB = b.data() as Map<String, dynamic>;
-                      Timestamp? tA = (dA['date'] ?? dA['timestamp'] ?? dA['createdAt']) as Timestamp?;
-                      Timestamp? tB = (dB['date'] ?? dB['timestamp'] ?? dB['createdAt']) as Timestamp?;
-                      if (tA == null && tB == null) return 0;
-                      if (tA == null) return 1;
-                      if (tB == null) return -1;
-                      return tB.compareTo(tA);
-                    });
+                final List<_TreasuryMovementRow> allMovements = [];
+                final TreasuryDocList expenseDocs = [];
 
-                    for (var doc in ledgerDocs) {
-                      var data = doc.data() as Map<String, dynamic>;
-                      Timestamp? docDate = (data['date'] ?? data['timestamp'] ?? data['createdAt']) as Timestamp?;
+                final TreasuryDocList ledgerDocs =
+                    ledgerSnap.data?.docs.toList() ?? [];
+                ledgerDocs.sort((a, b) {
+                  final Object? rawA = a.data();
+                  final Object? rawB = b.data();
+                  final Timestamp? tA = rawA is Map
+                      ? (rawA['date'] ?? rawA['timestamp'] ?? rawA['createdAt'])
+                  as Timestamp?
+                      : null;
+                  final Timestamp? tB = rawB is Map
+                      ? (rawB['date'] ?? rawB['timestamp'] ?? rawB['createdAt'])
+                  as Timestamp?
+                      : null;
+                  if (tA == null && tB == null) return 0;
+                  if (tA == null) return 1;
+                  if (tB == null) return -1;
+                  return tB.compareTo(tA);
+                });
 
-                      if (_isWithinDateRange(docDate)) {
-                        String type = (data['type'] ?? '').toString().toLowerCase();
+                for (final doc in ledgerDocs) {
+                  final Object? raw = doc.data();
+                  if (raw is! Map) continue;
+                  final TreasuryJsonMap data = TreasuryJsonMap.from(raw);
+                  final Timestamp? docTs =
+                  (data['date'] ?? data['timestamp'] ?? data['createdAt'])
+                  as Timestamp?;
 
-                        if (data.containsKey('entries')) {
-                          List entries = data['entries'] as List;
-                          bool isCashAffected = false;
-                          double movementAmount = 0.0;
-                          String movementType = type;
+                  if (!_isWithinDateRange(docTs)) continue;
 
-                          for (var entry in entries) {
-                            Map entryData = entry as Map;
-                            String account = entryData['account'].toString();
-                            double debit = _parseSafeDouble(entryData['debit']);
-                            double credit = _parseSafeDouble(entryData['credit']);
+                  final DateTime docDate = docTs?.toDate() ?? DateTime.now();
+                  final String type =
+                  (data['type'] ?? '').toString().toLowerCase();
+                  final bool isInternalTransfer =
+                      type == 'internal_transfer' ||
+                          data['transactionType'] == 'treasury_transfer';
+                  final String note = (data['note'] ??
+                      data['description'] ??
+                      context.tr('حركة مالية', 'Financial Transaction'))
+                      .toString();
+                  final String partner = (data['partnerName'] ?? '').toString();
 
-                            if (account == 'إيرادات المبيعات') {
-                              totalRevenues += credit;
-                            } else if (account == 'مردودات المبيعات') {
-                              totalReturns += debit;
-                            } else if (account == 'تكلفة البضاعة المباعة') {
-                              if (debit > 0) totalCOGS += debit;
-                              if (credit > 0) totalCOGS -= credit;
-                            }
+                  if ((type == 'expense' ||
+                      type == 'internal_issue_marketing') &&
+                      data['isReversed'] != true) {
+                    expenseDocs.add(doc);
+                  }
 
-                            if (account == 'الخزينة (كاش)' || account == 'بوابة الدفع (Paymob)' || account == 'درج الكاشير') {
-                              if (debit > 0) {
-                                totalCashIn += debit;
-                                isCashAffected = true;
-                                movementAmount = debit;
-                                movementType = 'income';
-                              }
-                              if (credit > 0) {
-                                totalCashOut += credit;
-                                isCashAffected = true;
-                                movementAmount = credit;
-                                movementType = 'refund';
-                              }
-                            }
+                  final Object? rawEntries = data['entries'];
+                  if (rawEntries is List && rawEntries.isNotEmpty) {
+                    for (final rawEntry in rawEntries) {
+                      if (rawEntry is! Map) continue;
+                      final String account =
+                      (rawEntry['account'] ?? '').toString();
+                      final double debit = _roundMoney(
+                        _parseSafeDouble(rawEntry['debit']),
+                      );
+                      final double credit = _roundMoney(
+                        _parseSafeDouble(rawEntry['credit']),
+                      );
+
+                      // أ) قائمة الدخل (الأرباح والخسائر)
+                      if (account.contains('إيرادات المبيعات') ||
+                          account.contains('إيرادات فروق الاستبدال') ||
+                          account.contains('إيراد مصادرة عربون') ||
+                          account.contains('فائض جرد') ||
+                          account.contains('خصم مكتسب')) {
+                        totalRevenues = _roundMoney(totalRevenues + credit - debit);
+                      } else if (account.contains('مردودات المبيعات') ||
+                          account.contains('مردودات مبيعات') ||
+                          account.contains('مردودات فروق الاستبدال')) {
+                        totalReturns = _roundMoney(totalReturns + debit - credit);
+                      } else if (account.contains('تكلفة البضاعة المباعة') ||
+                          account.contains('تكلفة بضاعة التوريد')) {
+                        totalCOGS = _roundMoney(totalCOGS + debit - credit);
+                      } else if (account.contains('مصروف توالف') ||
+                          account.contains('عجز جرد')) {
+                        totalAuditSpoilageFromLedger = _roundMoney(
+                          totalAuditSpoilageFromLedger + debit - credit,
+                        );
+                      } else if (account.contains('مصروف') ||
+                          account.contains('مصاريف شحن') ||
+                          account.contains('فرق وزن') ||
+                          account.contains('عمولات دفع') ||
+                          account.contains('خسائر شحن') ||
+                          account.contains('خسائر مرتجعات')) {
+                        final double netExpDelta = _roundMoney(debit - credit);
+                        totalExpenses = _roundMoney(totalExpenses + netExpDelta);
+                        final String catKey =
+                        _resolveExpenseCategoryKey(data, account);
+                        expensesByCategory[catKey] = _roundMoney(
+                          (expensesByCategory[catKey] ?? 0.0) + netExpDelta,
+                        );
+                      }
+
+                      // ب) حركة الخزائن الـ 5
+                      final String? tKey =
+                      _classifyTreasuryAccountName(account);
+                      if (tKey != null) {
+                        if (debit > 0) {
+                          treasuryBalances[tKey] = _roundMoney(
+                            (treasuryBalances[tKey] ?? 0.0) + debit,
+                          );
+                          if (!isInternalTransfer) {
+                            totalCashIn = _roundMoney(totalCashIn + debit);
                           }
-
-                          if (isCashAffected) {
-                            Map<String, dynamic> fakeDoc = Map.from(data);
-                            fakeDoc['amount'] = movementAmount;
-                            fakeDoc['type'] = movementType;
-                            fakeDoc['note'] = movementType == 'income' ? 'متحصلات مبيعات' : 'مردودات مبيعات';
-
-                            allMovements.add(doc);
+                          allMovements.add(
+                            _TreasuryMovementRow(
+                              id: '${doc.id}_${tKey}_in',
+                              note: note,
+                              partner: partner,
+                              treasuryKey: tKey,
+                              type: type,
+                              amount: debit,
+                              isIncome: true,
+                              isInternalTransfer: isInternalTransfer,
+                              date: docDate,
+                            ),
+                          );
+                        }
+                        if (credit > 0) {
+                          treasuryBalances[tKey] = _roundMoney(
+                            (treasuryBalances[tKey] ?? 0.0) - credit,
+                          );
+                          if (!isInternalTransfer) {
+                            totalCashOut = _roundMoney(totalCashOut + credit);
                           }
-                        } else {
-                          double amount = _parseSafeDouble(data['amount']);
-                          bool isCashMovement = type == 'receipt' ||
-                              type == 'income' ||
-                              type == 'expense' ||
-                              type == 'payment' ||
-                              type == 'refund' ||
-                              type == 'purchase';
-                          if (type == 'purchase' && amount > 0) {
-                            totalCashOut += amount;
-                          }
-                          if (isCashMovement && amount > 0) {
-                            allMovements.add(doc);
-                          }
-                          if (type == 'expense') {
-                            expenseMovements.add(doc);
-                            totalExpenses += amount;
-                            totalCashOut += amount;
-                          } else if (type == 'payment') {
-                            totalCashOut += amount;
-                          }
-                          if (type == 'receipt' || type == 'income') {
-                            totalCashIn += amount;
-                          }
-                          if (type == 'refund' && !data.containsKey('entries')) {
-                            totalCashOut += amount;
-                          }
+                          allMovements.add(
+                            _TreasuryMovementRow(
+                              id: '${doc.id}_${tKey}_out',
+                              note: note,
+                              partner: partner,
+                              treasuryKey: tKey,
+                              type: type,
+                              amount: credit,
+                              isIncome: false,
+                              isInternalTransfer: isInternalTransfer,
+                              date: docDate,
+                            ),
+                          );
                         }
                       }
                     }
+                  } else {
+                    // دعم القيود القديمة (Single-entry legacy) بدون كسر التوافق
+                    final double amount =
+                    _roundMoney(_parseSafeDouble(data['amount']));
+                    if (amount <= 0) continue;
 
-                    double totalWastage = 0;
-                    for (var doc in productsSnap.data?.docs ?? []) {
-                      var data = doc.data() as Map<String, dynamic>;
-                      double damagedQty = _parseSafeDouble(data['damagedQuantity']);
-                      double costPrice = _parseSafeDouble(data['costPrice']);
-                      if (damagedQty > 0) {
-                        totalWastage += (damagedQty * costPrice);
+                    final String explicitTreasury =
+                    (data['treasuryAccount'] ?? 'cash_drawer')
+                        .toString()
+                        .trim();
+                    final String safeTreasury =
+                    treasuryBalances.containsKey(explicitTreasury)
+                        ? explicitTreasury
+                        : 'cash_drawer';
+                    final bool isNonCash =
+                        data['isNonCashStockIssue'] == true;
+
+                    if (type == 'expense') {
+                      totalExpenses = _roundMoney(totalExpenses + amount);
+                      final String catKey = _resolveExpenseCategoryKey(data);
+                      expensesByCategory[catKey] = _roundMoney(
+                        (expensesByCategory[catKey] ?? 0.0) + amount,
+                      );
+                      if (!isNonCash) {
+                        treasuryBalances[safeTreasury] = _roundMoney(
+                          (treasuryBalances[safeTreasury] ?? 0.0) - amount,
+                        );
+                        totalCashOut = _roundMoney(totalCashOut + amount);
+                        allMovements.add(
+                          _TreasuryMovementRow(
+                            id: doc.id,
+                            note: note,
+                            partner: partner,
+                            treasuryKey: safeTreasury,
+                            type: type,
+                            amount: amount,
+                            isIncome: false,
+                            isInternalTransfer: false,
+                            date: docDate,
+                          ),
+                        );
                       }
+                    } else if (type == 'payment' ||
+                        type == 'refund' ||
+                        type == 'purchase') {
+                      treasuryBalances[safeTreasury] = _roundMoney(
+                        (treasuryBalances[safeTreasury] ?? 0.0) - amount,
+                      );
+                      totalCashOut = _roundMoney(totalCashOut + amount);
+                      allMovements.add(
+                        _TreasuryMovementRow(
+                          id: doc.id,
+                          note: note,
+                          partner: partner,
+                          treasuryKey: safeTreasury,
+                          type: type,
+                          amount: amount,
+                          isIncome: false,
+                          isInternalTransfer: false,
+                          date: docDate,
+                        ),
+                      );
+                    } else if (type == 'receipt' || type == 'income') {
+                      treasuryBalances[safeTreasury] = _roundMoney(
+                        (treasuryBalances[safeTreasury] ?? 0.0) + amount,
+                      );
+                      totalCashIn = _roundMoney(totalCashIn + amount);
+                      allMovements.add(
+                        _TreasuryMovementRow(
+                          id: doc.id,
+                          note: note,
+                          partner: partner,
+                          treasuryKey: safeTreasury,
+                          type: type,
+                          amount: amount,
+                          isIncome: true,
+                          isInternalTransfer: false,
+                          date: docDate,
+                        ),
+                      );
                     }
+                  }
+                }
 
-                    double netRevenues = totalRevenues - totalReturns;
-                    double grossProfit = netRevenues - totalCOGS;
-                    double netProfit = grossProfit - totalExpenses - totalWastage;
-                    double currentLiquidity = totalCashIn - totalCashOut;
-
-                    return Column(
-                      children: [
-                        Container(
-                          color: Colors.white,
-                          child: TabBar(
-                            controller: _tabController,
-                            labelColor: brandOrange,
-                            unselectedLabelColor: Colors.grey.shade600,
-                            indicatorColor: brandOrange,
-                            labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-                            tabs: [
-                              Tab(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    context.tr('الأرباح والخسائر', 'Profit & Loss'),
-                                    style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13),
-                                  ),
-                                ),
-                              ),
-                              Tab(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    context.tr('السيولة النقدية', 'Cash Flow'),
-                                    style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13),
-                                  ),
-                                ),
-                              ),
-                              Tab(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    context.tr('سجل المصروفات', 'Expenses Log'),
-                                    style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-
-                        Expanded(
-                          child: TabBarView(
-                            controller: _tabController,
-                            children: [
-                              _buildProfitAndLossTab(context, totalRevenues, totalCOGS, grossProfit, totalExpenses, totalWastage, netProfit),
-                              _buildCashFlowTab(context, totalCashIn, totalCashOut, currentLiquidity, allMovements, totalExpenses),
-                              _buildExpensesTab(context, expenseMovements, totalExpenses),
-                            ],
-                          ),
-                        ),
-                      ],
+                // تكلفة الهالك (الأولوية لقيود الجرد والتوالف المتوازنة، وإلا الاحتياطي من المنتجات)
+                double legacyProductsWastage = 0.0;
+                for (final doc in productsSnap.data?.docs ?? []) {
+                  final Object? raw = doc.data();
+                  if (raw is! Map) continue;
+                  final double damagedQty = _parseSafeDouble(
+                    raw['damagedQuantity'] ?? raw['damagedStockQuantity'],
+                  );
+                  final double costPrice = _parseSafeDouble(raw['costPrice']);
+                  if (damagedQty > 0 && costPrice > 0) {
+                    legacyProductsWastage = _roundMoney(
+                      legacyProductsWastage + (damagedQty * costPrice),
                     );
-                  },
+                  }
+                }
+                final double effectiveWastage = totalAuditSpoilageFromLedger > 0
+                    ? totalAuditSpoilageFromLedger
+                    : (_selectedDateRange == null ? legacyProductsWastage : 0.0);
+
+                final double netRevenues =
+                _roundMoney(totalRevenues - totalReturns);
+                final double grossProfit = _roundMoney(netRevenues - totalCOGS);
+                final double netProfit = _roundMoney(
+                  grossProfit - totalExpenses - effectiveWastage,
+                );
+
+                final double liquidTotal = _roundMoney(
+                  (treasuryBalances['cash_drawer'] ?? 0.0) +
+                      (treasuryBalances['bank_instapay'] ?? 0.0) +
+                      (treasuryBalances['e_wallet'] ?? 0.0),
+                );
+                final double custodyTotal = _roundMoney(
+                  (treasuryBalances['courier_custody'] ?? 0.0) +
+                      (treasuryBalances['runner_custody'] ?? 0.0),
+                );
+
+                return Column(
+                  children: [
+                    Container(
+                      color: Colors.white,
+                      child: TabBar(
+                        controller: _tabController,
+                        labelColor: brandOrange,
+                        unselectedLabelColor: Colors.grey.shade600,
+                        indicatorColor: brandOrange,
+                        labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                        tabs: [
+                          Tab(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                context.tr('الأرباح والخسائر', 'Profit & Loss'),
+                                style: const TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ),
+                          Tab(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                context.tr('الخزائن الـ 5', '5 Vaults & Cash'),
+                                style: const TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ),
+                          Tab(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                context.tr('المصروفات (6)', 'Expenses (6)'),
+                                style: const TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: TabBarView(
+                        controller: _tabController,
+                        children: [
+                          _buildProfitAndLossTab(
+                            context: context,
+                            grossRevenues: totalRevenues,
+                            returnsAmount: totalReturns,
+                            cogs: totalCOGS,
+                            grossProfit: grossProfit,
+                            expenses: totalExpenses,
+                            wastage: effectiveWastage,
+                            netProfit: netProfit,
+                          ),
+                          _buildCashFlowTab(
+                            context: context,
+                            treasuryBalances: treasuryBalances,
+                            liquidTotal: liquidTotal,
+                            custodyTotal: custodyTotal,
+                            cashIn: totalCashIn,
+                            cashOut: totalCashOut,
+                            movements: allMovements,
+                          ),
+                          _buildExpensesTab(
+                            context: context,
+                            expensesByCategory: expensesByCategory,
+                            expenseDocs: expenseDocs,
+                            totalExpenses: totalExpenses,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 );
               },
             );
@@ -519,7 +1767,16 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
     );
   }
 
-  Widget _buildProfitAndLossTab(BuildContext context, double rev, double cogs, double gross, double exp, double wastage, double net) {
+  Widget _buildProfitAndLossTab({
+    required BuildContext context,
+    required double grossRevenues,
+    required double returnsAmount,
+    required double cogs,
+    required double grossProfit,
+    required double expenses,
+    required double wastage,
+    required double netProfit,
+  }) {
     final bool isArabic = context.isArabic;
     final String currency = isArabic ? 'ج.م' : 'EGP';
 
@@ -533,34 +1790,54 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
             margin: const EdgeInsets.only(bottom: 16),
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                colors: net >= 0
+                colors: netProfit >= 0
                     ? [Colors.green.shade700, Colors.green.shade500]
                     : [Colors.red.shade800, Colors.red.shade600],
               ),
               borderRadius: BorderRadius.circular(16),
-              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.15), blurRadius: 10, offset: const Offset(0, 5))],
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.15),
+                  blurRadius: 10,
+                  offset: const Offset(0, 5),
+                ),
+              ],
             ),
             child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(net >= 0 ? Icons.emoji_events : Icons.warning_amber_rounded, color: Colors.white, size: 20),
+                    Icon(
+                      netProfit >= 0
+                          ? Icons.emoji_events
+                          : Icons.warning_amber_rounded,
+                      color: Colors.white,
+                      size: 20,
+                    ),
                     const SizedBox(width: 8),
                     Text(
-                      net >= 0
+                      netProfit >= 0
                           ? context.tr('صافي الربح الفعلي', 'Net Profit')
                           : context.tr('صافي الخسارة', 'Net Loss'),
-                      style: const TextStyle(fontFamily: 'Cairo', color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold),
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '${context.fmtNum(net.abs().toStringAsFixed(2))} $currency',
-                  style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.white, fontSize: 30),
+                  '${context.fmtNum(netProfit.abs().toStringAsFixed(2))} $currency',
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                    fontSize: 30,
+                  ),
                   textAlign: TextAlign.center,
                 ),
               ],
@@ -568,353 +1845,753 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
           ),
           _buildFinancialCard(
             context,
-            context.tr('إجمالي إيرادات المبيعات', 'Total Sales Revenue'),
-            rev,
+            context.tr('إجمالي إيرادات المبيعات', 'Gross Sales Revenue'),
+            grossRevenues,
             Icons.trending_up,
             Colors.blue.shade700,
-            context.tr('قيمة البضاعة المباعة (كاش وآجل)', 'Value of goods sold (cash & credit)'),
+            context.tr(
+              'قيمة البضاعة المباعة والفوائض والإيرادات',
+              'Value of goods sold and other revenues',
+            ),
           ),
+          if (returnsAmount > 0) ...[
+            const SizedBox(height: 12),
+            _buildFinancialCard(
+              context,
+              context.tr('مردودات المبيعات', 'Sales Returns'),
+              returnsAmount,
+              Icons.assignment_return_outlined,
+              Colors.deepOrange.shade600,
+              context.tr(
+                'إجمالي المرتجعات المعتمدة خلال الفترة',
+                'Total approved returns in period',
+              ),
+              isMinus: true,
+            ),
+          ],
           const SizedBox(height: 12),
           _buildFinancialCard(
             context,
-            context.tr('تكلفة البضاعة المباعة', 'Cost of Goods Sold (COGS)'),
+            context.tr('تكلفة البضاعة المباعة (FIFO)', 'Cost of Goods Sold'),
             cogs,
             Icons.inventory_2_outlined,
             Colors.brown.shade600,
-            context.tr('سعر الشراء الأصلي للبضاعة المباعة', 'Original purchase cost of goods sold'),
+            context.tr(
+              'التكلفة الفعلية لدفعات الـ FIFO المباعة',
+              'Actual FIFO batch cost of sold items',
+            ),
             isMinus: true,
           ),
           const SizedBox(height: 12),
           _buildFinancialCard(
             context,
             context.tr('مجمل الربح (التجاري)', 'Gross Profit'),
-            gross,
+            grossProfit,
             Icons.pie_chart_outline,
             Colors.purple.shade600,
-            context.tr('الربح قبل خصم المصروفات', 'Profit before deducting expenses'),
+            context.tr(
+              'الربح قبل خصم المصروفات والهالك',
+              'Profit before operating expenses & spoilage',
+            ),
           ),
           const SizedBox(height: 12),
           _buildFinancialCard(
             context,
-            context.tr('المصروفات التشغيلية', 'Operating Expenses'),
-            exp,
+            context.tr('المصروفات التشغيلية (6 بنود)', 'Operating Expenses'),
+            expenses,
             Icons.money_off,
             Colors.red.shade600,
-            context.tr('رواتب، كهرباء، إيجارات، إلخ', 'Salaries, utilities, rent, etc.'),
+            context.tr(
+              'إعلانات، تغليف، شحن RTS، عمولات، هدايا، إدارة',
+              'Ads, packaging, RTS, fees, gifts, admin',
+            ),
             isMinus: true,
           ),
           const SizedBox(height: 12),
           _buildFinancialCard(
             context,
-            context.tr('تكلفة الهالك (التوالف)', 'Damaged Stock Cost'),
+            context.tr('تكلفة الهالك والعجز (FIFO)', 'Spoilage & Shortage'),
             wastage,
             Icons.remove_shopping_cart_outlined,
             Colors.orange.shade700,
-            context.tr('إجمالي تكلفة البضاعة التالفة من المخزن', 'Total cost of damaged inventory'),
+            context.tr(
+              'تكلفة البضاعة التالفة وعجز الجرد الفعلي',
+              'Cost of damaged stock & inventory shortage',
+            ),
             isMinus: true,
           ),
-          const SizedBox(height: 80),
+          const SizedBox(height: 90),
         ],
       ),
     );
   }
 
-  Widget _buildCashFlowTab(BuildContext context, double cashIn, double cashOut, double net, List<QueryDocumentSnapshot> movements, double totalExpenses) {
+  Widget _buildCashFlowTab({
+    required BuildContext context,
+    required Map<String, double> treasuryBalances,
+    required double liquidTotal,
+    required double custodyTotal,
+    required double cashIn,
+    required double cashOut,
+    required List<_TreasuryMovementRow> movements,
+  }) {
     final bool isArabic = context.isArabic;
     final String currency = isArabic ? 'ج.م' : 'EGP';
 
-    return Column(
-      children: [
-        Container(
-          padding: const EdgeInsets.all(16),
-          color: Colors.white,
-          child: Column(
-            children: [
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF1B3B4B), Color(0xFF1D3557)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.15), blurRadius: 10, offset: const Offset(0, 5))],
-                ),
-                child: Column(
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.account_balance_wallet, color: Colors.orangeAccent, size: 22),
-                        const SizedBox(width: 8),
-                        Text(
-                          context.tr('رصيد الخزينة الحالي (السيولة)', 'Current Treasury Balance'),
-                          style: const TextStyle(fontFamily: 'Cairo', color: Colors.white70, fontSize: 14, fontWeight: FontWeight.bold),
-                        ),
-                      ],
+    final List<_TreasuryMovementRow> filteredMovements =
+    _selectedTreasuryFilter == 'all'
+        ? movements
+        : movements
+        .where((m) => m.treasuryKey == _selectedTreasuryFilter)
+        .toList();
+
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            color: Colors.white,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // بطاقة السيولة المتاحة مقابل العهد المعلّقة
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF0D1B2A), Color(0xFF1D3557)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '${context.fmtNum(net.toStringAsFixed(2))} $currency',
-                      style: const TextStyle(fontFamily: 'Cairo', color: Colors.white, fontSize: 32, fontWeight: FontWeight.bold),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    children: [
+                      Text(
+                        context.tr(
+                          'إجمالي السيولة المتاحة الآن (كاش + بنك + محفظة)',
+                          'Available Liquid Cash (Drawer + Bank + Wallet)',
+                        ),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          color: Colors.white70,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${context.fmtNum(liquidTotal.toStringAsFixed(2))} $currency',
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          color: brandOrange,
+                          fontSize: 28,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      const Divider(color: Colors.white24, height: 18),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            context.tr(
+                              'إجمالي العهد المعلّقة (شحن + مناديب):',
+                              'Pending Custody (Couriers + Runners):',
+                            ),
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              color: Colors.white70,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          Text(
+                            '${context.fmtNum(custodyTotal.toStringAsFixed(2))} $currency',
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              color: Colors.cyanAccent,
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // شبكة الخزائن الـ 5 (اضغط على أي خزينة لتصفية حركاتها)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: _treasuryAccounts.map((acc) {
+                    final double balance = treasuryBalances[acc.key] ?? 0.0;
+                    final bool isSelected =
+                        _selectedTreasuryFilter == acc.key;
+                    return InkWell(
+                      onTap: () => setState(() {
+                        _selectedTreasuryFilter =
+                        isSelected ? 'all' : acc.key;
+                      }),
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        width: (MediaQuery.of(context).size.width - 42) / 2,
+                        padding: const EdgeInsets.all(11),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? acc.color.withValues(alpha: 0.14)
+                              : const Color(0xFFF5F7FA),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isSelected
+                                ? acc.color
+                                : acc.color.withValues(alpha: 0.3),
+                            width: isSelected ? 1.8 : 1.0,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(acc.icon, size: 17, color: acc.color),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    isArabic ? acc.labelAr : acc.labelEn,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.bold,
+                                      color: primaryNavy,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              '${context.fmtNum(balance.toStringAsFixed(2))} $currency',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w900,
+                                color: balance < 0 ? Colors.red : acc.color,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 12),
+
+                // زر التحويل الداخلي بين الخزائن
+                SizedBox(
+                  height: 44,
+                  child: OutlinedButton.icon(
+                    onPressed: _showInternalTransferSheet,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: primaryNavy,
+                      side: BorderSide(color: brandOrange, width: 1.4),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    icon: Icon(Icons.swap_horiz_rounded, color: brandOrange),
+                    label: Text(
+                      context.tr(
+                        'تحويل داخلي بين الخزائن (كاش / بنك / محفظة / عهد)',
+                        'Internal Transfer Between 5 Vaults',
+                      ),
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildMiniCard(
+                        context,
+                        context.tr('المقبوضات (+)', 'Inflow (+)'),
+                        cashIn,
+                        Colors.green,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: _buildMiniCard(
+                        context,
+                        context.tr('المدفوعات (-)', 'Outflow (-)'),
+                        cashOut,
+                        Colors.red,
+                      ),
                     ),
                   ],
                 ),
-              ),
-              Row(
-                children: [
-                  Expanded(child: _buildMiniCard(context, context.tr('النقدية الداخلة (+)', 'Cash In (+)'), cashIn, Colors.green)),
-                  const SizedBox(width: 12),
-                  Expanded(child: _buildMiniCard(context, context.tr('المدفوعات (-)', 'Cash Out (-)'), cashOut, Colors.red)),
-                ],
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          width: double.infinity,
-          color: const Color(0xFFF5F7FA),
-          child: Text(
-            context.tr('سجل حركات الخزينة', 'Treasury Transactions Log'),
-            style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.grey),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  _selectedTreasuryFilter == 'all'
+                      ? context.tr('سجل حركات الخزائن الـ 5', 'All Vaults Log')
+                      : (isArabic
+                      ? 'حركات: ${_getTreasuryMeta(_selectedTreasuryFilter).labelAr}'
+                      : 'Log: ${_getTreasuryMeta(_selectedTreasuryFilter).labelEn}'),
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    color: Colors.grey,
+                  ),
+                ),
+                if (_selectedTreasuryFilter != 'all')
+                  InkWell(
+                    onTap: () =>
+                        setState(() => _selectedTreasuryFilter = 'all'),
+                    child: Text(
+                      context.tr('عرض الكل', 'Show All'),
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: brandOrange,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
-        Expanded(
-          child: movements.isEmpty
-              ? Center(
-            child: Text(
-              context.tr('لا توجد حركات نقدية', 'No cash movements found'),
-              style: const TextStyle(fontFamily: 'Cairo', color: Colors.grey),
+        if (filteredMovements.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  context.tr('لا توجد حركات نقدية', 'No cash movements found'),
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    color: Colors.grey,
+                  ),
+                ),
+              ),
             ),
           )
-              : ListView.builder(
-            padding: const EdgeInsets.only(left: 16, right: 16, top: 8, bottom: 100),
-            itemCount: movements.length,
-            itemBuilder: (context, index) {
-              final data = movements[index].data() as Map<String, dynamic>;
-              String type = data['type'] ?? '';
+        else
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
+            sliver: SliverList(
+              delegate: SliverChildBuilderDelegate(
+                    (context, index) {
+                  final _TreasuryMovementRow item = filteredMovements[index];
+                  final _TreasuryAccountMeta accMeta =
+                  _getTreasuryMeta(item.treasuryKey);
+                  final String dateStr = context.fmtNum(
+                    DateFormat('dd/MM/yyyy | hh:mm a').format(item.date),
+                  );
 
-              double amount = 0.0;
-              if (data.containsKey('entries')) {
-                List entries = data['entries'] as List;
-                for (var entry in entries) {
-                  Map entryData = entry as Map;
-                  String account = entryData['account'].toString();
-                  if (account == 'الخزينة (كاش)' || account == 'بوابة الدفع (Paymob)' || account == 'درج الكاشير') {
-                    double debit = _parseSafeDouble(entryData['debit']);
-                    double credit = _parseSafeDouble(entryData['credit']);
-                    if (debit > 0) amount = debit;
-                    if (credit > 0) amount = credit;
-                  }
-                }
-              } else {
-                amount = _parseSafeDouble(data['amount']);
-              }
-
-              String note = data['note'] ??
-                  data['description'] ??
-                  (data['type'] == 'Sales'
-                      ? (isArabic ? 'فاتورة مبيعات ${data['orderNumber'] ?? ''}' : 'Sales Invoice ${data['orderNumber'] ?? ''}')
-                      : data['type'] == 'Refund'
-                      ? (isArabic ? 'مرتجع مبيعات ${data['orderNumber'] ?? ''}' : 'Sales Refund ${data['orderNumber'] ?? ''}')
-                      : context.tr('حركة مالية', 'Financial Transaction'));
-              String partner = (data['partnerName'] ?? '').toString();
-              if (!isArabic && partner == 'مصروفات تشغيلية') {
-                partner = 'Operating Expenses';
-              }
-              bool isIncome = (type.toString().toLowerCase() == 'receipt' ||
-                  type.toString().toLowerCase() == 'income' ||
-                  type.toString().toLowerCase() == 'sales');
-
-              DateTime date = DateTime.now();
-              Timestamp? ts = (data['date'] ?? data['timestamp'] ?? data['createdAt']) as Timestamp?;
-              if (ts != null) date = ts.toDate();
-              String dateStr = context.fmtNum(DateFormat('dd/MM/yyyy | hh:mm a').format(date));
-
-              return Card(
-                elevation: 0,
-                margin: const EdgeInsets.only(bottom: 8),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(color: Colors.grey.shade200),
-                ),
-                child: ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: isIncome ? Colors.green.shade50 : Colors.red.shade50,
-                    child: Icon(
-                      isIncome ? Icons.arrow_downward : Icons.arrow_upward,
-                      color: isIncome ? Colors.green : Colors.red,
-                      size: 20,
+                  return Card(
+                    elevation: 0,
+                    margin: const EdgeInsets.only(bottom: 8),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: Colors.grey.shade200),
                     ),
-                  ),
-                  title: Text(note, style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 13)),
-                  subtitle: Text(
-                    partner.isNotEmpty ? '$partner\n$dateStr' : dateStr,
-                    style: const TextStyle(fontFamily: 'Cairo', fontSize: 10, color: Colors.grey),
-                  ),
-                  trailing: Text(
-                    '${isIncome ? '+' : '-'}${context.fmtNum(amount.toStringAsFixed(2))}',
-                    style: TextStyle(
-                      fontFamily: 'Cairo',
-                      fontWeight: FontWeight.bold,
-                      color: isIncome ? Colors.green : Colors.red,
-                      fontSize: 14,
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: item.isInternalTransfer
+                            ? Colors.blue.shade50
+                            : (item.isIncome
+                            ? Colors.green.shade50
+                            : Colors.red.shade50),
+                        child: Icon(
+                          item.isInternalTransfer
+                              ? Icons.swap_horiz_rounded
+                              : (item.isIncome
+                              ? Icons.arrow_downward
+                              : Icons.arrow_upward),
+                          color: item.isInternalTransfer
+                              ? Colors.blue.shade700
+                              : (item.isIncome ? Colors.green : Colors.red),
+                          size: 20,
+                        ),
+                      ),
+                      title: Text(
+                        item.note,
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const SizedBox(height: 2),
+                          Text(
+                            '${isArabic ? accMeta.labelAr : accMeta.labelEn}${item.partner.isNotEmpty ? ' • ${item.partner}' : ''}',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.bold,
+                              color: accMeta.color,
+                            ),
+                          ),
+                          Text(
+                            dateStr,
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 10,
+                              color: Colors.grey,
+                            ),
+                          ),
+                        ],
+                      ),
+                      trailing: Text(
+                        '${item.isIncome ? '+' : '-'}${context.fmtNum(item.amount.toStringAsFixed(2))}',
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                          color: item.isIncome ? Colors.green : Colors.red,
+                          fontSize: 14,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              );
-            },
+                  );
+                },
+                childCount: filteredMovements.length,
+              ),
+            ),
           ),
-        )
       ],
     );
   }
 
-  Widget _buildExpensesTab(BuildContext context, List<QueryDocumentSnapshot> expenses, double totalExpenses) {
+  Widget _buildExpensesTab({
+    required BuildContext context,
+    required Map<String, double> expensesByCategory,
+    required TreasuryDocList expenseDocs,
+    required double totalExpenses,
+  }) {
     final bool isArabic = context.isArabic;
     final String currency = isArabic ? 'ج.م' : 'EGP';
     final String shortCurrency = isArabic ? 'ج' : 'EGP';
 
-    return Column(
-      children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(20),
-          margin: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: Colors.red.shade50,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.red.shade200, width: 1.5),
-            boxShadow: [BoxShadow(color: Colors.red.withValues(alpha: 0.05), blurRadius: 8, offset: const Offset(0, 4))],
-          ),
-          child: Column(
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.money_off, color: Colors.red.shade700, size: 22),
-                  const SizedBox(width: 8),
-                  Text(
-                    context.tr('إجمالي المصروفات التشغيلية', 'Total Operating Expenses'),
-                    style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14, color: Colors.red.shade900),
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: Colors.red.shade50,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Colors.red.shade200, width: 1.5),
                   ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '${context.fmtNum(totalExpenses.toStringAsFixed(2))} $currency',
-                style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 28, color: Colors.red.shade700),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: expenses.isEmpty
-              ? Center(
-            child: Text(
-              context.tr('لا توجد مصروفات في هذه الفترة', 'No expenses in this period'),
-              style: const TextStyle(fontFamily: 'Cairo', color: Colors.grey),
-            ),
-          )
-              : ListView.builder(
-            padding: const EdgeInsets.only(left: 16, right: 16, bottom: 100),
-            itemCount: expenses.length,
-            itemBuilder: (context, index) {
-              var doc = expenses[index];
-              var data = doc.data() as Map<String, dynamic>;
-              double amount = _parseSafeDouble(data['amount']);
-              String note = data['note'] ?? data['description'] ?? context.tr('مصروف غير محدد', 'Unspecified Expense');
-              Timestamp? dateTs = (data['date'] ?? data['timestamp']) as Timestamp?;
-              String dateStr = dateTs != null
-                  ? context.fmtNum(DateFormat('dd/MM/yyyy | hh:mm a').format(dateTs.toDate()))
-                  : '';
-
-              return Card(
-                elevation: 1,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(color: Colors.red.shade100),
-                ),
-                margin: const EdgeInsets.only(bottom: 12),
-                child: ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: Colors.red.shade50,
-                    child: Icon(Icons.receipt_long, color: Colors.red.shade700),
-                  ),
-                  title: Text(note, style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14)),
-                  subtitle: Text(dateStr, style: const TextStyle(fontFamily: 'Cairo', fontSize: 11, color: Colors.grey)),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
+                  child: Column(
                     children: [
-                      Text(
-                        '${context.fmtNum(amount.toStringAsFixed(2))} $shortCurrency',
-                        style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, color: Colors.red.shade700, fontSize: 15),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
-                        onPressed: () {
-                          final bool ar = context.isArabicRead;
-                          showDialog(
-                            context: context,
-                            builder: (ctx) => Directionality(
-                              textDirection: ar ? TextDirection.rtl : TextDirection.ltr,
-                              child: AlertDialog(
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                                title: Text(
-                                  ar ? 'إلغاء المصروف' : 'Delete Expense',
-                                  style: const TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
-                                ),
-                                content: Text(
-                                  ar
-                                      ? 'هل أنت متأكد من حذف هذا المصروف؟\nسيتم إعادة المبلغ لعهدة الخزينة.'
-                                      : 'Are you sure you want to delete this expense?\nThe amount will be returned to the treasury.',
-                                  style: const TextStyle(fontFamily: 'Cairo', fontSize: 14),
-                                ),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () => Navigator.pop(ctx),
-                                    child: Text(ar ? 'رجوع' : 'Cancel', style: const TextStyle(fontFamily: 'Cairo')),
-                                  ),
-                                  TextButton(
-                                    onPressed: () async {
-                                      WriteBatch batch = _firestore.batch();
-                                      batch.delete(_firestore.collection('ledger_entries').doc(doc.id));
-                                      batch.delete(_firestore.collection('expenses').doc(doc.id));
-                                      await batch.commit();
-                                      if (ctx.mounted) Navigator.pop(ctx);
-                                      _showCustomSnackBar(
-                                        ar
-                                            ? 'تم حذف المصروف ورد المبلغ للخزينة بنجاح'
-                                            : 'Expense deleted and refunded to treasury',
-                                      );
-                                    },
-                                    child: Text(
-                                      ar ? 'حذف واسترداد' : 'Delete & Refund',
-                                      style: const TextStyle(color: Colors.red, fontFamily: 'Cairo', fontWeight: FontWeight.bold),
-                                    ),
-                                  ),
-                                ],
-                              ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.money_off,
+                            color: Colors.red.shade700,
+                            size: 22,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            context.tr(
+                              'إجمالي المصروفات (6 بنود قياسية)',
+                              'Total Expenses (6 Categories)',
                             ),
-                          );
-                        },
-                      )
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                              color: Colors.red.shade900,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${context.fmtNum(totalExpenses.toStringAsFixed(2))} $currency',
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                          fontSize: 28,
+                          color: Colors.red.shade700,
+                        ),
+                      ),
                     ],
                   ),
                 ),
-              );
-            },
+                const SizedBox(height: 12),
+
+                // تفصيل المصروفات حسب الـ 6 بنود القياسية
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: _expenseCategories.map((cat) {
+                    final double val = expensesByCategory[cat.key] ?? 0.0;
+                    return Container(
+                      width: (MediaQuery.of(context).size.width - 40) / 2,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: cat.color.withValues(alpha: 0.3),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(cat.icon, size: 15, color: cat.color),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  isArabic ? cat.labelAr : cat.labelEn,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: primaryNavy,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${context.fmtNum(val.toStringAsFixed(0))} $currency',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w900,
+                              color: cat.color,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
           ),
         ),
+        if (expenseDocs.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Text(
+                context.tr(
+                  'لا توجد مصروفات مسجلة في هذه الفترة',
+                  'No expenses in this period',
+                ),
+                style: const TextStyle(fontFamily: 'Cairo', color: Colors.grey),
+              ),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+            sliver: SliverList(
+              delegate: SliverChildBuilderDelegate(
+                    (context, index) {
+                  final QueryDocumentSnapshot doc = expenseDocs[index];
+                  final Object? raw = doc.data();
+                  final TreasuryJsonMap data =
+                  raw is Map ? TreasuryJsonMap.from(raw) : TreasuryJsonMap();
+                  final double amount = _parseSafeDouble(data['amount']);
+                  final String note = (data['note'] ??
+                      data['description'] ??
+                      context.tr('مصروف غير محدد', 'Unspecified Expense'))
+                      .toString();
+                  final String catKey = _resolveExpenseCategoryKey(data);
+                  final _ExpenseCategoryMeta catMeta =
+                  _getExpenseCategoryMeta(catKey);
+                  final String tKey =
+                  (data['treasuryAccount'] ?? 'cash_drawer').toString();
+                  final _TreasuryAccountMeta tMeta = _getTreasuryMeta(tKey);
+                  final bool isNonCash = data['isNonCashStockIssue'] == true;
+                  final Timestamp? dateTs =
+                  (data['date'] ?? data['timestamp']) as Timestamp?;
+                  final String dateStr = dateTs != null
+                      ? context.fmtNum(
+                    DateFormat('dd/MM/yyyy | hh:mm a')
+                        .format(dateTs.toDate()),
+                  )
+                      : '';
+
+                  return Card(
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(
+                        color: catMeta.color.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: catMeta.color.withValues(alpha: 0.12),
+                        child: Icon(catMeta.icon, color: catMeta.color, size: 20),
+                      ),
+                      title: Text(
+                        note,
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
+                      ),
+                      subtitle: Text(
+                        '${isArabic ? catMeta.labelAr : catMeta.labelEn} • ${isNonCash ? (isArabic ? 'صرف مخزني FIFO' : 'FIFO Stock Issue') : (isArabic ? tMeta.labelAr : tMeta.labelEn)}\n$dateStr',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 10.5,
+                          color: Colors.grey,
+                        ),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '${context.fmtNum(amount.toStringAsFixed(2))} $shortCurrency',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontWeight: FontWeight.bold,
+                              color: Colors.red.shade700,
+                              fontSize: 14,
+                            ),
+                          ),
+                          if (!isNonCash)
+                            IconButton(
+                              tooltip: context.tr(
+                                'عكس المصروف بقيد عكسي',
+                                'Reverse Expense',
+                              ),
+                              icon: const Icon(
+                                Icons.undo_rounded,
+                                color: Colors.red,
+                                size: 20,
+                              ),
+                              onPressed: () {
+                                final bool ar = context.isArabicRead;
+                                showDialog<void>(
+                                  context: context,
+                                  builder: (ctx) => Directionality(
+                                    textDirection: ar
+                                        ? TextDirection.rtl
+                                        : TextDirection.ltr,
+                                    child: AlertDialog(
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(16),
+                                      ),
+                                      title: Text(
+                                        ar
+                                            ? 'عكس المصروف بقيد عكسي'
+                                            : 'Reverse Expense',
+                                        style: const TextStyle(
+                                          fontFamily: 'Cairo',
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      content: Text(
+                                        ar
+                                            ? 'سيتم إنشاء قيد عكسي ورد المبلغ إلى (${tMeta.labelAr}) بدون حذف السجل التاريخي للمراجعة.'
+                                            : 'A reversal entry will be posted to refund (${tMeta.labelEn}) while keeping audit trail intact.',
+                                        style: const TextStyle(
+                                          fontFamily: 'Cairo',
+                                          fontSize: 13.5,
+                                        ),
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () => Navigator.pop(ctx),
+                                          child: Text(
+                                            ar ? 'رجوع' : 'Cancel',
+                                            style: const TextStyle(
+                                              fontFamily: 'Cairo',
+                                            ),
+                                          ),
+                                        ),
+                                        ElevatedButton(
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: Colors.red.shade600,
+                                          ),
+                                          onPressed: () {
+                                            Navigator.pop(ctx);
+                                            _reverseExpenseEntry(doc.id, data);
+                                          },
+                                          child: Text(
+                                            ar
+                                                ? 'اعتماد القيد العكسي'
+                                                : 'Confirm Reversal',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontFamily: 'Cairo',
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+                childCount: expenseDocs.length,
+              ),
+            ),
+          ),
       ],
     );
   }
 
-  Widget _buildFinancialCard(BuildContext context, String title, double amount, IconData icon, Color color, String subtitle, {bool isMinus = false}) {
+  Widget _buildFinancialCard(
+      BuildContext context,
+      String title,
+      double amount,
+      IconData icon,
+      Color color,
+      String subtitle, {
+        bool isMinus = false,
+      }) {
     final String shortCurrency = context.isArabic ? 'ج' : 'EGP';
     return Container(
       padding: const EdgeInsets.all(16),
@@ -922,13 +2599,22 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: Colors.grey.shade200),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.02), blurRadius: 8, offset: const Offset(0, 4))],
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.02),
+            blurRadius: 8,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Row(
         children: [
           Container(
             padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(12),
+            ),
             child: Icon(icon, color: color, size: 28),
           ),
           const SizedBox(width: 16),
@@ -936,21 +2622,46 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 14, color: primaryNavy)),
-                Text(subtitle, style: const TextStyle(fontFamily: 'Cairo', fontSize: 10, color: Colors.grey)),
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                    color: primaryNavy,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 10,
+                    color: Colors.grey,
+                  ),
+                ),
               ],
             ),
           ),
           Text(
             '${isMinus && amount > 0 ? '-' : ''}${context.fmtNum(amount.toStringAsFixed(2))} $shortCurrency',
-            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold, fontSize: 16, color: color),
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              fontWeight: FontWeight.bold,
+              fontSize: 16,
+              color: color,
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildMiniCard(BuildContext context, String title, double amount, Color color) {
+  Widget _buildMiniCard(
+      BuildContext context,
+      String title,
+      double amount,
+      Color color,
+      ) {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -961,11 +2672,24 @@ class _TreasuryScreenState extends State<TreasuryScreen> with SingleTickerProvid
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: TextStyle(fontFamily: 'Cairo', color: Colors.grey.shade700, fontSize: 12, fontWeight: FontWeight.bold)),
+          Text(
+            title,
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              color: Colors.grey.shade700,
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
           const SizedBox(height: 4),
           Text(
             context.fmtNum(amount.toStringAsFixed(2)),
-            style: TextStyle(fontFamily: 'Cairo', color: color, fontSize: 18, fontWeight: FontWeight.bold),
+            style: TextStyle(
+              fontFamily: 'Cairo',
+              color: color,
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+            ),
           ),
         ],
       ),

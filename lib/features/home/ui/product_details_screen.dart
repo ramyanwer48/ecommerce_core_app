@@ -1,13 +1,17 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/widgets/custom_bottom_sheet.dart';
 import '../../../core/localization/locale_cubit.dart';
+import '../../../core/routing/routes.dart';
 import '../data/models/product_model.dart';
 import '../../../core/di/dependency_injection.dart';
 import '../../cart/logic/cart_cubit.dart';
+import '../../cart/logic/cart_state.dart';
 import '../logic/reviews/reviews_cubit.dart';
 import '../logic/reviews/reviews_state.dart';
 import '../logic/favorites/favorites_cubit.dart';
@@ -31,6 +35,9 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
   bool _isConsignmentProduct = false;
   late final Stream<OnDemandConfigModel> _publicConfigStream;
 
+  OverlayEntry? _toastOverlay;
+  Timer? _toastTimer;
+
   final Color primaryNavy = const Color(0xFF0D1B2A);
   final Color brandOrange = const Color(0xFFFF9F0A);
 
@@ -42,6 +49,313 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
       _selectedVariation = widget.product.variations.first;
     }
     _detectProductSource();
+  }
+
+  @override
+  void dispose() {
+    _removeCartToast();
+    super.dispose();
+  }
+
+  void _removeCartToast() {
+    _toastTimer?.cancel();
+    _toastTimer = null;
+    _toastOverlay?.remove();
+    _toastOverlay = null;
+  }
+
+  void _showBrandCartToast({required int currentQty}) {
+    if (!mounted) return;
+    _removeCartToast();
+
+    final bool isArabic = context.isArabicRead;
+    final OverlayState? overlay = Overlay.of(context);
+    if (overlay == null) return;
+
+    _toastOverlay = OverlayEntry(
+      builder: (overlayCtx) => Positioned(
+        top: MediaQuery.of(overlayCtx).padding.top + kToolbarHeight + 14,
+        left: 16,
+        right: 16,
+        child: Directionality(
+          textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+          child: Material(
+            color: Colors.transparent,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0.0, end: 1.0),
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              builder: (ctx, value, child) => Opacity(
+                opacity: value,
+                child: Transform.translate(
+                  offset: Offset(0, (1 - value) * -14),
+                  child: child,
+                ),
+              ),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: primaryNavy,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: brandOrange, width: 1.6),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.22),
+                      blurRadius: 14,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: brandOrange.withValues(alpha: 0.18),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.check_circle_rounded,
+                        color: brandOrange,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            isArabic ? 'تمت الإضافة للسلة' : 'Added to Cart',
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13.5,
+                              color: Colors.white,
+                            ),
+                          ),
+                          Text(
+                            isArabic
+                                ? 'الكمية في السلة الآن: ${AppLanguageHelper.formatNumbers(currentQty.toString(), true)}'
+                                : 'Quantity in cart: $currentQty',
+                            style: TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 11,
+                              color: Colors.white.withValues(alpha: 0.8),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: () {
+                        _removeCartToast();
+                        if (mounted) {
+                          context.push(Routes.cart);
+                        }
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: brandOrange,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      child: Text(
+                        isArabic ? 'عرض السلة' : 'View Cart',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    overlay.insert(_toastOverlay!);
+    _toastTimer = Timer(const Duration(milliseconds: 2600), _removeCartToast);
+  }
+
+  ProductModel _buildProductToAdd() {
+    final String finalName = _selectedVariation != null
+        ? '${widget.product.name} ($_selectedVariation)'
+        : widget.product.name;
+    final String finalNameAr = widget.product.nameAr.trim().isNotEmpty
+        ? (_selectedVariation != null
+        ? '${widget.product.nameAr} ($_selectedVariation)'
+        : widget.product.nameAr)
+        : '';
+    final String finalNameEn = widget.product.nameEn.trim().isNotEmpty
+        ? (_selectedVariation != null
+        ? '${widget.product.nameEn} ($_selectedVariation)'
+        : widget.product.nameEn)
+        : '';
+
+    return ProductModel(
+      id: widget.product.id,
+      name: finalName,
+      nameAr: finalNameAr,
+      nameEn: finalNameEn,
+      description: widget.product.description,
+      descriptionAr: widget.product.descriptionAr,
+      descriptionEn: widget.product.descriptionEn,
+      price: widget.product.price,
+      imageUrl: widget.product.imageUrl,
+      images: widget.product.images,
+      variations: widget.product.variations,
+      category: widget.product.category,
+      inStock: widget.product.inStock,
+      isActive: widget.product.isActive,
+      batches: widget.product.batches,
+    );
+  }
+
+  void _handleAddOrIncrease({required bool isInStock}) {
+    final bool ar = context.isArabicRead;
+    if (!isInStock) {
+      HapticFeedback.heavyImpact();
+      _showCenterDialog(
+        ar ? 'نفذت الكمية' : 'Out of Stock',
+        ar
+            ? 'عذراً، هذا المنتج غير متوفر في المخزون حالياً ولا يمكن إضافته إلى السلة.'
+            : 'Sorry, this product is currently out of stock and cannot be added to the cart.',
+        isSuccess: false,
+      );
+      return;
+    }
+
+    final productToAdd = _buildProductToAdd();
+    final cartCubit = getIt<CartCubit>();
+    final currentQtyInCart = cartCubit.getQuantity(productToAdd);
+
+    if (currentQtyInCart >= widget.product.stockQuantity) {
+      HapticFeedback.heavyImpact();
+      _showCenterDialog(
+        ar ? 'تنبيه للمخزون' : 'Stock Alert',
+        ar
+            ? 'عذراً، أقصى كمية متوفرة هي ${AppLanguageHelper.formatNumbers(widget.product.stockQuantity.toString(), true)} فقط وقد وصلت إليها بالفعل.'
+            : 'Sorry, the maximum available quantity is ${widget.product.stockQuantity} and you have already reached it.',
+        isSuccess: false,
+      );
+      return;
+    }
+
+    HapticFeedback.lightImpact();
+    final bool isFirstAddition = currentQtyInCart == 0;
+    if (isFirstAddition) {
+      cartCubit.addToCart(productToAdd);
+    } else {
+      cartCubit.increaseQuantity(productToAdd);
+    }
+
+    final int updatedQty = cartCubit.getQuantity(productToAdd);
+    if (isFirstAddition) {
+      _showBrandCartToast(currentQty: updatedQty);
+    }
+  }
+
+  void _handleDecrease() {
+    HapticFeedback.lightImpact();
+    final productToAdd = _buildProductToAdd();
+    getIt<CartCubit>().decreaseQuantity(productToAdd);
+  }
+
+  void _handleBuyNow({required bool isInStock}) {
+    final bool ar = context.isArabicRead;
+    if (!isInStock) {
+      HapticFeedback.heavyImpact();
+      _showCenterDialog(
+        ar ? 'نفذت الكمية' : 'Out of Stock',
+        ar
+            ? 'عذراً، هذا المنتج غير متوفر في المخزون حالياً.'
+            : 'Sorry, this product is currently out of stock.',
+        isSuccess: false,
+      );
+      return;
+    }
+
+    HapticFeedback.mediumImpact();
+    final productToAdd = _buildProductToAdd();
+    final cartCubit = getIt<CartCubit>();
+    if (cartCubit.getQuantity(productToAdd) == 0) {
+      cartCubit.addToCart(productToAdd);
+    }
+    _removeCartToast();
+    context.push(Routes.cart);
+  }
+
+  Widget _buildCartAppBarButton() {
+    final cartCubit = getIt<CartCubit>();
+    return BlocBuilder<CartCubit, CartState>(
+      bloc: cartCubit,
+      builder: (context, state) {
+        final int count = cartCubit.totalUnitsCount;
+        return IconButton(
+          onPressed: () {
+            HapticFeedback.lightImpact();
+            _removeCartToast();
+            context.push(Routes.cart);
+          },
+          icon: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              const Icon(
+                Icons.shopping_cart_outlined,
+                color: Colors.white,
+                size: 25,
+              ),
+              if (count > 0)
+                Positioned(
+                  top: -5,
+                  right: -6,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: brandOrange,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: primaryNavy, width: 1.2),
+                    ),
+                    constraints: const BoxConstraints(minWidth: 18),
+                    child: Text(
+                      context.fmtNum(count > 99 ? '99+' : count),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        fontFamily: 'Cairo',
+                        height: 1.1,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _detectProductSource() async {
@@ -683,6 +997,7 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
       child: Builder(
         builder: (context) {
           final reviewsCubit = context.read<ReviewsCubit>();
+          final cartCubit = getIt<CartCubit>();
 
           return Directionality(
             textDirection: context.appDirection,
@@ -719,8 +1034,15 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                     centerTitle: true,
                     backgroundColor: primaryNavy,
                     elevation: 0,
+                    leadingWidth: isArabic ? 96 : 56,
                     leading: isArabic
-                        ? _buildFavoriteButton()
+                        ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildFavoriteButton(),
+                        _buildCartAppBarButton(),
+                      ],
+                    )
                         : IconButton(
                       icon: const Icon(
                         Icons.arrow_back_ios_rounded,
@@ -742,6 +1064,7 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                       const SizedBox(width: 8),
                     ]
                         : [
+                      _buildCartAppBarButton(),
                       _buildFavoriteButton(),
                       const SizedBox(width: 4),
                     ],
@@ -891,6 +1214,30 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                                                 fontWeight: FontWeight.bold,
                                                 color: brandOrange,
                                                 fontFamily: 'Cairo',
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Row(
+                                          children: [
+                                            Icon(
+                                              Icons.local_shipping_outlined,
+                                              size: 13.5,
+                                              color: Colors.grey.shade600,
+                                            ),
+                                            const SizedBox(width: 5),
+                                            Expanded(
+                                              child: Text(
+                                                context.tr(
+                                                  'السعر غير شامل الشحن — يُحسب تلقائياً حسب محافظتك عند إتمام الطلب',
+                                                  'Price excludes shipping — calculated by your governorate at checkout',
+                                                ),
+                                                style: TextStyle(
+                                                  fontFamily: 'Cairo',
+                                                  fontSize: 11,
+                                                  color: Colors.grey.shade600,
+                                                ),
                                               ),
                                             ),
                                           ],
@@ -1227,131 +1574,228 @@ class _ProductDetailsScreenState extends State<ProductDetailsScreen> {
                       );
                     },
                   ),
-                  bottomNavigationBar: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.05),
-                          blurRadius: 10,
-                          offset: const Offset(0, -5),
-                        ),
-                      ],
-                    ),
-                    child: SizedBox(
-                      height: 50,
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor:
-                          isInStock ? brandOrange : Colors.grey.shade400,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                  bottomNavigationBar: SafeArea(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.06),
+                            blurRadius: 10,
+                            offset: const Offset(0, -4),
+                          ),
+                        ],
+                      ),
+                      child: !isInStock
+                          ? SizedBox(
+                        height: 50,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.grey.shade400,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: () =>
+                              _handleAddOrIncrease(isInStock: false),
+                          icon: const Icon(
+                            Icons.block_rounded,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                          label: Text(
+                            context.tr('نفذت الكمية', 'Out of Stock'),
+                            style: const TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                              fontFamily: 'Cairo',
+                            ),
                           ),
                         ),
-                        onPressed: () {
-                          final bool ar = context.isArabicRead;
-                          if (!isInStock) {
-                            HapticFeedback.heavyImpact();
-                            _showCenterDialog(
-                              ar ? 'نفذت الكمية' : 'Out of Stock',
-                              ar
-                                  ? 'عذراً، هذا المنتج غير متوفر في المخزون حالياً ولا يمكن إضافته إلى السلة.'
-                                  : 'Sorry, this product is currently out of stock and cannot be added to the cart.',
-                              isSuccess: false,
-                            );
-                            return;
-                          }
+                      )
+                          : BlocBuilder<CartCubit, CartState>(
+                        bloc: cartCubit,
+                        builder: (context, cartState) {
+                          final int currentQty =
+                          cartCubit.getQuantity(_buildProductToAdd());
 
-                          final String finalName = _selectedVariation != null
-                              ? '${widget.product.name} ($_selectedVariation)'
-                              : widget.product.name;
-                          final String finalNameAr =
-                          widget.product.nameAr.trim().isNotEmpty
-                              ? (_selectedVariation != null
-                              ? '${widget.product.nameAr} ($_selectedVariation)'
-                              : widget.product.nameAr)
-                              : '';
-                          final String finalNameEn =
-                          widget.product.nameEn.trim().isNotEmpty
-                              ? (_selectedVariation != null
-                              ? '${widget.product.nameEn} ($_selectedVariation)'
-                              : widget.product.nameEn)
-                              : '';
-
-                          final productToAdd = ProductModel(
-                            id: widget.product.id,
-                            name: finalName,
-                            nameAr: finalNameAr,
-                            nameEn: finalNameEn,
-                            description: widget.product.description,
-                            descriptionAr: widget.product.descriptionAr,
-                            descriptionEn: widget.product.descriptionEn,
-                            price: widget.product.price,
-                            imageUrl: widget.product.imageUrl,
-                            images: widget.product.images,
-                            variations: widget.product.variations,
-                            category: widget.product.category,
-                            inStock: widget.product.inStock,
-                            isActive: widget.product.isActive,
-                            batches: widget.product.batches,
-                          );
-
-                          final cartCubit = getIt<CartCubit>();
-                          final currentQtyInCart =
-                          cartCubit.getQuantity(productToAdd);
-
-                          if (currentQtyInCart >=
-                              widget.product.stockQuantity) {
-                            HapticFeedback.heavyImpact();
-                            _showCenterDialog(
-                              ar ? 'تنبيه للمخزون' : 'Stock Alert',
-                              ar
-                                  ? 'عذراً، أقصى كمية متوفرة هي ${AppLanguageHelper.formatNumbers(widget.product.stockQuantity.toString(), true)} فقط وقد وصلت إليها بالفعل.'
-                                  : 'Sorry, the maximum available quantity is ${widget.product.stockQuantity} and you have already reached it.',
-                              isSuccess: false,
-                            );
-                            return;
-                          }
-
-                          cartCubit.addToCart(productToAdd);
-
-                          _showCenterDialog(
-                            ar ? 'تمت الإضافة بنجاح' : 'Added Successfully',
-                            ar
-                                ? 'تم إضافة المنتج إلى السلة بنجاح 🛒'
-                                : 'Product added to cart successfully 🛒',
-                            isSuccess: true,
+                          return Row(
+                            children: [
+                              Expanded(
+                                flex: 5,
+                                child: SizedBox(
+                                  height: 50,
+                                  child: AnimatedSwitcher(
+                                    duration:
+                                    const Duration(milliseconds: 220),
+                                    child: currentQty == 0
+                                        ? SizedBox(
+                                      key: const ValueKey(
+                                        'add_btn',
+                                      ),
+                                      width: double.infinity,
+                                      height: 50,
+                                      child: ElevatedButton.icon(
+                                        style: ElevatedButton
+                                            .styleFrom(
+                                          backgroundColor:
+                                          primaryNavy,
+                                          foregroundColor:
+                                          Colors.white,
+                                          elevation: 0,
+                                          padding:
+                                          const EdgeInsets
+                                              .symmetric(
+                                            horizontal: 10,
+                                          ),
+                                          shape:
+                                          RoundedRectangleBorder(
+                                            borderRadius:
+                                            BorderRadius
+                                                .circular(12),
+                                          ),
+                                        ),
+                                        onPressed: () =>
+                                            _handleAddOrIncrease(
+                                              isInStock: isInStock,
+                                            ),
+                                        icon: const Icon(
+                                          Icons
+                                              .add_shopping_cart_rounded,
+                                          size: 19,
+                                        ),
+                                        label: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(
+                                            context.tr(
+                                              'أضف للسلة',
+                                              'Add to Cart',
+                                            ),
+                                            style: const TextStyle(
+                                              fontSize: 14.5,
+                                              fontWeight:
+                                              FontWeight.bold,
+                                              fontFamily: 'Cairo',
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                        : Container(
+                                      key: const ValueKey(
+                                        'qty_stepper',
+                                      ),
+                                      height: 50,
+                                      decoration: BoxDecoration(
+                                        color: primaryNavy,
+                                        borderRadius:
+                                        BorderRadius.circular(
+                                          12,
+                                        ),
+                                        border: Border.all(
+                                          color: brandOrange,
+                                          width: 1.4,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisAlignment:
+                                        MainAxisAlignment
+                                            .spaceBetween,
+                                        children: [
+                                          IconButton(
+                                            onPressed:
+                                            _handleDecrease,
+                                            icon: Icon(
+                                              currentQty == 1
+                                                  ? Icons
+                                                  .delete_outline_rounded
+                                                  : Icons
+                                                  .remove_rounded,
+                                              color: Colors.white,
+                                              size: 20,
+                                            ),
+                                          ),
+                                          Text(
+                                            context.fmtNum(
+                                              currentQty,
+                                            ),
+                                            style: TextStyle(
+                                              color: brandOrange,
+                                              fontSize: 17,
+                                              fontWeight:
+                                              FontWeight.bold,
+                                              fontFamily: 'Cairo',
+                                            ),
+                                          ),
+                                          IconButton(
+                                            onPressed: () =>
+                                                _handleAddOrIncrease(
+                                                  isInStock: isInStock,
+                                                ),
+                                            icon: const Icon(
+                                              Icons.add_rounded,
+                                              color: Colors.white,
+                                              size: 20,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                flex: 4,
+                                child: SizedBox(
+                                  height: 50,
+                                  child: ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: brandOrange,
+                                      foregroundColor: Colors.white,
+                                      elevation: 0,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius:
+                                        BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                    onPressed: () => _handleBuyNow(
+                                      isInStock: isInStock,
+                                    ),
+                                    icon: const Icon(
+                                      Icons
+                                          .shopping_cart_checkout_rounded,
+                                      size: 19,
+                                    ),
+                                    label: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        context.tr(
+                                          'اشترِ الآن',
+                                          'Buy Now',
+                                        ),
+                                        style: const TextStyle(
+                                          fontSize: 14.5,
+                                          fontWeight: FontWeight.bold,
+                                          fontFamily: 'Cairo',
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           );
                         },
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              isInStock
-                                  ? Icons.shopping_cart_checkout_rounded
-                                  : Icons.block_rounded,
-                              color: Colors.white,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              isInStock
-                                  ? context.tr('أضف للسلة', 'Add to Cart')
-                                  : context.tr('نفذت الكمية', 'Out of Stock'),
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
-                                fontFamily: 'Cairo',
-                              ),
-                            ),
-                          ],
-                        ),
                       ),
                     ),
                   ),

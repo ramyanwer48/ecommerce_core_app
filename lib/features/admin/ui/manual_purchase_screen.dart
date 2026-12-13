@@ -4,8 +4,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/localization/locale_cubit.dart';
 import '../../purchases/services/purchase_service.dart';
 
-typedef _ItemMap = Map<String, dynamic>;
-
 class ManualPurchaseScreen extends StatefulWidget {
   const ManualPurchaseScreen({super.key});
 
@@ -17,52 +15,119 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
   static const String _suppliersCollection = 'suppliers';
 
   final TextEditingController _supplierController = TextEditingController();
-  final TextEditingController _invoiceNumberController = TextEditingController();
+  final TextEditingController _invoiceNumberController =
+  TextEditingController();
   late TextEditingController _dateController;
   late DateTime _selectedDate;
 
   final TextEditingController _discountController =
   TextEditingController(text: '0');
   final TextEditingController _taxController = TextEditingController(text: '0');
-  bool _isDiscountPercent = false;
+  final TextEditingController _shippingController =
+  TextEditingController(text: '0');
+  final TextEditingController _printedTotalController = TextEditingController();
 
-  final List<_ItemMap> _invoiceItems = [];
+  bool _isDiscountPercent = false;
+  bool _distributeDiscountToFifo = true;
+  bool _shippingIncludedInSupplierBill = false;
+
+  final List<PurchaseJsonMap> _invoiceItems = [];
   bool _isSaving = false;
 
   final ScrollController _scrollController = ScrollController();
 
   double? _currentGlobalMargin;
 
-  List<String> _suggestedSuppliers = [];
-  List<String> _suggestedInvoiceNumbers = [];
-  List<String> _suggestedProductNames = [];
-  List<String> _suggestedQuantities = [];
-  List<String> _suggestedPrices = [];
+  PurchaseStringList _suggestedSuppliers = [];
+  PurchaseStringList _suggestedInvoiceNumbers = [];
+  PurchaseStringList _suggestedProductNames = [];
+  PurchaseStringList _suggestedQuantities = [];
+  PurchaseStringList _suggestedPrices = [];
 
-  List<_ItemMap> _allRegisteredProducts = [];
+  List<PurchaseJsonMap> _allRegisteredProducts = [];
 
   final Color primaryNavy = const Color(0xFF0D1B2A);
   final Color brandOrange = Colors.orange.shade600;
   final Color bgSoftColor = const Color(0xFFF4F7FB);
+  final Color alertRed = Colors.red.shade600;
+  final Color successGreen = const Color(0xFF10B981);
+
+  String _formatDisplayDate(DateTime date) {
+    final String day = date.day.toString().padLeft(2, '0');
+    final String month = date.month.toString().padLeft(2, '0');
+    return '$day/$month/${date.year}';
+  }
+
+  void _disposeControllerSafely(TextEditingController controller) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      try {
+        controller.dispose();
+      } catch (_) {}
+    });
+  }
+
+  void _disposeItemResources(PurchaseJsonMap item, {bool deferred = false}) {
+    final List<TextEditingController?> controllers = [
+      item['qtyController'] as TextEditingController?,
+      item['conversionFactorController'] as TextEditingController?,
+      item['priceController'] as TextEditingController?,
+      item['sellingPriceController'] as TextEditingController?,
+      item['nameController'] as TextEditingController?,
+      item['barcodeController'] as TextEditingController?,
+      item['brandController'] as TextEditingController?,
+      item['modelController'] as TextEditingController?,
+    ];
+    final List<FocusNode?> focusNodes = [
+      item['nameFocus'] as FocusNode?,
+      item['qtyFocus'] as FocusNode?,
+      item['convFocus'] as FocusNode?,
+      item['priceFocus'] as FocusNode?,
+      item['sellFocus'] as FocusNode?,
+    ];
+
+    void disposeNow() {
+      for (final controller in controllers) {
+        try {
+          controller?.dispose();
+        } catch (_) {}
+      }
+      for (final node in focusNodes) {
+        try {
+          node?.dispose();
+        } catch (_) {}
+      }
+    }
+
+    if (deferred) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => disposeNow());
+    } else {
+      disposeNow();
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _selectedDate = DateTime.now();
     _dateController = TextEditingController(
-      text:
-      "${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}",
+      text: _formatDisplayDate(_selectedDate),
     );
+    _loadRegisteredProducts();
+  }
 
-    FirebaseFirestore.instance.collection('products').get().then((snapshot) {
-      if (mounted) {
-        _allRegisteredProducts = snapshot.docs.map((doc) {
-          var data = doc.data();
-          data['id'] = doc.id;
-          return data;
-        }).toList();
-      }
-    });
+  Future<void> _loadRegisteredProducts() async {
+    try {
+      final snapshot =
+      await FirebaseFirestore.instance.collection('products').get();
+      if (!mounted) return;
+      _allRegisteredProducts = snapshot.docs.map((doc) {
+        final PurchaseJsonMap data = PurchaseJsonMap.from(doc.data());
+        data['id'] = doc.id;
+        return data;
+      }).toList();
+    } catch (e) {
+      debugPrint('Error loading products: $e');
+    }
   }
 
   @override
@@ -72,27 +137,25 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
     _dateController.dispose();
     _discountController.dispose();
     _taxController.dispose();
+    _shippingController.dispose();
+    _printedTotalController.dispose();
     _scrollController.dispose();
-    for (var item in _invoiceItems) {
-      (item['qtyController'] as TextEditingController?)?.dispose();
-      (item['conversionFactorController'] as TextEditingController?)
-          ?.dispose();
-      (item['priceController'] as TextEditingController?)?.dispose();
-      (item['sellingPriceController'] as TextEditingController?)?.dispose();
-      (item['nameController'] as TextEditingController?)?.dispose();
-      (item['nameFocus'] as FocusNode?)?.dispose();
-      (item['qtyFocus'] as FocusNode?)?.dispose();
-      (item['convFocus'] as FocusNode?)?.dispose();
-      (item['priceFocus'] as FocusNode?)?.dispose();
-      (item['sellFocus'] as FocusNode?)?.dispose();
+    for (final item in _invoiceItems) {
+      _disposeItemResources(item);
     }
     super.dispose();
   }
 
-  String _formatNumber(dynamic val) {
-    if (val == null) return '0';
-    double? number = double.tryParse(val.toString());
-    if (number == null) return val.toString();
+  double _getSafeDouble(dynamic value) {
+    if (value == null) return 0.0;
+    if (value is num) return value.toDouble();
+    return double.tryParse(value.toString().trim()) ?? 0.0;
+  }
+
+  String _formatNumber(dynamic value) {
+    if (value == null) return '0';
+    final double? number = double.tryParse(value.toString());
+    if (number == null) return value.toString();
     if (number == number.toInt()) {
       return number.toInt().toString();
     }
@@ -101,59 +164,108 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
 
   double get _grossAmount {
     return _invoiceItems.fold(0.0, (totalSum, item) {
-      double price = double.tryParse(
+      final double price = double.tryParse(
         (item['priceController'] as TextEditingController).text,
       ) ??
           0.0;
-      int qty = int.tryParse(
+      final int quantity = int.tryParse(
         (item['qtyController'] as TextEditingController).text,
       ) ??
           0;
-      return totalSum + (price * qty);
+      return totalSum + (price * quantity);
     });
   }
 
   double get _discountAmount {
-    double discountVal = double.tryParse(_discountController.text) ?? 0.0;
-    if (_isDiscountPercent) {
-      return _grossAmount * (discountVal / 100);
-    }
-    return discountVal;
+    final double discountVal =
+        double.tryParse(_discountController.text) ?? 0.0;
+    if (discountVal <= 0) return 0.0;
+    final double computed =
+    _isDiscountPercent ? _grossAmount * (discountVal / 100.0) : discountVal;
+    return computed.clamp(0.0, _grossAmount).toDouble();
   }
 
   double get _taxAmount {
-    double taxPercent = double.tryParse(_taxController.text) ?? 0.0;
-    return (_grossAmount - _discountAmount) * (taxPercent / 100);
+    final double taxPercent = double.tryParse(_taxController.text) ?? 0.0;
+    if (taxPercent <= 0) return 0.0;
+    return (_grossAmount - _discountAmount) * (taxPercent / 100.0);
   }
 
-  double get _netAmount {
+  double get _shippingAmount {
+    final double value = double.tryParse(_shippingController.text) ?? 0.0;
+    return value < 0 ? 0.0 : value;
+  }
+
+  double get _baseNetAmount {
     return (_grossAmount - _discountAmount) + _taxAmount;
+  }
+
+  double get _finalSupplierPayable {
+    return _shippingIncludedInSupplierBill
+        ? _baseNetAmount + _shippingAmount
+        : _baseNetAmount;
+  }
+
+  double get _inventoryTargetValue {
+    return _distributeDiscountToFifo
+        ? _baseNetAmount + _shippingAmount
+        : _baseNetAmount + _discountAmount + _shippingAmount;
+  }
+
+  /// حساب التكلفة الصافية للقطعة (FIFO) بعد توزيع النولون والضريبة والخصم
+  double _computeLandedUnitCost(PurchaseJsonMap item) {
+    final double cartonPrice = double.tryParse(
+      (item['priceController'] as TextEditingController).text,
+    ) ??
+        0.0;
+    final int qtyCarton = int.tryParse(
+      (item['qtyController'] as TextEditingController).text,
+    ) ??
+        0;
+    int conversion = int.tryParse(
+      (item['conversionFactorController'] as TextEditingController).text,
+    ) ??
+        1;
+    if (conversion <= 0) conversion = 1;
+
+    final int totalPieces = qtyCarton * conversion;
+    if (totalPieces <= 0) return cartonPrice / conversion;
+
+    final double rawItemTotal = cartonPrice * qtyCarton;
+    final double gross = _grossAmount;
+    if (gross <= 0) return cartonPrice / conversion;
+
+    final double totalAdjustment = _inventoryTargetValue - gross;
+    final double itemAdjustment = totalAdjustment * (rawItemTotal / gross);
+    final double landedTotal =
+    (rawItemTotal + itemAdjustment).clamp(0.0, double.infinity).toDouble();
+    return landedTotal / totalPieces;
   }
 
   void _updateTotal() => setState(() {});
 
-  void _calculateSellingPrice(_ItemMap item, double percentage) {
-    double costPrice = double.tryParse(
-      (item['priceController'] as TextEditingController).text,
-    ) ??
-        0.0;
-    double conversion = double.tryParse(
-      (item['conversionFactorController'] as TextEditingController).text,
-    ) ??
-        1.0;
-    if (conversion <= 0) conversion = 1.0;
-
-    double unitCost = costPrice / conversion;
-    double sellingPrice = unitCost + (unitCost * (percentage / 100));
+  void _calculateSellingPrice(PurchaseJsonMap item, double percentage) {
+    final double unitCost = _computeLandedUnitCost(item);
+    final double sellingPrice = unitCost + (unitCost * (percentage / 100.0));
     (item['sellingPriceController'] as TextEditingController).text =
         _formatNumber(sellingPrice);
+  }
+
+  void _recalculateAutoMargins() {
+    for (final item in _invoiceItems) {
+      final double? margin =
+          item['itemMargin'] as double? ?? _currentGlobalMargin;
+      if (margin != null) {
+        _calculateSellingPrice(item, margin);
+      }
+    }
   }
 
   void _applyGlobalProfitMargin(double percentage) {
     final bool isArabic = context.isArabicRead;
     setState(() {
       _currentGlobalMargin = percentage;
-      for (var item in _invoiceItems) {
+      for (final item in _invoiceItems) {
         if (item['isCustomMargin'] != true) {
           item['itemMargin'] = percentage;
           _calculateSellingPrice(item, percentage);
@@ -171,15 +283,13 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
   void _applyItemProfitMargin(int index, double percentage) {
     final bool isArabic = context.isArabicRead;
     setState(() {
-      var item = _invoiceItems[index];
+      final PurchaseJsonMap item = _invoiceItems[index];
       item['itemMargin'] = percentage;
-
       if (_currentGlobalMargin != null && percentage == _currentGlobalMargin) {
         item['isCustomMargin'] = false;
       } else {
         item['isCustomMargin'] = true;
       }
-
       _calculateSellingPrice(item, percentage);
     });
     _showCustomSnackBar(
@@ -193,7 +303,7 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
   void _showProfitMarginModal({int? targetItemIndex}) {
     final bool isArabic = context.isArabicRead;
     FocusManager.instance.primaryFocus?.unfocus();
-    List<double> presetMargins = [
+    const List<double> presetMargins = [
       10,
       15,
       20,
@@ -207,7 +317,7 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
       200,
     ];
 
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
@@ -316,7 +426,9 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                 OutlinedButton.icon(
                   onPressed: () {
                     Navigator.pop(ctx);
-                    _showCustomPercentageDialog(targetItemIndex: targetItemIndex);
+                    _showCustomPercentageDialog(
+                      targetItemIndex: targetItemIndex,
+                    );
                   },
                   icon: Icon(Icons.add_rounded, color: brandOrange),
                   label: Text(
@@ -348,8 +460,8 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
 
   void _showCustomPercentageDialog({int? targetItemIndex}) {
     final bool isArabic = context.isArabicRead;
-    TextEditingController customController = TextEditingController();
-    showDialog(
+    final TextEditingController customController = TextEditingController();
+    showDialog<void>(
       context: context,
       builder: (ctx) => Directionality(
         textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
@@ -385,13 +497,13 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
             ),
             ElevatedButton(
               onPressed: () {
-                double? val = double.tryParse(customController.text);
-                if (val != null) {
+                final double? value = double.tryParse(customController.text);
+                if (value != null) {
                   Navigator.pop(ctx);
                   if (targetItemIndex == null) {
-                    _applyGlobalProfitMargin(val);
+                    _applyGlobalProfitMargin(value);
                   } else {
-                    _applyItemProfitMargin(targetItemIndex, val);
+                    _applyItemProfitMargin(targetItemIndex, value);
                   }
                 }
               },
@@ -407,13 +519,13 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
           ],
         ),
       ),
-    );
+    ).whenComplete(() => _disposeControllerSafely(customController));
   }
 
   void _showSupplierPickerModal() {
     final bool isArabic = context.isArabicRead;
     FocusManager.instance.primaryFocus?.unfocus();
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -457,7 +569,7 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                       child: CircularProgressIndicator(color: brandOrange),
                     );
                   }
-                  var docs = snapshot.data!.docs;
+                  final docs = snapshot.data!.docs;
                   if (docs.isEmpty) {
                     return Padding(
                       padding: const EdgeInsets.all(24.0),
@@ -473,20 +585,23 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                     shrinkWrap: true,
                     itemCount: docs.length,
                     itemBuilder: (context, index) {
-                      var data = docs[index].data() as Map<String, dynamic>;
-                      String sName = (data['name'] ?? '').toString();
+                      final Object? rawData = docs[index].data();
+                      final String supplierName = rawData is Map
+                          ? (rawData['name'] ?? '').toString()
+                          : '';
                       return ListTile(
-                        leading:
-                        Icon(Icons.storefront, color: brandOrange),
+                        leading: Icon(Icons.storefront, color: brandOrange),
                         title: Text(
-                          sName,
+                          supplierName,
                           style: const TextStyle(
                             fontFamily: 'Cairo',
                             fontWeight: FontWeight.bold,
                           ),
                         ),
                         onTap: () {
-                          setState(() => _supplierController.text = sName);
+                          setState(
+                                () => _supplierController.text = supplierName,
+                          );
                           Navigator.pop(ctx);
                         },
                       );
@@ -523,8 +638,7 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
     if (picked != null && picked != _selectedDate) {
       setState(() {
         _selectedDate = picked;
-        _dateController.text =
-        "${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}";
+        _dateController.text = _formatDisplayDate(picked);
       });
     }
   }
@@ -532,7 +646,7 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
   Future<void> _extractTextFromClipboard() async {
     final bool isArabic = context.isArabicRead;
     FocusManager.instance.primaryFocus?.unfocus();
-    ClipboardData? clipboardData =
+    final ClipboardData? clipboardData =
     await Clipboard.getData(Clipboard.kTextPlain);
 
     if (clipboardData == null ||
@@ -545,23 +659,23 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
       return;
     }
 
-    String text = clipboardData.text!;
+    final String text = clipboardData.text!;
     _suggestedSuppliers.clear();
     _suggestedInvoiceNumbers.clear();
     _suggestedProductNames.clear();
     _suggestedQuantities.clear();
     _suggestedPrices.clear();
 
-    List<String> lines = text.split(RegExp(r'\r?\n'));
+    final PurchaseStringList lines = text.split(RegExp(r'\r?\n'));
 
-    for (String line in lines) {
+    for (final line in lines) {
       String cleanLine = line.trim();
       if (cleanLine.isEmpty) continue;
 
       if (RegExp(
         r'(?:مورد|المورد|للمورد|شركة|محلات|مؤسسة|العميل)[\s:*-]*(.+)',
       ).hasMatch(cleanLine)) {
-        String supplierName = cleanLine
+        final String supplierName = cleanLine
             .replaceAll(
           RegExp(
             r'(اسم|المورد|للمورد|شركة|محلات|مؤسسة|العميل|جديد|:|-|\(|\))',
@@ -576,12 +690,12 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
         continue;
       }
 
-      var invMatch = RegExp(
+      final Match? invoiceMatch = RegExp(
         r'(?:فاتورة|رقم|inv|invoice)[\s:#*-]*([a-zA-Z0-9-]+)',
         caseSensitive: false,
       ).firstMatch(cleanLine);
-      if (invMatch != null) {
-        String invNumber = invMatch.group(1)!.trim();
+      if (invoiceMatch != null) {
+        final String invNumber = invoiceMatch.group(1)!.trim();
         if (invNumber.length > 2 &&
             !RegExp(r'^(202[0-9]|203[0-9])$').hasMatch(invNumber)) {
           _suggestedInvoiceNumbers.add(invNumber);
@@ -595,15 +709,15 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
         continue;
       }
 
-      RegExp numRegex = RegExp(r'\b\d+(\.\d+)?\b');
-      Iterable<Match> numMatches = numRegex.allMatches(cleanLine);
-      for (Match m in numMatches) {
-        double? val = double.tryParse(m.group(0)!);
-        if (val != null) {
-          if (val > 100 || m.group(0)!.contains('.')) {
-            _suggestedPrices.add(_formatNumber(val));
-          } else if (val > 0 && val <= 100) {
-            _suggestedQuantities.add(_formatNumber(val));
+      final RegExp numRegex = RegExp(r'\b\d+(\.\d+)?\b');
+      final Iterable<Match> numMatches = numRegex.allMatches(cleanLine);
+      for (final match in numMatches) {
+        final double? value = double.tryParse(match.group(0)!);
+        if (value != null) {
+          if (value > 100 || match.group(0)!.contains('.')) {
+            _suggestedPrices.add(_formatNumber(value));
+          } else if (value > 0 && value <= 100) {
+            _suggestedQuantities.add(_formatNumber(value));
           }
         }
       }
@@ -661,37 +775,32 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
   }
 
   void _clearForm() {
+    final List<PurchaseJsonMap> oldItems = List<PurchaseJsonMap>.from(
+      _invoiceItems,
+    );
     setState(() {
       _supplierController.clear();
       _invoiceNumberController.clear();
       _discountController.text = '0';
       _taxController.text = '0';
+      _shippingController.text = '0';
+      _printedTotalController.clear();
+      _distributeDiscountToFifo = true;
+      _shippingIncludedInSupplierBill = false;
       _currentGlobalMargin = null;
       _selectedDate = DateTime.now();
-      _dateController.text =
-      "${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}";
+      _dateController.text = _formatDisplayDate(_selectedDate);
 
       _suggestedSuppliers.clear();
       _suggestedInvoiceNumbers.clear();
       _suggestedProductNames.clear();
       _suggestedQuantities.clear();
       _suggestedPrices.clear();
-
-      for (var item in _invoiceItems) {
-        (item['nameController'] as TextEditingController?)?.dispose();
-        (item['qtyController'] as TextEditingController?)?.dispose();
-        (item['priceController'] as TextEditingController?)?.dispose();
-        (item['conversionFactorController'] as TextEditingController?)
-            ?.dispose();
-        (item['sellingPriceController'] as TextEditingController?)?.dispose();
-        (item['nameFocus'] as FocusNode?)?.dispose();
-        (item['qtyFocus'] as FocusNode?)?.dispose();
-        (item['convFocus'] as FocusNode?)?.dispose();
-        (item['priceFocus'] as FocusNode?)?.dispose();
-        (item['sellFocus'] as FocusNode?)?.dispose();
-      }
       _invoiceItems.clear();
     });
+    for (final item in oldItems) {
+      _disposeItemResources(item, deferred: true);
+    }
   }
 
   void _showCustomSnackBar(String message, bool isSuccess) {
@@ -715,14 +824,13 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                 style: const TextStyle(
                   fontFamily: 'Cairo',
                   fontWeight: FontWeight.bold,
-                  fontSize: 14,
+                  fontSize: 13.5,
                 ),
               ),
             ),
           ],
         ),
-        backgroundColor:
-        isSuccess ? const Color(0xFF10B981) : Colors.red.shade600,
+        backgroundColor: isSuccess ? successGreen : alertRed,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         margin: const EdgeInsets.all(20),
@@ -730,8 +838,8 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
     );
   }
 
-  void _showSmartMenu(
-      BuildContext context,
+  /// Modal لاختيار القيم المستخرجة من الحافظة (بدون أي Dropdown / PopupMenu)
+  void _showSmartPickerModal(
       TextEditingController controller,
       String fieldCategory,
       bool isItemName,
@@ -739,40 +847,38 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
     final bool isArabic = context.isArabicRead;
     FocusManager.instance.primaryFocus?.unfocus();
 
-    List<String> sourceList = [];
-    String menuTitle = '';
+    PurchaseStringList sourceList = [];
+    String modalTitle = '';
     IconData titleIcon = Icons.list;
 
     switch (fieldCategory) {
       case 'supplier':
         sourceList = _suggestedSuppliers;
-        menuTitle = isArabic
-            ? 'أسماء الموردين المستخرجة'
-            : 'Extracted Suppliers';
+        modalTitle =
+        isArabic ? 'أسماء الموردين المستخرجة' : 'Extracted Suppliers';
         titleIcon = Icons.store_mall_directory_rounded;
         break;
       case 'invoice':
         sourceList = _suggestedInvoiceNumbers;
-        menuTitle = isArabic
+        modalTitle = isArabic
             ? 'أرقام الفواتير المستخرجة'
             : 'Extracted Invoice Numbers';
         titleIcon = Icons.receipt_long_rounded;
         break;
       case 'product':
         sourceList = _suggestedProductNames;
-        menuTitle = isArabic
-            ? 'أسماء الأصناف المستخرجة'
-            : 'Extracted Product Names';
+        modalTitle =
+        isArabic ? 'أسماء الأصناف المستخرجة' : 'Extracted Product Names';
         titleIcon = Icons.inventory_2_rounded;
         break;
       case 'qty':
         sourceList = _suggestedQuantities;
-        menuTitle = isArabic ? 'الكميات المستخرجة' : 'Extracted Quantities';
+        modalTitle = isArabic ? 'الكميات المستخرجة' : 'Extracted Quantities';
         titleIcon = Icons.production_quantity_limits_rounded;
         break;
       case 'price':
         sourceList = _suggestedPrices;
-        menuTitle = isArabic ? 'الأسعار المستخرجة' : 'Extracted Prices';
+        modalTitle = isArabic ? 'الأسعار المستخرجة' : 'Extracted Prices';
         titleIcon = Icons.monetization_on_rounded;
         break;
     }
@@ -789,146 +895,121 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
       return;
     }
 
-    List<PopupMenuEntry<String>> menuItems = [
-      PopupMenuItem<String>(
-        enabled: false,
-        height: 35,
-        child: Row(
-          children: [
-            Icon(titleIcon, size: 16, color: Colors.grey),
-            const SizedBox(width: 8),
-            Text(
-              menuTitle,
-              style: const TextStyle(
-                fontFamily: 'Cairo',
-                fontSize: 12,
-                color: Colors.grey,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ),
+    showModalBottomSheet<String>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      const PopupMenuDivider(height: 1),
-    ];
-
-    for (String item in sourceList) {
-      menuItems.add(
-        PopupMenuItem<String>(
-          value: item,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
+      backgroundColor: Colors.white,
+      builder: (ctx) => Directionality(
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                (fieldCategory == 'price' ||
-                    fieldCategory == 'qty' ||
-                    fieldCategory == 'invoice')
-                    ? Icons.tag_rounded
-                    : Icons.label_important_rounded,
-                size: 16,
-                color: brandOrange.withValues(alpha: 0.7),
+              Container(
+                width: 40,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: fieldCategory == 'supplier'
-                    ? FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Text(
-                    item,
-                    maxLines: 1,
-                    style: TextStyle(
-                      fontFamily: 'Cairo',
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                      color: primaryNavy,
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Icon(titleIcon, color: brandOrange, size: 22),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      modalTitle,
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                        color: primaryNavy,
+                      ),
                     ),
                   ),
-                )
-                    : Text(
-                  item,
-                  maxLines: 2,
-                  overflow: TextOverflow.visible,
-                  style: TextStyle(
-                    fontFamily: 'Cairo',
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                    color: primaryNavy,
-                  ),
+                ],
+              ),
+              const Divider(height: 18),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: sourceList.length,
+                  itemBuilder: (_, idx) {
+                    final String val = sourceList[idx];
+                    return ListTile(
+                      leading: Icon(
+                        (fieldCategory == 'price' ||
+                            fieldCategory == 'qty' ||
+                            fieldCategory == 'invoice')
+                            ? Icons.tag_rounded
+                            : Icons.label_important_rounded,
+                        color: brandOrange,
+                        size: 18,
+                      ),
+                      title: Text(
+                        val,
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                          color: primaryNavy,
+                        ),
+                      ),
+                      onTap: () => Navigator.pop(ctx, val),
+                    );
+                  },
                 ),
               ),
             ],
           ),
         ),
-      );
-    }
-
-    final RenderBox button = context.findRenderObject() as RenderBox;
-    final RenderBox overlay =
-    Overlay.of(context).context.findRenderObject() as RenderBox;
-    final RelativeRect position = RelativeRect.fromRect(
-      Rect.fromPoints(
-        button.localToGlobal(
-          Offset(0, button.size.height),
-          ancestor: overlay,
-        ),
-        button.localToGlobal(
-          button.size.bottomRight(Offset.zero),
-          ancestor: overlay,
-        ),
       ),
-      Offset.zero & overlay.size,
-    );
-
-    showMenu<String>(
-      context: context,
-      position: position,
-      items: menuItems,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      color: Colors.white,
-      elevation: 8,
     ).then((String? value) {
-      if (value != null) {
-        controller.text = value;
-        controller.selection = const TextSelection.collapsed(offset: 0);
+      if (value == null || !mounted) return;
+      controller.text = value;
+      controller.selection = TextSelection.collapsed(offset: value.length);
 
-        if (isItemName) {
-          int currentIndex = _invoiceItems
-              .indexWhere((item) => item['nameController'] == controller);
-          if (currentIndex != -1 &&
-              _invoiceItems[currentIndex]['isNewProduct'] == true) {
-            int internalExistIndex = _invoiceItems.indexWhere(
-                  (item) =>
-              item['mappedName'] == value &&
-                  _invoiceItems.indexOf(item) != currentIndex,
-            );
-            if (internalExistIndex != -1) {
-              _invoiceItems.removeAt(currentIndex);
-              _showInternalDuplicateWarning(internalExistIndex, value);
-            } else {
-              var similar = _checkSimilarProduct(value);
-              if (similar != null) {
-                Future.delayed(const Duration(milliseconds: 300), () {
-                  if (mounted) {
-                    _showSimilarityWarningDialog(
-                      currentIndex,
-                      similar,
-                      value,
-                    );
-                  }
-                });
-              }
-            }
+      if (isItemName) {
+        final int currentIndex = _invoiceItems
+            .indexWhere((item) => item['nameController'] == controller);
+        if (currentIndex != -1 &&
+            _invoiceItems[currentIndex]['isNewProduct'] == true) {
+          final PurchaseJsonMap currentItem = _invoiceItems[currentIndex];
+          currentItem['mappedName'] = value;
+          currentItem['displayName'] = value;
+          currentItem['rawAiName'] = value;
+
+          final int internalExistIndex = _invoiceItems.indexWhere(
+                (item) =>
+            PurchaseService.normalizeSearchText(
+              (item['mappedName'] ?? '').toString(),
+            ) ==
+                PurchaseService.normalizeSearchText(value) &&
+                _invoiceItems.indexOf(item) != currentIndex,
+          );
+          if (internalExistIndex != -1) {
+            final PurchaseJsonMap removed =
+            _invoiceItems.removeAt(currentIndex);
+            _disposeItemResources(removed, deferred: true);
+            _showInternalDuplicateWarning(internalExistIndex, value);
+          } else {
+            _evaluateMatchForItem(currentItem);
           }
         }
-        setState(() {});
-        FocusManager.instance.primaryFocus?.unfocus();
       }
+
+      _recalculateAutoMargins();
+      setState(() {});
+      FocusManager.instance.primaryFocus?.unfocus();
     });
   }
 
   Widget? _buildSmartIcon(
-      BuildContext context,
       TextEditingController controller, {
         required String fieldCategory,
         bool isItemName = false,
@@ -972,8 +1053,326 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
         'Pick from extracted data',
       ),
       onPressed: () =>
-          _showSmartMenu(context, controller, fieldCategory, isItemName),
+          _showSmartPickerModal(controller, fieldCategory, isItemName),
     );
+  }
+
+  /// ربط صنف بمنتج مسجل كدفعة FIFO جديدة
+  void _linkItemToExistingProduct(
+      PurchaseJsonMap item,
+      PurchaseJsonMap dbProduct, {
+        int matchLevel = 0,
+        String reasonAr = '',
+        String reasonEn = '',
+      }) {
+    final String name = (dbProduct['name'] ?? '').toString();
+    item['isNewProduct'] = false;
+    item['forceNewProduct'] = false;
+    item['mappedId'] = dbProduct['id'];
+    item['mappedName'] = name;
+    item['displayName'] = name;
+    item['rawAiName'] = name;
+    item['mainCategory'] = (dbProduct['category'] ?? 'الكل').toString();
+    item['subCategory'] = (dbProduct['subCategory'] ?? 'الكل').toString();
+    item['lastCostPrice'] = _getSafeDouble(dbProduct['costPrice']);
+    item['suggestedMatch'] = null;
+    item['matchLevel'] = matchLevel;
+    item['matchReasonAr'] = reasonAr;
+    item['matchReasonEn'] = reasonEn;
+
+    (item['nameController'] as TextEditingController).text = name;
+    if (dbProduct['barcode'] != null &&
+        dbProduct['barcode'].toString().trim().isNotEmpty) {
+      (item['barcodeController'] as TextEditingController).text =
+          dbProduct['barcode'].toString().trim();
+    }
+    if (dbProduct['brand'] != null &&
+        dbProduct['brand'].toString().trim().isNotEmpty) {
+      (item['brandController'] as TextEditingController).text =
+          dbProduct['brand'].toString().trim();
+    }
+    if (dbProduct['modelNumber'] != null &&
+        dbProduct['modelNumber'].toString().trim().isNotEmpty) {
+      (item['modelController'] as TextEditingController).text =
+          dbProduct['modelNumber'].toString().trim();
+    }
+
+    final double currentPriceField = double.tryParse(
+      (item['priceController'] as TextEditingController).text,
+    ) ??
+        0.0;
+    if (currentPriceField <= 0 && _getSafeDouble(dbProduct['costPrice']) > 0) {
+      (item['priceController'] as TextEditingController).text =
+          _formatNumber(dbProduct['costPrice']);
+    }
+
+    final double currentSellField = double.tryParse(
+      (item['sellingPriceController'] as TextEditingController).text,
+    ) ??
+        0.0;
+    if (currentSellField <= 0 && _getSafeDouble(dbProduct['price']) > 0) {
+      (item['sellingPriceController'] as TextEditingController).text =
+          _formatNumber(dbProduct['price']);
+    }
+
+    final Object? rawImages = dbProduct['imageUrls'];
+    if (rawImages is List) {
+      item['imageUrls'] = rawImages
+          .map((e) => e?.toString().trim() ?? '')
+          .where((u) => u.isNotEmpty)
+          .toList();
+    } else if (dbProduct['imageUrl'] != null &&
+        dbProduct['imageUrl'].toString().trim().isNotEmpty) {
+      item['imageUrls'] = <String>[dbProduct['imageUrl'].toString().trim()];
+    }
+  }
+
+  /// فصل الصنف كمنتج مستقل (مواصفة / حالة مختلفة)
+  void _markItemAsIndependent(PurchaseJsonMap item) {
+    item['isNewProduct'] = true;
+    item['forceNewProduct'] = true;
+    item['mappedId'] = null;
+    item['suggestedMatch'] = null;
+    item['matchLevel'] = 0;
+    item['matchReasonAr'] = '';
+    item['matchReasonEn'] = '';
+    item['lastCostPrice'] = 0.0;
+  }
+
+  /// تشغيل محرك المطابقة بـ 3 مستويات على صنف واحد
+  void _evaluateMatchForItem(PurchaseJsonMap item) {
+    if (item['forceNewProduct'] == true || item['isNewProduct'] != true) {
+      return;
+    }
+
+    final ProductMatchResult? match = PurchaseService.findProductMatch(
+      existingProducts: _allRegisteredProducts,
+      name: (item['nameController'] as TextEditingController).text,
+      barcode: (item['barcodeController'] as TextEditingController).text,
+      brand: (item['brandController'] as TextEditingController).text,
+      modelNumber: (item['modelController'] as TextEditingController).text,
+    );
+
+    if (match == null) {
+      item['suggestedMatch'] = null;
+      item['matchLevel'] = 0;
+      item['matchReasonAr'] = '';
+      item['matchReasonEn'] = '';
+    } else {
+      item['suggestedMatch'] = match.product;
+      item['matchLevel'] = match.level;
+      item['matchReasonAr'] = match.reasonAr;
+      item['matchReasonEn'] = match.reasonEn;
+    }
+  }
+
+  /// Modal قرار الأدمن للتكرار (دمج كدفعة FIFO جديدة أم منتج مستقل لمواصفة/حالة مختلفة)
+  void _showDuplicateDecisionModal(
+      PurchaseJsonMap item,
+      PurchaseJsonMap matchedProduct,
+      ) {
+    final bool isArabic = context.isArabicRead;
+    final String currency = isArabic ? 'ج.م' : 'EGP';
+    FocusManager.instance.primaryFocus?.unfocus();
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Directionality(
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade300,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Icon(
+                    Icons.compare_arrows_rounded,
+                    color: brandOrange,
+                    size: 26,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isArabic
+                          ? 'قرار مطابقة التكرار (${item['matchReasonAr']})'
+                          : 'Duplicate Decision (${item['matchReasonEn']})',
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                        color: primaryNavy,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const Divider(height: 20),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: bgSoftColor,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.grey.shade300),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isArabic ? 'الصنف في الفاتورة:' : 'Item in Invoice:',
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 11,
+                        color: Colors.grey,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      (item['nameController'] as TextEditingController).text,
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: primaryNavy,
+                      ),
+                    ),
+                    const Divider(height: 16),
+                    Text(
+                      isArabic
+                          ? 'المنتج المسجل بالمخزون:'
+                          : 'Existing Stock Product:',
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 11,
+                        color: Colors.teal,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      (matchedProduct['name'] ?? '').toString(),
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.teal,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      isArabic
+                          ? 'المخزون: ${context.fmtNum(matchedProduct['stockQuantity'] ?? 0)} • آخر تكلفة: ${context.fmtNum(_formatNumber(matchedProduct['costPrice'] ?? 0))} $currency • البيع: ${context.fmtNum(_formatNumber(matchedProduct['price'] ?? 0))} $currency'
+                          : 'Stock: ${matchedProduct['stockQuantity'] ?? 0} • Last Cost: ${_formatNumber(matchedProduct['costPrice'] ?? 0)} $currency • Sell: ${_formatNumber(matchedProduct['price'] ?? 0)} $currency',
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 11.5,
+                        color: Colors.grey.shade700,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                onPressed: () {
+                  setState(() {
+                    _linkItemToExistingProduct(
+                      item,
+                      matchedProduct,
+                      matchLevel: item['matchLevel'] as int? ?? 2,
+                      reasonAr: item['matchReasonAr']?.toString() ?? '',
+                      reasonEn: item['matchReasonEn']?.toString() ?? '',
+                    );
+                  });
+                  Navigator.pop(ctx);
+                  _showCustomSnackBar(
+                    isArabic
+                        ? 'تم ربط الصنف كدفعة FIFO جديدة!'
+                        : 'Linked as new FIFO batch!',
+                    true,
+                  );
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: successGreen,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                icon: const Icon(Icons.merge_type_rounded),
+                label: Text(
+                  isArabic
+                      ? 'دمج كدفعة FIFO جديدة على نفس المنتج'
+                      : 'Merge as New FIFO Batch',
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () {
+                  setState(() => _markItemAsIndependent(item));
+                  Navigator.pop(ctx);
+                },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: primaryNavy,
+                  side: BorderSide(color: primaryNavy, width: 1.5),
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                icon: const Icon(Icons.fiber_new_rounded),
+                label: Text(
+                  isArabic
+                      ? 'منتج مستقل لمواصفة / حالة مختلفة'
+                      : 'Independent Product (Different Spec/Condition)',
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _attachItemListeners(PurchaseJsonMap item) {
+    void onCostOrConversionChanged() {
+      _recalculateAutoMargins();
+      _updateTotal();
+    }
+
+    (item['priceController'] as TextEditingController)
+        .addListener(onCostOrConversionChanged);
+    (item['conversionFactorController'] as TextEditingController)
+        .addListener(onCostOrConversionChanged);
+    (item['qtyController'] as TextEditingController)
+        .addListener(onCostOrConversionChanged);
   }
 
   void _openMultiSelectProductsDialog() {
@@ -981,12 +1380,12 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
     final String currency = isArabic ? 'ج.م' : 'EGP';
     FocusManager.instance.primaryFocus?.unfocus();
 
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) {
-        final List<_ItemMap> tempSelectedProducts = [];
+        final List<PurchaseJsonMap> tempSelectedProducts = [];
 
         return StatefulBuilder(
           builder: (context, setSheetState) {
@@ -1066,7 +1465,7 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                               ),
                             );
                           }
-                          var products = snapshot.data!.docs;
+                          final products = snapshot.data!.docs;
                           if (products.isEmpty) {
                             return Center(
                               child: Text(
@@ -1086,27 +1485,32 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                             itemCount: products.length,
                             itemBuilder: (context, index) {
                               final doc = products[index];
-                              final data = doc.data() as Map<String, dynamic>;
+                              final Object? rawData = doc.data();
+                              final PurchaseJsonMap data = rawData is Map
+                                  ? PurchaseJsonMap.from(rawData)
+                                  : PurchaseJsonMap();
 
-                              bool isAlreadyInInvoice = _invoiceItems.any(
+                              final bool isAlreadyInInvoice = _invoiceItems.any(
                                     (item) => item['mappedId'] == doc.id,
                               );
-                              bool isSelectedHere = tempSelectedProducts.any(
+                              final bool isSelectedHere =
+                              tempSelectedProducts.any(
                                     (item) => item['mappedId'] == doc.id,
                               );
-                              bool isChecked =
+                              final bool isChecked =
                                   isAlreadyInInvoice || isSelectedHere;
 
                               String? thumbUrl;
-                              if (data['imageUrls'] != null &&
-                                  (data['imageUrls'] as List).isNotEmpty) {
-                                thumbUrl = data['imageUrls'][0];
+                              final Object? rawImgs = data['imageUrls'];
+                              if (rawImgs is List && rawImgs.isNotEmpty) {
+                                thumbUrl = rawImgs.first?.toString();
                               } else if (data['imageUrl'] != null &&
                                   data['imageUrl'].toString().isNotEmpty) {
-                                thumbUrl = data['imageUrl'];
+                                thumbUrl = data['imageUrl'].toString();
                               }
 
-                              final String nameAr = (data['name'] ?? '').toString();
+                              final String nameAr =
+                              (data['name'] ?? '').toString();
                               final String nameEn =
                               (data['nameEn'] ?? '').toString().trim();
                               final String displayName = isArabic
@@ -1116,7 +1520,8 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                               return CheckboxListTile(
                                 activeColor: primaryNavy,
                                 checkColor: Colors.white,
-                                secondary: thumbUrl != null
+                                secondary: thumbUrl != null &&
+                                    thumbUrl.isNotEmpty
                                     ? ClipRRect(
                                   borderRadius: BorderRadius.circular(8),
                                   child: Image.network(
@@ -1124,6 +1529,17 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                     width: 45,
                                     height: 45,
                                     fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) => Container(
+                                      width: 45,
+                                      height: 45,
+                                      color: bgSoftColor,
+                                      child: Icon(
+                                        Icons.inventory_2_rounded,
+                                        color: primaryNavy.withValues(
+                                          alpha: 0.5,
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 )
                                     : Container(
@@ -1136,8 +1552,9 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                   ),
                                   child: Icon(
                                     Icons.inventory_2_rounded,
-                                    color:
-                                    primaryNavy.withValues(alpha: 0.5),
+                                    color: primaryNavy.withValues(
+                                      alpha: 0.5,
+                                    ),
                                   ),
                                 ),
                                 title: Text(
@@ -1168,32 +1585,52 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                     : (bool? value) {
                                   setSheetState(() {
                                     if (value == true) {
+                                      final PurchaseStringList urls = [];
+                                      if (rawImgs is List) {
+                                        for (final u in rawImgs) {
+                                          final s =
+                                              u?.toString().trim() ?? '';
+                                          if (s.isNotEmpty) urls.add(s);
+                                        }
+                                      } else if (data['imageUrl'] !=
+                                          null &&
+                                          data['imageUrl']
+                                              .toString()
+                                              .trim()
+                                              .isNotEmpty) {
+                                        urls.add(
+                                          data['imageUrl']
+                                              .toString()
+                                              .trim(),
+                                        );
+                                      }
+
                                       tempSelectedProducts.add(
-                                        Map<String, dynamic>.from({
+                                        PurchaseJsonMap.from({
                                           'mappedId': doc.id,
                                           'mappedName': nameAr,
                                           'displayName': displayName,
+                                          'barcode':
+                                          (data['barcode'] ?? '')
+                                              .toString(),
+                                          'brand': (data['brand'] ?? '')
+                                              .toString(),
+                                          'modelNumber':
+                                          (data['modelNumber'] ?? '')
+                                              .toString(),
                                           'category':
                                           data['category'] ?? 'الكل',
                                           'subCategory':
                                           data['subCategory'] ??
                                               'الكل',
-                                          'lastCostPrice':
-                                          data['costPrice'] ?? 0.0,
+                                          'lastCostPrice': _getSafeDouble(
+                                            data['costPrice'],
+                                          ),
                                           'lastSellingPrice':
-                                          data['price'] ?? 0.0,
-                                          'imageUrls': data['imageUrls'] !=
-                                              null
-                                              ? List<String>.from(
-                                            data['imageUrls'],
-                                          )
-                                              : (data['imageUrl'] !=
-                                              null &&
-                                              data['imageUrl']
-                                                  .toString()
-                                                  .isNotEmpty
-                                              ? [data['imageUrl']]
-                                              : <String>[]),
+                                          _getSafeDouble(
+                                            data['price'],
+                                          ),
+                                          'imageUrls': urls,
                                         }),
                                       );
                                     } else {
@@ -1225,33 +1662,52 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                           ),
                           onPressed: () {
                             setState(() {
-                              for (var prod in tempSelectedProducts) {
-                                final _ItemMap newItem =
-                                Map<String, dynamic>.from({
-                                  'mappedName': prod['mappedName'],
-                                  'displayName': prod['displayName'],
-                                  'rawAiName': prod['mappedName'],
-                                  'mappedId': prod['mappedId'],
+                              for (final product in tempSelectedProducts) {
+                                final PurchaseJsonMap newItem =
+                                PurchaseJsonMap.from({
+                                  'mappedName': product['mappedName'],
+                                  'displayName': product['displayName'],
+                                  'rawAiName': product['mappedName'],
+                                  'mappedId': product['mappedId'],
                                   'isNewProduct': false,
-                                  'mainCategory': prod['category'],
-                                  'subCategory': prod['subCategory'],
-                                  'imageUrls': prod['imageUrls'],
+                                  'forceNewProduct': false,
+                                  'suggestedMatch': null,
+                                  'matchLevel': 0,
+                                  'matchReasonAr': '',
+                                  'matchReasonEn': '',
+                                  'lastCostPrice': product['lastCostPrice'],
+                                  'mainCategory': product['category'],
+                                  'subCategory': product['subCategory'],
+                                  'imageUrls': product['imageUrls'],
                                   'itemMargin': _currentGlobalMargin,
                                   'isCustomMargin': false,
                                   'nameController': TextEditingController(
-                                    text: prod['mappedName'],
+                                    text: (product['mappedName'] ?? '')
+                                        .toString(),
+                                  ),
+                                  'barcodeController': TextEditingController(
+                                    text: (product['barcode'] ?? '').toString(),
+                                  ),
+                                  'brandController': TextEditingController(
+                                    text: (product['brand'] ?? '').toString(),
+                                  ),
+                                  'modelController': TextEditingController(
+                                    text: (product['modelNumber'] ?? '')
+                                        .toString(),
                                   ),
                                   'conversionFactorController':
                                   TextEditingController(text: '1'),
                                   'qtyController':
                                   TextEditingController(text: '1'),
                                   'priceController': TextEditingController(
-                                    text: _formatNumber(prod['lastCostPrice']),
+                                    text: _formatNumber(
+                                      product['lastCostPrice'],
+                                    ),
                                   ),
                                   'sellingPriceController':
                                   TextEditingController(
                                     text: _formatNumber(
-                                      prod['lastSellingPrice'],
+                                      product['lastSellingPrice'],
                                     ),
                                   ),
                                   'nameFocus': FocusNode(),
@@ -1261,40 +1717,7 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                   'sellFocus': FocusNode(),
                                 });
 
-                                (newItem['priceController']
-                                as TextEditingController)
-                                    .addListener(() {
-                                  _updateTotal();
-                                  double? currentMargin =
-                                      newItem['itemMargin'] as double? ??
-                                          _currentGlobalMargin;
-                                  if (currentMargin != null) {
-                                    _calculateSellingPrice(
-                                      newItem,
-                                      currentMargin,
-                                    );
-                                  }
-                                });
-                                (newItem['conversionFactorController']
-                                as TextEditingController)
-                                    .addListener(() {
-                                  _updateTotal();
-                                  double? currentMargin =
-                                      newItem['itemMargin'] as double? ??
-                                          _currentGlobalMargin;
-                                  if (currentMargin != null) {
-                                    _calculateSellingPrice(
-                                      newItem,
-                                      currentMargin,
-                                    );
-                                  }
-                                });
-                                (newItem['qtyController']
-                                as TextEditingController)
-                                    .addListener(() {
-                                  _updateTotal();
-                                });
-
+                                _attachItemListeners(newItem);
                                 _invoiceItems.add(newItem);
                               }
                             });
@@ -1328,18 +1751,27 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
     FocusManager.instance.primaryFocus?.unfocus();
 
     setState(() {
-      final _ItemMap newItem = Map<String, dynamic>.from({
+      final PurchaseJsonMap newItem = PurchaseJsonMap.from({
         'mappedName': '',
         'displayName': '',
         'rawAiName': '',
         'mappedId': null,
         'isNewProduct': true,
+        'forceNewProduct': false,
+        'suggestedMatch': null,
+        'matchLevel': 0,
+        'matchReasonAr': '',
+        'matchReasonEn': '',
+        'lastCostPrice': 0.0,
         'mainCategory': 'الكل',
         'subCategory': 'الكل',
         'imageUrls': <String>[],
         'itemMargin': _currentGlobalMargin,
         'isCustomMargin': false,
         'nameController': TextEditingController(),
+        'barcodeController': TextEditingController(),
+        'brandController': TextEditingController(),
+        'modelController': TextEditingController(),
         'conversionFactorController': TextEditingController(text: '1'),
         'qtyController': TextEditingController(text: '1'),
         'priceController': TextEditingController(text: '0'),
@@ -1351,34 +1783,14 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
         'sellFocus': FocusNode(),
       });
 
-      (newItem['priceController'] as TextEditingController).addListener(() {
-        _updateTotal();
-        double? currentMargin =
-            newItem['itemMargin'] as double? ?? _currentGlobalMargin;
-        if (currentMargin != null) {
-          _calculateSellingPrice(newItem, currentMargin);
-        }
-      });
-      (newItem['conversionFactorController'] as TextEditingController)
-          .addListener(() {
-        _updateTotal();
-        double? currentMargin =
-            newItem['itemMargin'] as double? ?? _currentGlobalMargin;
-        if (currentMargin != null) {
-          _calculateSellingPrice(newItem, currentMargin);
-        }
-      });
-      (newItem['qtyController'] as TextEditingController).addListener(() {
-        _updateTotal();
-      });
-
+      _attachItemListeners(newItem);
       _invoiceItems.add(newItem);
     });
   }
 
-  void _showInternalDuplicateWarning(int existingIndex, String prodName) {
+  void _showInternalDuplicateWarning(int existingIndex, String productName) {
     final bool isArabic = context.isArabicRead;
-    showDialog(
+    showDialog<void>(
       context: context,
       builder: (ctx) => Directionality(
         textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
@@ -1395,8 +1807,8 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
           ),
           content: Text(
             isArabic
-                ? 'الصنف "$prodName" مضاف بالفعل في هذه الفاتورة. هل تريد زيادة كميته بمقدار 1 بدلاً من إضافته كسطر جديد؟'
-                : 'Item "$prodName" is already in this invoice. Increase its quantity by 1 instead of adding a new row?',
+                ? 'الصنف "$productName" مضاف بالفعل في هذه الفاتورة. هل تريد زيادة كميته بمقدار 1 بدلاً من إضافته كسطر جديد؟'
+                : 'Item "$productName" is already in this invoice. Increase its quantity by 1 instead of adding a new row?',
             style: const TextStyle(fontFamily: 'Cairo'),
           ),
           actions: [
@@ -1410,7 +1822,7 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
             ElevatedButton(
               onPressed: () {
                 setState(() {
-                  int currentQty = int.tryParse(
+                  final int currentQuantity = int.tryParse(
                     (_invoiceItems[existingIndex]['qtyController']
                     as TextEditingController)
                         .text,
@@ -1418,7 +1830,7 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                       0;
                   (_invoiceItems[existingIndex]['qtyController']
                   as TextEditingController)
-                      .text = (currentQty + 1).toString();
+                      .text = (currentQuantity + 1).toString();
                 });
                 Navigator.pop(ctx);
                 _showCustomSnackBar(
@@ -1444,277 +1856,185 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
     );
   }
 
-  _ItemMap? _checkSimilarProduct(String inputName) {
-    if (inputName.trim().length < 3) return null;
+  /// بوابة التدقيق والأمان قبل الاعتماد (شذوذ السعر + الخسارة + مطابقة الإجمالي + التكرارات غير المحسومة)
+  Future<bool> _confirmSafetyAuditBeforeSave() async {
+    final bool isArabic = context.isArabicRead;
+    final PurchaseStringList warnings = [];
 
-    Map<String, String> commonTranslations = {
-      'samsung': 'سامسونج',
-      'iphone': 'ايفون',
-      'charger': 'شاحن',
-      'cable': 'كابل',
-      'screen': 'شاشة',
-      'mouse': 'ماوس',
-      'cover': 'جراب',
-      'glass': 'اسكرينة',
-    };
-
-    String normalize(String s) {
-      String temp = s.toLowerCase();
-      commonTranslations.forEach(
-            (eng, ar) => temp = temp.replaceAll(eng, ar),
+    final double printedTotal =
+        double.tryParse(_printedTotalController.text.trim()) ?? 0.0;
+    if (printedTotal > 0 && (printedTotal - _finalSupplierPayable).abs() > 1.0) {
+      warnings.add(
+        isArabic
+            ? '• فرق في رياضيات الفاتورة: الصافي المحسوب (${_formatNumber(_finalSupplierPayable)}) يختلف عن الإجمالي المطبوع (${_formatNumber(printedTotal)}) بفارق ${_formatNumber((printedTotal - _finalSupplierPayable).abs())}.'
+            : '• Invoice math mismatch: Calculated net (${_formatNumber(_finalSupplierPayable)}) differs from printed total (${_formatNumber(printedTotal)}).',
       );
-      return temp
-          .replaceAll('أ', 'ا')
-          .replaceAll('إ', 'ا')
-          .replaceAll('آ', 'ا')
-          .replaceAll('ة', 'ه')
-          .replaceAll('ى', 'ي')
-          .replaceAll(RegExp(r'[^a-z0-9ا-ي]'), '');
     }
-
-    String normInput = normalize(inputName);
-
-    for (var prod in _allRegisteredProducts) {
-      String prodName = (prod['name'] ?? '').toString();
-      String normProd = normalize(prodName);
-      if (normProd.isEmpty) continue;
-
-      if (normProd == normInput) return prod;
-      if (normInput.length > 5 &&
-          normProd.length > 5 &&
-          (normProd.contains(normInput) || normInput.contains(normProd))) {
-        return prod;
-      }
-    }
-    return null;
-  }
-
-  void _showSimilarityWarningDialog(
-      int itemIndex,
-      _ItemMap similarProduct,
-      String typedName,
-      ) {
-    final bool isArabic = context.isArabicRead;
-    FocusManager.instance.primaryFocus?.unfocus();
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => Directionality(
-        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
-        child: AlertDialog(
-          shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: Row(
-            children: [
-              const Icon(
-                Icons.warning_amber_rounded,
-                color: Colors.orange,
-                size: 28,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  isArabic ? 'صنف مشابه موجود' : 'Similar Product Found',
-                  style: const TextStyle(
-                    fontFamily: 'Cairo',
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          content: RichText(
-            text: TextSpan(
-              style: const TextStyle(
-                fontFamily: 'Cairo',
-                fontSize: 14,
-                color: Colors.black87,
-              ),
-              children: [
-                TextSpan(
-                  text: isArabic
-                      ? 'أنت تحاول إضافة:\n'
-                      : 'You are trying to add:\n',
-                ),
-                TextSpan(
-                  text: '"$typedName"\n\n',
-                  style: TextStyle(
-                    color: Colors.red.shade700,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                TextSpan(
-                  text: isArabic
-                      ? 'وهو يشبه الصنف المسجل:\n'
-                      : 'Which matches existing product:\n',
-                ),
-                TextSpan(
-                  text: '"${similarProduct['name']}"\n\n',
-                  style: TextStyle(
-                    color: Colors.teal.shade700,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
-                  ),
-                ),
-                TextSpan(
-                  text: isArabic
-                      ? 'هل ندمجهم معاً لتحديث المخزون؟'
-                      : 'Merge them to update existing stock?',
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(
-                isArabic ? 'لا، اتركه جديد' : 'No, Keep as New',
-                style: const TextStyle(fontFamily: 'Cairo', color: Colors.grey),
-              ),
-            ),
-            ElevatedButton.icon(
-              onPressed: () {
-                setState(() {
-                  var item = _invoiceItems[itemIndex];
-                  item['isNewProduct'] = false;
-                  item['mappedId'] = similarProduct['id'];
-                  item['mappedName'] = similarProduct['name'];
-                  item['displayName'] = similarProduct['name'];
-                  item['rawAiName'] = similarProduct['name'];
-                  (item['nameController'] as TextEditingController).text =
-                  similarProduct['name'];
-
-                  (item['priceController'] as TextEditingController).text =
-                      _formatNumber(similarProduct['costPrice'] ?? 0);
-                  (item['sellingPriceController'] as TextEditingController)
-                      .text = _formatNumber(similarProduct['price'] ?? 0);
-
-                  item['imageUrls'] = similarProduct['imageUrls'] != null
-                      ? List<String>.from(similarProduct['imageUrls'])
-                      : (similarProduct['imageUrl'] != null
-                      ? [similarProduct['imageUrl']]
-                      : <String>[]);
-                });
-                Navigator.pop(ctx);
-                _showCustomSnackBar(
-                  isArabic
-                      ? 'تم دمج الصنف بنجاح!'
-                      : 'Items merged successfully!',
-                  true,
-                );
-              },
-              icon: const Icon(Icons.merge_type_rounded, size: 18),
-              label: Text(
-                isArabic ? 'نعم، ادمج الصنفين' : 'Yes, Merge Items',
-                style: const TextStyle(
-                  fontFamily: 'Cairo',
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: brandOrange,
-                foregroundColor: Colors.white,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<bool> _confirmProfitGuardIfNeeded() async {
-    final bool isArabic = context.isArabicRead;
-    final List<String> warnings = [];
 
     for (int i = 0; i < _invoiceItems.length; i++) {
-      final item = _invoiceItems[i];
-      final String name = item['isNewProduct']
+      final PurchaseJsonMap item = _invoiceItems[i];
+      final String name = item['isNewProduct'] == true
           ? (item['nameController'] as TextEditingController).text.trim()
           : (item['displayName'] ?? item['mappedName'] ?? '').toString().trim();
-      final double costCarton = double.tryParse(
-        (item['priceController'] as TextEditingController).text,
-      ) ??
-          0.0;
-      int conv = int.tryParse(
-        (item['conversionFactorController'] as TextEditingController).text,
-      ) ??
-          1;
-      if (conv <= 0) conv = 1;
-      final double unitCost = costCarton / conv;
-      final double sellPrice = double.tryParse(
+      final String itemLabel = name.isEmpty ? '#${i + 1}' : name;
+
+      final Object? rawSuggested = item['suggestedMatch'];
+      if (rawSuggested is Map && item['isNewProduct'] == true) {
+        warnings.add(
+          isArabic
+              ? '• تكرار غير محسوم ($itemLabel): يشبه "${rawSuggested['name']}" — لم تقرر بعد الدمج أو الفصل.'
+              : '• Unresolved duplicate ($itemLabel): similar to "${rawSuggested['name']}".',
+        );
+      }
+
+      final double landedUnitCost = _computeLandedUnitCost(item);
+      final double previousCost = _getSafeDouble(item['lastCostPrice']);
+      final double sellingPrice = double.tryParse(
         (item['sellingPriceController'] as TextEditingController).text,
       ) ??
           0.0;
 
-      if (sellPrice > 0 && unitCost > 0 && sellPrice <= unitCost) {
-        warnings.add(
-          isArabic
-              ? '• ${name.isEmpty ? 'صنف #${i + 1}' : name}: البيع (${_formatNumber(sellPrice)}) أقل من أو يساوي تكلفة القطعة (${_formatNumber(unitCost)}).'
-              : '• ${name.isEmpty ? 'Item #${i + 1}' : name}: Sell (${_formatNumber(sellPrice)}) <= Cost (${_formatNumber(unitCost)}).',
-        );
+      final PriceAnomalyResult? anomaly = PurchaseService.checkPriceAnomaly(
+        newUnitCost: landedUnitCost,
+        previousUnitCost: previousCost,
+        sellingPrice: sellingPrice,
+        itemName: itemLabel,
+      );
+      if (anomaly != null && anomaly.hasAnyWarning) {
+        warnings.add(isArabic ? anomaly.messageAr : anomaly.messageEn);
       }
     }
 
     if (warnings.isEmpty) return true;
 
-    final bool? proceed = await showDialog<bool>(
+    final bool? proceed = await showModalBottomSheet<bool>(
       context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
       builder: (ctx) => Directionality(
         textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
-        child: AlertDialog(
-          shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-          title: Row(
+        child: Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.78,
+          ),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Icon(Icons.warning_amber_rounded, color: brandOrange, size: 26),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  isArabic ? 'تنبيه هامش الربح' : 'Profit Margin Alert',
-                  style: TextStyle(
-                    fontFamily: 'Cairo',
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
-                    color: primaryNavy,
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade300,
+                    borderRadius: BorderRadius.circular(10),
                   ),
                 ),
               ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Icon(Icons.shield_outlined, color: alertRed, size: 28),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isArabic
+                          ? 'صمام أمان المشتريات (${context.fmtNum(warnings.length)} تنبيه)'
+                          : 'Purchase Safety Guard (${warnings.length} alerts)',
+                      style: TextStyle(
+                        fontFamily: 'Cairo',
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                        color: primaryNavy,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const Divider(height: 20),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: warnings
+                        .map(
+                          (warningText) => Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.orange.shade50,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: brandOrange.withValues(alpha: 0.6),
+                          ),
+                        ),
+                        child: Text(
+                          warningText,
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 12.5,
+                            height: 1.45,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.black87,
+                          ),
+                        ),
+                      ),
+                    )
+                        .toList(),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: Text(
+                        isArabic ? 'مراجعة وتعديل' : 'Review & Fix',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: brandOrange,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: Text(
+                        isArabic ? 'اعتماد على مسؤوليتي' : 'Approve Anyway',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
-          content: Text(
-            '${warnings.join('\n')}\n\n${isArabic ? 'هل تريد اعتماد الفاتورة رغم ذلك؟' : 'Approve invoice anyway?'}',
-            style: const TextStyle(
-              fontFamily: 'Cairo',
-              fontSize: 13,
-              height: 1.5,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(
-                isArabic ? 'مراجعة الأسعار' : 'Review Prices',
-                style: const TextStyle(
-                  fontFamily: 'Cairo',
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              style: ElevatedButton.styleFrom(backgroundColor: brandOrange),
-              child: Text(
-                isArabic ? 'اعتماد على أي حال' : 'Approve Anyway',
-                style: const TextStyle(
-                  fontFamily: 'Cairo',
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ],
         ),
       ),
     );
@@ -1723,13 +2043,12 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
   }
 
   Future<void> _saveInvoice() async {
+    if (_isSaving) return;
     final bool isArabic = context.isArabicRead;
 
     if (_supplierController.text.trim().isEmpty) {
       _showCustomSnackBar(
-        isArabic
-            ? 'يجب إدخال اسم المورد'
-            : 'Supplier name is required',
+        isArabic ? 'يجب إدخال اسم المورد' : 'Supplier name is required',
         false,
       );
       return;
@@ -1751,9 +2070,12 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
       return;
     }
 
-    for (var item in _invoiceItems) {
-      if (item['isNewProduct'] &&
-          ((item['nameController'] as TextEditingController).text.trim().isEmpty)) {
+    for (final item in _invoiceItems) {
+      if (item['isNewProduct'] == true &&
+          (item['nameController'] as TextEditingController)
+              .text
+              .trim()
+              .isEmpty) {
         _showCustomSnackBar(
           isArabic
               ? 'يوجد صنف جديد بدون اسم، يرجى كتابة اسمه'
@@ -1763,20 +2085,20 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
         return;
       }
 
-      double price = double.tryParse(
+      final double price = double.tryParse(
         (item['priceController'] as TextEditingController).text,
       ) ??
           0.0;
-      int qty = int.tryParse(
+      final int quantity = int.tryParse(
         (item['qtyController'] as TextEditingController).text,
       ) ??
           0;
-      int conversion = int.tryParse(
+      final int conversion = int.tryParse(
         (item['conversionFactorController'] as TextEditingController).text,
       ) ??
           1;
 
-      if (price <= 0 || qty <= 0 || conversion <= 0) {
+      if (price <= 0 || quantity <= 0 || conversion <= 0) {
         _showCustomSnackBar(
           isArabic
               ? 'تأكد من صحة كميات وأسعار الصنف'
@@ -1787,44 +2109,61 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
       }
     }
 
-    final bool marginOk = await _confirmProfitGuardIfNeeded();
-    if (!marginOk || !mounted) return;
+    final bool auditOk = await _confirmSafetyAuditBeforeSave();
+    if (!auditOk || !mounted) return;
 
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _isSaving = true);
 
     try {
-      final List<_ItemMap> finalItemsToSave = _invoiceItems
+      final List<PurchaseJsonMap> finalItemsToSave = _invoiceItems
           .map(
-            (item) => Map<String, dynamic>.from({
-          'mappedName': item['isNewProduct']
-              ? (item['nameController'] as TextEditingController).text
+            (item) => PurchaseJsonMap.from({
+          'mappedName': item['isNewProduct'] == true
+              ? (item['nameController'] as TextEditingController)
+              .text
+              .trim()
               : item['mappedName'],
           'rawAiName': item['rawAiName'],
           'mappedId': item['mappedId'],
           'isNewProduct': item['isNewProduct'],
+          'forceNewProduct': item['forceNewProduct'] == true,
+          'barcode': (item['barcodeController'] as TextEditingController)
+              .text
+              .trim(),
+          'brand': (item['brandController'] as TextEditingController)
+              .text
+              .trim(),
+          'modelNumber': (item['modelController'] as TextEditingController)
+              .text
+              .trim(),
           'mainCategory': item['mainCategory'],
           'subCategory': item['subCategory'],
-          'conversionFactor': int.parse(
-            (item['conversionFactorController'] as TextEditingController)
+          'conversionFactor': int.tryParse(
+            (item['conversionFactorController']
+            as TextEditingController)
                 .text,
-          ),
+          ) ??
+              1,
           'imageUrls': item['imageUrls'] ?? <String>[],
-          'qty': int.parse(
+          'qty': int.tryParse(
             (item['qtyController'] as TextEditingController).text,
-          ),
-          'price': double.parse(
+          ) ??
+              1,
+          'price': double.tryParse(
             (item['priceController'] as TextEditingController).text,
-          ),
-          'sellingPrice': double.parse(
-            (item['sellingPriceController'] as TextEditingController).text,
-          ),
+          ) ??
+              0.0,
+          'sellingPrice': double.tryParse(
+            (item['sellingPriceController'] as TextEditingController)
+                .text,
+          ) ??
+              0.0,
         }),
       )
           .toList();
 
-      final purchaseService = PurchaseService();
-      await purchaseService.processApprovedInvoice(
+      await PurchaseService().processApprovedInvoice(
         supplierName: _supplierController.text.trim(),
         invoiceNumber: _invoiceNumberController.text.trim(),
         invoiceDate: _selectedDate,
@@ -1832,24 +2171,32 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
         source: 'manual_clipboard_smart',
         discountAmount: _discountAmount,
         taxAmount: _taxAmount,
-        netPayableOverride: _netAmount,
+        landedShippingCost: _shippingAmount,
+        distributeDiscountToFifo: _distributeDiscountToFifo,
+        shippingIncludedInSupplierBill: _shippingIncludedInSupplierBill,
+        netPayableOverride: _baseNetAmount,
       );
 
       if (mounted) {
         _showCustomSnackBar(
           isArabic
-              ? 'تم اعتماد الفاتورة بنجاح'
-              : 'Invoice approved successfully',
+              ? 'تم اعتماد الفاتورة وتحديث الـ FIFO بنجاح'
+              : 'Invoice approved and FIFO updated successfully',
           true,
         );
         _clearForm();
+        await _loadRegisteredProducts();
       }
     } catch (e) {
       if (mounted) {
+        final String cleanError =
+        e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
         _showCustomSnackBar(
-          isArabic
+          cleanError.isNotEmpty
+              ? cleanError
+              : (isArabic
               ? 'حدث خطأ أثناء الاعتماد'
-              : 'An error occurred while approving',
+              : 'An error occurred while approving'),
           false,
         );
       }
@@ -1982,8 +2329,14 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
             ),
           );
           if (confirm == true && context.mounted) {
+            final List<PurchaseJsonMap> oldItems = List<PurchaseJsonMap>.from(
+              _invoiceItems,
+            );
             _invoiceItems.clear();
             setState(() {});
+            for (final item in oldItems) {
+              _disposeItemResources(item, deferred: true);
+            }
             Future.delayed(Duration.zero, () {
               if (context.mounted) Navigator.pop(context);
             });
@@ -2111,108 +2464,96 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                           ],
                         ),
                         const SizedBox(height: 16),
-                        Builder(
-                          builder: (iconContext) {
-                            return TextFormField(
-                              controller: _supplierController,
-                              maxLines: 2,
-                              minLines: 1,
-                              style: const TextStyle(
-                                fontFamily: 'Cairo',
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13,
-                              ),
-                              decoration: InputDecoration(
-                                labelText: context.tr(
-                                  'اسم المورد / الشركة',
-                                  'Supplier / Company Name',
+                        TextFormField(
+                          controller: _supplierController,
+                          maxLines: 2,
+                          minLines: 1,
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: context.tr(
+                              'اسم المورد / الشركة',
+                              'Supplier / Company Name',
+                            ),
+                            labelStyle: const TextStyle(
+                              fontSize: 13,
+                              color: Colors.grey,
+                              fontFamily: 'Cairo',
+                            ),
+                            prefixIcon: Icon(
+                              Icons.store_rounded,
+                              color: primaryNavy,
+                            ),
+                            suffixIcon: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_buildSmartIcon(
+                                  _supplierController,
+                                  fieldCategory: 'supplier',
+                                ) !=
+                                    null)
+                                  _buildSmartIcon(
+                                    _supplierController,
+                                    fieldCategory: 'supplier',
+                                  )!,
+                                IconButton(
+                                  tooltip: context.tr(
+                                    'اختر من الموردين المسجلين',
+                                    'Select registered supplier',
+                                  ),
+                                  icon: Icon(
+                                    Icons.storefront_rounded,
+                                    color: brandOrange,
+                                  ),
+                                  onPressed: _showSupplierPickerModal,
                                 ),
-                                labelStyle: const TextStyle(
-                                  fontSize: 13,
-                                  color: Colors.grey,
-                                  fontFamily: 'Cairo',
-                                ),
-                                prefixIcon: Icon(
-                                  Icons.store_rounded,
-                                  color: primaryNavy,
-                                ),
-                                suffixIcon: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (_buildSmartIcon(
-                                      iconContext,
-                                      _supplierController,
-                                      fieldCategory: 'supplier',
-                                    ) !=
-                                        null)
-                                      _buildSmartIcon(
-                                        iconContext,
-                                        _supplierController,
-                                        fieldCategory: 'supplier',
-                                      )!,
-                                    IconButton(
-                                      tooltip: context.tr(
-                                        'اختر من الموردين المسجلين',
-                                        'Select registered supplier',
-                                      ),
-                                      icon: Icon(
-                                        Icons
-                                            .arrow_drop_down_circle_outlined,
-                                        color: brandOrange,
-                                      ),
-                                      onPressed: _showSupplierPickerModal,
-                                    ),
-                                  ],
-                                ),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  borderSide: BorderSide.none,
-                                ),
-                                filled: true,
-                                fillColor: bgSoftColor,
-                              ),
-                            );
-                          },
+                              ],
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide.none,
+                            ),
+                            filled: true,
+                            fillColor: bgSoftColor,
+                          ),
                         ),
                         const SizedBox(height: 12),
-                        Builder(
-                          builder: (iconContext) {
-                            return TextFormField(
-                              controller: _invoiceNumberController,
-                              keyboardType: TextInputType.text,
-                              style: const TextStyle(
-                                fontFamily: 'Cairo',
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
-                              ),
-                              decoration: InputDecoration(
-                                labelText: context.tr(
-                                  'رقم الفاتورة (مطلوب)',
-                                  'Invoice Number (Required)',
-                                ),
-                                labelStyle: const TextStyle(
-                                  fontSize: 13,
-                                  color: Colors.grey,
-                                  fontFamily: 'Cairo',
-                                ),
-                                prefixIcon: const Icon(
-                                  Icons.numbers_rounded,
-                                  color: Colors.grey,
-                                ),
-                                suffixIcon: _buildSmartIcon(
-                                  iconContext,
-                                  _invoiceNumberController,
-                                  fieldCategory: 'invoice',
-                                ),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  borderSide: BorderSide.none,
-                                ),
-                                filled: true,
-                                fillColor: bgSoftColor,
-                              ),
-                            );
-                          },
+                        TextFormField(
+                          controller: _invoiceNumberController,
+                          keyboardType: TextInputType.text,
+                          style: const TextStyle(
+                            fontFamily: 'Cairo',
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: context.tr(
+                              'رقم الفاتورة (مطلوب)',
+                              'Invoice Number (Required)',
+                            ),
+                            labelStyle: const TextStyle(
+                              fontSize: 13,
+                              color: Colors.grey,
+                              fontFamily: 'Cairo',
+                            ),
+                            prefixIcon: const Icon(
+                              Icons.numbers_rounded,
+                              color: Colors.grey,
+                            ),
+                            suffixIcon: _buildSmartIcon(
+                              _invoiceNumberController,
+                              fieldCategory: 'invoice',
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide.none,
+                            ),
+                            filled: true,
+                            fillColor: bgSoftColor,
+                          ),
                         ),
                         const SizedBox(height: 12),
                         TextFormField(
@@ -2370,39 +2711,93 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                     physics: const NeverScrollableScrollPhysics(),
                     itemCount: _invoiceItems.length,
                     itemBuilder: (context, index) {
-                      final item = _invoiceItems[index];
-                      List<String> productUrls = List<String>.from(
-                        item['imageUrls'] ?? const <String>[],
-                      );
-                      bool isCustom = item['isCustomMargin'] == true;
+                      final PurchaseJsonMap item =
+                      _invoiceItems[index];
+                      final bool isNew =
+                          item['isNewProduct'] == true;
+                      final PurchaseStringList productUrls = [];
+                      final Object? rawUrls = item['imageUrls'];
+                      if (rawUrls is List) {
+                        for (final u in rawUrls) {
+                          final s = u?.toString().trim() ?? '';
+                          if (s.isNotEmpty) productUrls.add(s);
+                        }
+                      }
 
-                      int qtyCarton = int.tryParse(
+                      final bool isCustom =
+                          item['isCustomMargin'] == true;
+                      final Object? rawSuggested =
+                      item['suggestedMatch'];
+                      final PurchaseJsonMap? suggestedMatch =
+                      rawSuggested is Map
+                          ? PurchaseJsonMap.from(rawSuggested)
+                          : null;
+
+                      final int qtyCarton = int.tryParse(
                         (item['qtyController']
                         as TextEditingController)
                             .text,
                       ) ??
                           0;
-                      int convFactor = int.tryParse(
+                      int conversionFactor = int.tryParse(
                         (item['conversionFactorController']
                         as TextEditingController)
                             .text,
                       ) ??
                           1;
-                      if (convFactor <= 0) convFactor = 1;
-                      int totalPieces = qtyCarton * convFactor;
+                      if (conversionFactor <= 0) {
+                        conversionFactor = 1;
+                      }
+                      final int totalPieces =
+                          qtyCarton * conversionFactor;
 
-                      double cartonPrice = double.tryParse(
+                      final double cartonPrice = double.tryParse(
                         (item['priceController']
                         as TextEditingController)
                             .text,
                       ) ??
                           0.0;
-                      double unitCost = cartonPrice / convFactor;
+                      final double landedUnitCost =
+                      _computeLandedUnitCost(item);
+                      final double previousCost =
+                      _getSafeDouble(item['lastCostPrice']);
+                      final double sellingPrice = double.tryParse(
+                        (item['sellingPriceController']
+                        as TextEditingController)
+                            .text,
+                      ) ??
+                          0.0;
+
                       final String existingDisplayName =
                       (item['displayName'] ??
                           item['mappedName'] ??
                           '')
                           .toString();
+                      final String currentItemLabel = isNew
+                          ? (item['nameController']
+                      as TextEditingController)
+                          .text
+                          .trim()
+                          : existingDisplayName;
+
+                      final PriceAnomalyResult? anomaly =
+                      PurchaseService.checkPriceAnomaly(
+                        newUnitCost: landedUnitCost,
+                        previousUnitCost: previousCost,
+                        sellingPrice: sellingPrice,
+                        itemName: currentItemLabel,
+                      );
+
+                      final Color cardBorderColor =
+                      (anomaly != null && anomaly.hasAnyWarning)
+                          ? alertRed
+                          : (isNew
+                          ? brandOrange.withValues(
+                        alpha: 0.8,
+                      )
+                          : primaryNavy.withValues(
+                        alpha: 0.35,
+                      ));
 
                       return Container(
                         margin: const EdgeInsets.only(bottom: 16),
@@ -2411,13 +2806,7 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(16),
                           border: Border.all(
-                            color: item['isNewProduct']
-                                ? brandOrange.withValues(
-                              alpha: 0.8,
-                            )
-                                : primaryNavy.withValues(
-                              alpha: 0.3,
-                            ),
+                            color: cardBorderColor,
                             width: 2,
                           ),
                           boxShadow: [
@@ -2460,7 +2849,7 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                     ),
                                   ),
                                 ),
-                                if (!item['isNewProduct'] &&
+                                if (!isNew &&
                                     productUrls.isNotEmpty) ...[
                                   ClipRRect(
                                     borderRadius:
@@ -2470,7 +2859,7 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                       width: 45,
                                       height: 45,
                                       fit: BoxFit.cover,
-                                      errorBuilder: (c, e, s) =>
+                                      errorBuilder: (_, _, _) =>
                                       const SizedBox(),
                                     ),
                                   ),
@@ -2481,135 +2870,100 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                     crossAxisAlignment:
                                     CrossAxisAlignment.start,
                                     children: [
-                                      item['isNewProduct']
-                                          ? Builder(
-                                        builder:
-                                            (iconContext) {
-                                          return TextFormField(
-                                            controller: item[
-                                            'nameController']
+                                      isNew
+                                          ? TextFormField(
+                                        controller: item[
+                                        'nameController']
+                                        as TextEditingController,
+                                        focusNode:
+                                        item['nameFocus']
+                                        as FocusNode,
+                                        textInputAction:
+                                        TextInputAction
+                                            .next,
+                                        maxLines: 2,
+                                        minLines: 1,
+                                        onFieldSubmitted:
+                                            (_) => FocusScope
+                                            .of(
+                                          context,
+                                        )
+                                            .requestFocus(
+                                          item['qtyFocus']
+                                          as FocusNode,
+                                        ),
+                                        style: TextStyle(
+                                          fontFamily: 'Cairo',
+                                          fontWeight:
+                                          FontWeight.bold,
+                                          fontSize: 15,
+                                          color: brandOrange,
+                                        ),
+                                        decoration:
+                                        InputDecoration(
+                                          hintText:
+                                          context.tr(
+                                            'اكتب اسم الصنف هنا...',
+                                            'Enter item name here...',
+                                          ),
+                                          hintStyle:
+                                          TextStyle(
+                                            fontSize: 13,
+                                            color: Colors
+                                                .grey
+                                                .shade400,
+                                            fontWeight:
+                                            FontWeight
+                                                .normal,
+                                          ),
+                                          filled: true,
+                                          fillColor:
+                                          bgSoftColor,
+                                          contentPadding:
+                                          const EdgeInsets
+                                              .symmetric(
+                                            horizontal: 12,
+                                            vertical: 10,
+                                          ),
+                                          border:
+                                          OutlineInputBorder(
+                                            borderRadius:
+                                            BorderRadius
+                                                .circular(
+                                              10,
+                                            ),
+                                            borderSide:
+                                            BorderSide
+                                                .none,
+                                          ),
+                                          suffixIcon:
+                                          _buildSmartIcon(
+                                            item['nameController']
                                             as TextEditingController,
-                                            focusNode: item[
-                                            'nameFocus']
-                                            as FocusNode,
-                                            textInputAction:
-                                            TextInputAction
-                                                .next,
-                                            maxLines: 2,
-                                            minLines: 1,
-                                            onFieldSubmitted:
-                                                (_) =>
-                                                FocusScope.of(
-                                                  context,
-                                                ).requestFocus(
-                                                  item['qtyFocus']
-                                                  as FocusNode,
+                                            fieldCategory:
+                                            'product',
+                                            isItemName: true,
+                                          ),
+                                        ),
+                                        onChanged: (value) {
+                                          item['mappedName'] =
+                                              value;
+                                          item['displayName'] =
+                                              value;
+                                          item['rawAiName'] =
+                                              value;
+                                          setState(
+                                                () =>
+                                                _evaluateMatchForItem(
+                                                  item,
                                                 ),
-                                            style: TextStyle(
-                                              fontFamily:
-                                              'Cairo',
-                                              fontWeight:
-                                              FontWeight
-                                                  .bold,
-                                              fontSize: 15,
-                                              color:
-                                              brandOrange,
-                                            ),
-                                            decoration:
-                                            InputDecoration(
-                                              hintText: context
-                                                  .tr(
-                                                'اكتب اسم الصنف هنا...',
-                                                'Enter item name here...',
-                                              ),
-                                              hintStyle:
-                                              TextStyle(
-                                                fontSize: 13,
-                                                color: Colors
-                                                    .grey
-                                                    .shade400,
-                                                fontWeight:
-                                                FontWeight
-                                                    .normal,
-                                              ),
-                                              filled: true,
-                                              fillColor:
-                                              bgSoftColor,
-                                              contentPadding:
-                                              const EdgeInsets
-                                                  .symmetric(
-                                                horizontal:
-                                                12,
-                                                vertical:
-                                                10,
-                                              ),
-                                              border:
-                                              OutlineInputBorder(
-                                                borderRadius:
-                                                BorderRadius.circular(
-                                                  10,
-                                                ),
-                                                borderSide:
-                                                BorderSide
-                                                    .none,
-                                              ),
-                                              suffixIcon:
-                                              _buildSmartIcon(
-                                                iconContext,
-                                                item['nameController']
-                                                as TextEditingController,
-                                                fieldCategory:
-                                                'product',
-                                                isItemName:
-                                                true,
-                                              ),
-                                            ),
-                                            onChanged: (val) {
-                                              item[
-                                              'mappedName'] =
-                                                  val;
-                                              item[
-                                              'displayName'] =
-                                                  val;
-                                              item[
-                                              'rawAiName'] =
-                                                  val;
-                                              if (val.length >
-                                                  3) {
-                                                var similar =
-                                                _checkSimilarProduct(
-                                                  val,
-                                                );
-                                                if (similar !=
-                                                    null) {
-                                                  Future.delayed(
-                                                    const Duration(
-                                                      milliseconds:
-                                                      500,
-                                                    ),
-                                                        () {
-                                                      if (mounted &&
-                                                          item['mappedName'] ==
-                                                              val) {
-                                                        _showSimilarityWarningDialog(
-                                                          index,
-                                                          similar,
-                                                          val,
-                                                        );
-                                                      }
-                                                    },
-                                                  );
-                                                }
-                                              }
-                                            },
                                           );
                                         },
                                       )
                                           : Text(
                                         existingDisplayName,
                                         style: TextStyle(
-                                          fontFamily:
-                                          'Cairo',
+                                          fontFamily: 'Cairo',
                                           fontWeight:
                                           FontWeight.bold,
                                           fontSize: 16,
@@ -2617,14 +2971,20 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                           height: 1.2,
                                         ),
                                       ),
-                                      if (item['isNewProduct'])
+                                      if (isNew)
                                         Padding(
                                           padding:
                                           const EdgeInsets.only(
                                             top: 4.0,
                                           ),
                                           child: Text(
-                                            context.tr(
+                                            item['forceNewProduct'] ==
+                                                true
+                                                ? context.tr(
+                                              'منتج مستقل (بموافقة الأدمن) ✓',
+                                              'Independent Product ✓',
+                                            )
+                                                : context.tr(
                                               'صنف جديد',
                                               'New Item',
                                             ),
@@ -2663,9 +3023,16 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                       FocusManager
                                           .instance.primaryFocus
                                           ?.unfocus();
+                                      final PurchaseJsonMap
+                                      removed =
+                                      _invoiceItems[index];
                                       setState(
                                             () => _invoiceItems
                                             .removeAt(index),
+                                      );
+                                      _disposeItemResources(
+                                        removed,
+                                        deferred: true,
                                       );
                                     },
                                     padding: EdgeInsets.zero,
@@ -2673,17 +3040,229 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                 ),
                               ],
                             ),
+
+                            // حقول الباركود والماركة والموديل للأصناف الجديدة
+                            if (isNew) ...[
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextFormField(
+                                      controller:
+                                      item['barcodeController']
+                                      as TextEditingController,
+                                      style: const TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontSize: 11.5,
+                                      ),
+                                      decoration: InputDecoration(
+                                        labelText: context.tr(
+                                          'باركود',
+                                          'Barcode',
+                                        ),
+                                        isDense: true,
+                                        filled: true,
+                                        fillColor: bgSoftColor,
+                                        contentPadding:
+                                        const EdgeInsets
+                                            .symmetric(
+                                          horizontal: 8,
+                                          vertical: 8,
+                                        ),
+                                        border: OutlineInputBorder(
+                                          borderRadius:
+                                          BorderRadius.circular(
+                                            8,
+                                          ),
+                                          borderSide:
+                                          BorderSide.none,
+                                        ),
+                                      ),
+                                      onChanged: (_) => setState(
+                                            () => _evaluateMatchForItem(
+                                          item,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: TextFormField(
+                                      controller:
+                                      item['brandController']
+                                      as TextEditingController,
+                                      style: const TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontSize: 11.5,
+                                      ),
+                                      decoration: InputDecoration(
+                                        labelText: context.tr(
+                                          'ماركة',
+                                          'Brand',
+                                        ),
+                                        isDense: true,
+                                        filled: true,
+                                        fillColor: bgSoftColor,
+                                        contentPadding:
+                                        const EdgeInsets
+                                            .symmetric(
+                                          horizontal: 8,
+                                          vertical: 8,
+                                        ),
+                                        border: OutlineInputBorder(
+                                          borderRadius:
+                                          BorderRadius.circular(
+                                            8,
+                                          ),
+                                          borderSide:
+                                          BorderSide.none,
+                                        ),
+                                      ),
+                                      onChanged: (_) => setState(
+                                            () => _evaluateMatchForItem(
+                                          item,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: TextFormField(
+                                      controller:
+                                      item['modelController']
+                                      as TextEditingController,
+                                      style: const TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontSize: 11.5,
+                                      ),
+                                      decoration: InputDecoration(
+                                        labelText: context.tr(
+                                          'موديل',
+                                          'Model',
+                                        ),
+                                        isDense: true,
+                                        filled: true,
+                                        fillColor: bgSoftColor,
+                                        contentPadding:
+                                        const EdgeInsets
+                                            .symmetric(
+                                          horizontal: 8,
+                                          vertical: 8,
+                                        ),
+                                        border: OutlineInputBorder(
+                                          borderRadius:
+                                          BorderRadius.circular(
+                                            8,
+                                          ),
+                                          borderSide:
+                                          BorderSide.none,
+                                        ),
+                                      ),
+                                      onChanged: (_) => setState(
+                                            () => _evaluateMatchForItem(
+                                          item,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+
+                            // تنبيه مطابقة التكرار بـ 3 مستويات + زر Modal القرار
+                            if (suggestedMatch != null &&
+                                isNew) ...[
+                              const SizedBox(height: 10),
+                              InkWell(
+                                onTap: () =>
+                                    _showDuplicateDecisionModal(
+                                      item,
+                                      suggestedMatch,
+                                    ),
+                                borderRadius:
+                                BorderRadius.circular(10),
+                                child: Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: Colors.amber.shade50,
+                                    borderRadius:
+                                    BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: brandOrange,
+                                      width: 1.3,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons
+                                            .warning_amber_rounded,
+                                        color: brandOrange,
+                                        size: 20,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          isArabic
+                                              ? '${item['matchReasonAr']}: يشبه "${suggestedMatch['name']}" — اضغط لاتخاذ قرار (دمج / مستقل)'
+                                              : '${item['matchReasonEn']}: matches "${suggestedMatch['name']}" — Tap to decide',
+                                          style: TextStyle(
+                                            fontFamily: 'Cairo',
+                                            fontSize: 11.5,
+                                            fontWeight:
+                                            FontWeight.bold,
+                                            color: primaryNavy,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+
+                            // تنبيه شذوذ السعر أو الخسارة المباشر
+                            if (anomaly != null &&
+                                anomaly.hasAnyWarning) ...[
+                              const SizedBox(height: 8),
+                              Container(
+                                padding: const EdgeInsets.all(9),
+                                decoration: BoxDecoration(
+                                  color: Colors.red.shade50,
+                                  borderRadius:
+                                  BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: alertRed.withValues(
+                                      alpha: 0.7,
+                                    ),
+                                  ),
+                                ),
+                                child: Text(
+                                  isArabic
+                                      ? anomaly.messageAr
+                                      : anomaly.messageEn,
+                                  style: TextStyle(
+                                    fontFamily: 'Cairo',
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: alertRed,
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ),
+                            ],
+
                             const Divider(height: 20),
                             Row(
                               children: [
                                 Expanded(
                                   child: _buildCenteredInput(
-                                    context: context,
                                     label: context.tr(
                                       'الكمية (كرتونة)',
                                       'Qty (Cartons)',
                                     ),
-                                    controller: item['qtyController']
+                                    controller:
+                                    item['qtyController']
                                     as TextEditingController,
                                     focusNode: item['qtyFocus']
                                     as FocusNode,
@@ -2697,7 +3276,6 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: _buildCenteredInput(
-                                    context: context,
                                     label: context.tr(
                                       'القطع بالكرتونة',
                                       'Units / Carton',
@@ -2751,7 +3329,6 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                   child: Column(
                                     children: [
                                       _buildCenteredInput(
-                                        context: context,
                                         label: context.tr(
                                           'سعر الشراء (للكرتونة)',
                                           'Cost / Carton',
@@ -2759,7 +3336,8 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                         controller:
                                         item['priceController']
                                         as TextEditingController,
-                                        focusNode: item['priceFocus']
+                                        focusNode:
+                                        item['priceFocus']
                                         as FocusNode,
                                         keyboardType:
                                         const TextInputType
@@ -2777,15 +3355,15 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                         ),
                                         child: Text(
                                           isArabic
-                                              ? 'تكلفة القطعة = ${context.fmtNum(_formatNumber(unitCost))} $currency'
-                                              : 'Unit Cost = ${_formatNumber(unitCost)} $currency',
+                                              ? 'تكلفة FIFO للقطعة = ${context.fmtNum(_formatNumber(landedUnitCost))} $currency'
+                                              : 'FIFO Unit Cost = ${_formatNumber(landedUnitCost)} $currency',
                                           style: TextStyle(
                                             fontFamily: 'Cairo',
                                             fontSize: 11,
                                             fontWeight:
                                             FontWeight.bold,
-                                            color:
-                                            Colors.blue.shade700,
+                                            color: Colors
+                                                .blue.shade700,
                                           ),
                                         ),
                                       ),
@@ -2809,8 +3387,7 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                                 'سعر البيع (للقطعة)',
                                                 'Sell / Unit',
                                               ),
-                                              overflow:
-                                              TextOverflow
+                                              overflow: TextOverflow
                                                   .ellipsis,
                                               style: TextStyle(
                                                 fontFamily: 'Cairo',
@@ -2855,8 +3432,8 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                                     Icons
                                                         .percent_rounded,
                                                     size: 10,
-                                                    color:
-                                                    Colors.white,
+                                                    color: Colors
+                                                        .white,
                                                   ),
                                                   const SizedBox(
                                                     width: 2,
@@ -2867,7 +3444,8 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                                         ? context
                                                         .fmtNum(
                                                       _formatNumber(
-                                                        item['itemMargin'],
+                                                        item[
+                                                        'itemMargin'],
                                                       ),
                                                     )
                                                         : '',
@@ -2891,8 +3469,8 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                       ),
                                       const SizedBox(height: 6),
                                       TextFormField(
-                                        controller:
-                                        item['sellingPriceController']
+                                        controller: item[
+                                        'sellingPriceController']
                                         as TextEditingController,
                                         focusNode: item['sellFocus']
                                         as FocusNode,
@@ -2904,8 +3482,11 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                         textInputAction:
                                         TextInputAction.done,
                                         textAlign: TextAlign.center,
+                                        onChanged: (_) =>
+                                            _updateTotal(),
                                         style: const TextStyle(
-                                          fontWeight: FontWeight.w900,
+                                          fontWeight:
+                                          FontWeight.w900,
                                           fontFamily: 'Cairo',
                                           fontSize: 16,
                                           color: Colors.black87,
@@ -2937,11 +3518,11 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                           ),
                                         ),
                                         onFieldSubmitted: (_) {
-                                          if (item['isNewProduct'] ==
-                                              true) {
+                                          if (isNew) {
                                             _addNewInlineProduct();
                                           } else {
-                                            FocusManager.instance
+                                            FocusManager
+                                                .instance
                                                 .primaryFocus
                                                 ?.unfocus();
                                           }
@@ -3038,8 +3619,12 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                               Expanded(
                                 child: TextFormField(
                                   controller: _discountController,
-                                  keyboardType: TextInputType.number,
-                                  onChanged: (v) => _updateTotal(),
+                                  keyboardType: const TextInputType
+                                      .numberWithOptions(decimal: true),
+                                  onChanged: (_) {
+                                    _recalculateAutoMargins();
+                                    _updateTotal();
+                                  },
                                   decoration: InputDecoration(
                                     labelText:
                                     context.tr('الخصم', 'Discount'),
@@ -3066,10 +3651,13 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                           color: Colors.black87,
                                         ),
                                       ),
-                                      onPressed: () => setState(
-                                            () => _isDiscountPercent =
-                                        !_isDiscountPercent,
-                                      ),
+                                      onPressed: () {
+                                        setState(() {
+                                          _isDiscountPercent =
+                                          !_isDiscountPercent;
+                                          _recalculateAutoMargins();
+                                        });
+                                      },
                                     ),
                                     filled: true,
                                     fillColor: bgSoftColor,
@@ -3085,8 +3673,12 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                               Expanded(
                                 child: TextFormField(
                                   controller: _taxController,
-                                  keyboardType: TextInputType.number,
-                                  onChanged: (v) => _updateTotal(),
+                                  keyboardType: const TextInputType
+                                      .numberWithOptions(decimal: true),
+                                  onChanged: (_) {
+                                    _recalculateAutoMargins();
+                                    _updateTotal();
+                                  },
                                   decoration: InputDecoration(
                                     labelText: context.tr(
                                       'ضريبة (%)',
@@ -3117,8 +3709,121 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                               ),
                             ],
                           ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextFormField(
+                                  controller: _shippingController,
+                                  keyboardType: const TextInputType
+                                      .numberWithOptions(decimal: true),
+                                  onChanged: (_) {
+                                    _recalculateAutoMargins();
+                                    _updateTotal();
+                                  },
+                                  decoration: InputDecoration(
+                                    labelText: context.tr(
+                                      'شحن / نولون',
+                                      'Freight / Shipping',
+                                    ),
+                                    labelStyle: const TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 12,
+                                    ),
+                                    prefixIcon: const Icon(
+                                      Icons.local_shipping_outlined,
+                                      color: Colors.blueGrey,
+                                    ),
+                                    filled: true,
+                                    fillColor: bgSoftColor,
+                                    border: OutlineInputBorder(
+                                      borderRadius:
+                                      BorderRadius.circular(12),
+                                      borderSide: BorderSide.none,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: TextFormField(
+                                  controller: _printedTotalController,
+                                  keyboardType: const TextInputType
+                                      .numberWithOptions(decimal: true),
+                                  onChanged: (_) => _updateTotal(),
+                                  decoration: InputDecoration(
+                                    labelText: context.tr(
+                                      'المطبوع (للمطابقة)',
+                                      'Printed Total',
+                                    ),
+                                    labelStyle: const TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 12,
+                                    ),
+                                    prefixIcon: const Icon(
+                                      Icons.fact_check_outlined,
+                                      color: Colors.teal,
+                                    ),
+                                    filled: true,
+                                    fillColor: bgSoftColor,
+                                    border: OutlineInputBorder(
+                                      borderRadius:
+                                      BorderRadius.circular(12),
+                                      borderSide: BorderSide.none,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          SwitchListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            activeThumbColor: brandOrange,
+                            title: Text(
+                              context.tr(
+                                'توزيع الخصم على تكلفة الـ FIFO (إيقافه = خصم مكتسب)',
+                                'Distribute discount into FIFO (OFF = Earned Discount)',
+                              ),
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            value: _distributeDiscountToFifo,
+                            onChanged: (value) {
+                              setState(() {
+                                _distributeDiscountToFifo = value;
+                                _recalculateAutoMargins();
+                              });
+                            },
+                          ),
+                          if (_shippingAmount > 0)
+                            SwitchListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              activeThumbColor: brandOrange,
+                              title: Text(
+                                context.tr(
+                                  'النولون مضاف على فاتورة المورد (إيقافه = مدفوع كاش خارجي)',
+                                  'Freight on supplier bill (OFF = External cash)',
+                                ),
+                                style: const TextStyle(
+                                  fontFamily: 'Cairo',
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              value: _shippingIncludedInSupplierBill,
+                              onChanged: (value) => setState(
+                                    () => _shippingIncludedInSupplierBill =
+                                    value,
+                              ),
+                            ),
                           const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 20),
+                            padding: EdgeInsets.symmetric(vertical: 14),
                             child: Divider(height: 1),
                           ),
                           Row(
@@ -3146,7 +3851,7 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                             ],
                           ),
                           if (_discountAmount > 0) ...[
-                            const SizedBox(height: 10),
+                            const SizedBox(height: 8),
                             Row(
                               mainAxisAlignment:
                               MainAxisAlignment.spaceBetween,
@@ -3171,7 +3876,7 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                             ),
                           ],
                           if (_taxAmount > 0) ...[
-                            const SizedBox(height: 10),
+                            const SizedBox(height: 8),
                             Row(
                               mainAxisAlignment:
                               MainAxisAlignment.spaceBetween,
@@ -3195,8 +3900,64 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                               ],
                             ),
                           ],
+                          if (_shippingAmount > 0) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment:
+                              MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  context.tr(
+                                    'الشحن / النولون:',
+                                    'Freight / Shipping:',
+                                  ),
+                                  style: const TextStyle(
+                                    fontFamily: 'Cairo',
+                                    color: Colors.blueGrey,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                Text(
+                                  '+${context.fmtNum(_formatNumber(_shippingAmount))} $currency',
+                                  style: const TextStyle(
+                                    color: Colors.blueGrey,
+                                    fontFamily: 'Cairo',
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                          const SizedBox(height: 8),
+                          Row(
+                            mainAxisAlignment:
+                            MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                context.tr(
+                                  'قيمة المخزون (FIFO):',
+                                  'Inventory Value (FIFO):',
+                                ),
+                                style: const TextStyle(
+                                  fontFamily: 'Cairo',
+                                  color: Colors.teal,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                              Text(
+                                '${context.fmtNum(_formatNumber(_inventoryTargetValue))} $currency',
+                                style: const TextStyle(
+                                  color: Colors.teal,
+                                  fontFamily: 'Cairo',
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                            ],
+                          ),
                           const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 16),
+                            padding: EdgeInsets.symmetric(vertical: 14),
                             child: Divider(height: 1),
                           ),
                           Container(
@@ -3227,8 +3988,8 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                               children: [
                                 Text(
                                   context.tr(
-                                    'الصافي للدفع:',
-                                    'Net Payable:',
+                                    'الصافي للمورد:',
+                                    'Supplier Net:',
                                   ),
                                   style: TextStyle(
                                     fontFamily: 'Cairo',
@@ -3238,7 +3999,7 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                                   ),
                                 ),
                                 Text(
-                                  '${context.fmtNum(_formatNumber(_netAmount))} $currency',
+                                  '${context.fmtNum(_formatNumber(_finalSupplierPayable))} $currency',
                                   style: TextStyle(
                                     fontFamily: 'Cairo',
                                     fontWeight: FontWeight.w900,
@@ -3257,7 +4018,9 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
                     width: double.infinity,
                     height: 55,
                     child: ElevatedButton.icon(
-                      onPressed: _invoiceItems.isEmpty ? null : _saveInvoice,
+                      onPressed: (_invoiceItems.isEmpty || _isSaving)
+                          ? null
+                          : _saveInvoice,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: brandOrange,
                         disabledBackgroundColor:
@@ -3293,7 +4056,6 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
   }
 
   Widget _buildCenteredInput({
-    required BuildContext context,
     required String label,
     required TextEditingController controller,
     required FocusNode focusNode,
@@ -3315,39 +4077,34 @@ class _ManualPurchaseScreenState extends State<ManualPurchaseScreen> {
           ),
         ),
         const SizedBox(height: 6),
-        Builder(
-          builder: (iconContext) {
-            return TextFormField(
-              controller: controller,
-              focusNode: focusNode,
-              keyboardType: keyboardType,
-              textInputAction: textInputAction,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontWeight: FontWeight.w900,
-                fontFamily: 'Cairo',
-                fontSize: 16,
-                color: Colors.black87,
-              ),
-              decoration: InputDecoration(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 12,
-                ),
-                filled: true,
-                fillColor: bgSoftColor,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide.none,
-                ),
-                suffixIcon: _buildSmartIcon(
-                  iconContext,
-                  controller,
-                  fieldCategory: fieldCategory,
-                ),
-              ),
-            );
-          },
+        TextFormField(
+          controller: controller,
+          focusNode: focusNode,
+          keyboardType: keyboardType,
+          textInputAction: textInputAction,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            fontWeight: FontWeight.w900,
+            fontFamily: 'Cairo',
+            fontSize: 16,
+            color: Colors.black87,
+          ),
+          decoration: InputDecoration(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 12,
+            ),
+            filled: true,
+            fillColor: bgSoftColor,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide.none,
+            ),
+            suffixIcon: _buildSmartIcon(
+              controller,
+              fieldCategory: fieldCategory,
+            ),
+          ),
         ),
       ],
     );

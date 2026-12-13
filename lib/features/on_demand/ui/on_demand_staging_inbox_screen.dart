@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -14,7 +15,7 @@ import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_stag
 import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_supplier_model.dart';
 import 'package:ecommerce_core_app/features/on_demand/logic/on_demand_cubit.dart';
 import 'package:ecommerce_core_app/features/on_demand/logic/on_demand_state.dart';
-import 'package:ecommerce_core_app/features/on_demand/services/on_demand_ai_pipeline_service.dart';
+import 'package:ecommerce_core_app/features/purchases/services/purchase_service.dart';
 
 class OnDemandStagingInboxScreen extends StatefulWidget {
   const OnDemandStagingInboxScreen({super.key});
@@ -36,6 +37,9 @@ class _OnDemandStagingInboxScreenState
   bool _selectionMode = false;
   final Set<String> _selectedIds = {};
 
+  /// كاش أصناف المخزون الفعلي لكشف التقاطع الفوري قبل الاعتماد
+  List<PurchaseJsonMap> _ownedStockProducts = [];
+
   static final TextInputFormatter _decimalFormatter =
   FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'));
 
@@ -43,6 +47,23 @@ class _OnDemandStagingInboxScreenState
   void initState() {
     super.initState();
     _lastHandledNonce = context.read<OnDemandCubit>().state.feedbackNonce;
+    _loadOwnedStockProducts();
+  }
+
+  Future<void> _loadOwnedStockProducts() async {
+    try {
+      final snapshot =
+      await FirebaseFirestore.instance.collection('products').get();
+      if (!mounted) return;
+      final List<PurchaseJsonMap> loaded = snapshot.docs.map((doc) {
+        final PurchaseJsonMap data = PurchaseJsonMap.from(doc.data());
+        data['id'] = doc.id;
+        return data;
+      }).toList();
+      setState(() => _ownedStockProducts = loaded);
+    } catch (e) {
+      debugPrint('Failed loading stock products for overlap detection: $e');
+    }
   }
 
   @override
@@ -53,19 +74,55 @@ class _OnDemandStagingInboxScreenState
 
   void _disposeControllersSafely(List<TextEditingController> controllers) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      for (final ctrl in controllers) {
+      for (final controller in controllers) {
         try {
-          ctrl.dispose();
+          controller.dispose();
         } catch (_) {}
       }
     });
   }
 
+  double _safeDouble(dynamic value) {
+    if (value == null) return 0.0;
+    if (value is num) return value.toDouble();
+    return double.tryParse(value.toString().trim()) ?? 0.0;
+  }
+
+  int _safeInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is num) return value.toInt();
+    return int.tryParse(value.toString().trim()) ?? 0;
+  }
+
+  /// كشف التقاطع الفوري بين عنصر الاستيراد ومنتجات المخزون الفعلي (3 مستويات)
+  ProductMatchResult? _findStockOverlapForValues({
+    required String name,
+    String brand = '',
+    String modelNumber = '',
+  }) {
+    if (_ownedStockProducts.isEmpty) return null;
+    if (name.trim().isEmpty && modelNumber.trim().isEmpty) return null;
+    return PurchaseService.findProductMatch(
+      existingProducts: _ownedStockProducts,
+      name: name,
+      brand: brand,
+      modelNumber: modelNumber,
+    );
+  }
+
+  ProductMatchResult? _findStockOverlap(OnDemandStagingItemModel item) {
+    return _findStockOverlapForValues(
+      name: item.selectedName,
+      brand: item.brand,
+      modelNumber: item.modelNumber,
+    );
+  }
+
   /// فحص فوري للاتصال بالإنترنت قبل أي عملية AI أو بحث أو رفع
-  Future<bool> _ensureOnline(BuildContext hostCtx) async {
-    final online = await OnDemandUI.hasInternetConnection();
-    if (!online && hostCtx.mounted) {
-      await OnDemandUI.showOfflineDialog(hostCtx);
+  Future<bool> _ensureOnline(BuildContext hostContext) async {
+    final bool online = await OnDemandUI.hasInternetConnection();
+    if (!online && hostContext.mounted) {
+      await OnDemandUI.showOfflineDialog(hostContext);
       return false;
     }
     return online;
@@ -77,23 +134,45 @@ class _OnDemandStagingInboxScreenState
         .replaceAll(RegExp(r'\.00$'), '');
   }
 
-  String _fmtCount(int value, bool isArabic) {
-    final s = value.toString();
-    if (!isArabic) return s;
-    const western = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
-    const arabic = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-    var out = s;
+  String _formatCount(int value, bool isArabic) {
+    final String raw = value.toString();
+    if (!isArabic) return raw;
+    const List<String> western = [
+      '0',
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+      '6',
+      '7',
+      '8',
+      '9',
+    ];
+    const List<String> arabic = [
+      '٠',
+      '١',
+      '٢',
+      '٣',
+      '٤',
+      '٥',
+      '٦',
+      '٧',
+      '٨',
+      '٩',
+    ];
+    String output = raw;
     for (int i = 0; i < 10; i++) {
-      out = out.replaceAll(western[i], arabic[i]);
+      output = output.replaceAll(western[i], arabic[i]);
     }
-    return out;
+    return output;
   }
 
   List<String> _extractRealCleanImages(OnDemandStagingItemModel item) {
-    final sourceSet = item.allSourceImages.toSet();
+    final Set<String> sourceSet = item.allSourceImages.toSet();
     return item.cleanImages
-        .map((u) => u.trim())
-        .where((u) => u.isNotEmpty && !sourceSet.contains(u))
+        .map((url) => url.trim())
+        .where((url) => url.isNotEmpty && !sourceSet.contains(url))
         .toList();
   }
 
@@ -161,11 +240,11 @@ class _OnDemandStagingInboxScreenState
     required String model,
     required String subCategory,
   }) {
-    final parts = <String>[];
+    final List<String> parts = [];
     void addUnique(String raw) {
-      final clean = raw.trim();
+      final String clean = raw.trim();
       if (clean.isEmpty) return;
-      final joined = parts.join(' ').toLowerCase();
+      final String joined = parts.join(' ').toLowerCase();
       if (!joined.contains(clean.toLowerCase())) {
         parts.add(clean);
       }
@@ -180,13 +259,256 @@ class _OnDemandStagingInboxScreenState
     return parts.join(' ').trim();
   }
 
+  /// بانر كاشف التقاطع مع المخزون (يعرض الكمية والتكلفة مقارنة بجملة المورد)
+  Widget _buildStockOverlapBanner({
+    required ProductMatchResult overlap,
+    required double supplierWholesale,
+    required bool isArabic,
+  }) {
+    final PurchaseJsonMap stockProduct = overlap.product;
+    final String stockName = (stockProduct['name'] ?? '').toString();
+    final int stockQuantity = _safeInt(stockProduct['stockQuantity']);
+    final double stockCost = _safeDouble(stockProduct['costPrice']);
+    final double stockSell = _safeDouble(stockProduct['price']);
+
+    String costComparison = '';
+    if (supplierWholesale > 0 && stockCost > 0) {
+      if (supplierWholesale < stockCost) {
+        costComparison = isArabic
+            ? ' • المورد أرخص بـ ${OnDemandUI.formatMoney(context, stockCost - supplierWholesale)}'
+            : ' • Supplier cheaper by ${OnDemandUI.formatMoney(context, stockCost - supplierWholesale)}';
+      } else if (supplierWholesale > stockCost) {
+        costComparison = isArabic
+            ? ' • المخزون أرخص بـ ${OnDemandUI.formatMoney(context, supplierWholesale - stockCost)}'
+            : ' • Stock cheaper by ${OnDemandUI.formatMoney(context, supplierWholesale - stockCost)}';
+      }
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.amber.shade50,
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(
+          color: OnDemandUI.brandOrange,
+          width: 1.4,
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.compare_arrows_rounded,
+            color: OnDemandUI.brandNavy,
+            size: 20,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isArabic
+                      ? 'تقاطع مع المخزون الفعلي (${overlap.reasonAr})'
+                      : 'Owned Stock Overlap (${overlap.reasonEn})',
+                  style: const TextStyle(
+                    fontFamily: OnDemandUI.fontFamily,
+                    color: OnDemandUI.brandNavy,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  isArabic
+                      ? 'مسجل بالمخزون: "$stockName" • متاح: ${_formatCount(stockQuantity, isArabic)} قطعة • تكلفة: ${OnDemandUI.formatMoney(context, stockCost)} • بيع: ${OnDemandUI.formatMoney(context, stockSell)}$costComparison'
+                      : 'In stock: "$stockName" • Qty: $stockQuantity • Cost: ${OnDemandUI.formatMoney(context, stockCost)} • Sell: ${OnDemandUI.formatMoney(context, stockSell)}$costComparison',
+                  style: const TextStyle(
+                    fontFamily: OnDemandUI.fontFamily,
+                    color: OnDemandUI.brandNavy,
+                    fontSize: 11,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// بوابة تأكيد الأدمن قبل النشر (تجمع تنبيه التقاطع مع المخزون + هامش الربح + الصورة النظيفة)
+  Future<bool> _confirmPrePublishChecks({
+    required BuildContext hostContext,
+    required bool hasCleanImage,
+    required double wholesalePrice,
+    required double sellingPrice,
+    ProductMatchResult? stockOverlap,
+  }) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final bool isArabic = context.isArabicRead;
+    final bool hasLossOrZeroMargin =
+        wholesalePrice > 0 && sellingPrice > 0 && sellingPrice <= wholesalePrice;
+
+    if (hasCleanImage && stockOverlap == null && !hasLossOrZeroMargin) {
+      return true;
+    }
+
+    final bool? confirmed = await OnDemandUI.showDarkModal<bool>(
+      context: hostContext,
+      isLight: true,
+      title: isArabic ? 'فحص قبل الاعتماد والنشر' : 'Pre-Publish Gate',
+      maxHeightFactor: 0.65,
+      builder: (modalContext) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (stockOverlap != null) ...[
+              _buildStockOverlapBanner(
+                overlap: stockOverlap,
+                supplierWholesale: wholesalePrice,
+                isArabic: isArabic,
+              ),
+              const SizedBox(height: 10),
+            ],
+            if (hasLossOrZeroMargin) ...[
+              Container(
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: Colors.red.shade50,
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(color: Colors.red.shade400),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.error_outline_rounded,
+                      color: Colors.red.shade700,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        isArabic
+                            ? 'تنبيه هامش الربح: سعر البيع (${OnDemandUI.formatMoney(context, sellingPrice)}) أقل من أو يساوي سعر الجملة (${OnDemandUI.formatMoney(context, wholesalePrice)}).'
+                            : 'Margin Alert: Selling price is <= wholesale price.',
+                        style: TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: Colors.red.shade900,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            if (!hasCleanImage) ...[
+              Container(
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: OnDemandUI.lightCard,
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(color: OnDemandUI.brandOrange),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.warning_amber_rounded,
+                      color: OnDemandUI.brandOrange,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        isArabic
+                            ? 'لم يتم اختيار صورة نظيفة بعد. النشر الآن سيعرض صورة المورد.'
+                            : 'No clean image yet. Publishing will use the supplier photo.',
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: OnDemandUI.brandNavy,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(modalContext).pop(false),
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: OnDemandUI.lightCard,
+                      foregroundColor: OnDemandUI.brandNavy,
+                      side: const BorderSide(color: OnDemandUI.lightBorder),
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                    ),
+                    child: Text(
+                      isArabic ? 'مراجعة وتعديل' : 'Review',
+                      style: const TextStyle(
+                        fontFamily: OnDemandUI.fontFamily,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.of(modalContext).pop(true),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: OnDemandUI.brandOrange,
+                      foregroundColor: OnDemandUI.brandNavy,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                    ),
+                    child: Text(
+                      isArabic ? 'نشر بموافقتي' : 'Publish Anyway',
+                      style: const TextStyle(
+                        fontFamily: OnDemandUI.fontFamily,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+
+    return confirmed == true;
+  }
+
   /// بطاقة التحليل والبحث في منتصف الشاشة (أبيض فاتح + كحلي وبرتقالي)
   Widget _buildCenterLoadingOverlay(OnDemandState state, bool isArabic) {
-    final hasBatch = state.batchTotal > 0;
-    final progress = hasBatch
+    final bool hasBatch = state.batchTotal > 0;
+    final double? progress = hasBatch
         ? (state.batchCurrent / state.batchTotal).clamp(0.0, 1.0)
         : null;
-    final message = state.busyMessage.trim().isNotEmpty
+    final String message = state.busyMessage.trim().isNotEmpty
         ? state.busyMessage.trim()
         : (isArabic ? 'جاري البحث والتحليل...' : 'Searching & Analyzing...');
 
@@ -261,7 +583,7 @@ class _OnDemandStagingInboxScreenState
                 const SizedBox(height: 12),
                 Text(
                   isArabic
-                      ? '${_fmtCount(state.batchCurrent, isArabic)} / ${_fmtCount(state.batchTotal, isArabic)}'
+                      ? '${_formatCount(state.batchCurrent, isArabic)} / ${_formatCount(state.batchTotal, isArabic)}'
                       : '${state.batchCurrent} / ${state.batchTotal}',
                   style: const TextStyle(
                     fontFamily: OnDemandUI.fontFamily,
@@ -295,14 +617,14 @@ class _OnDemandStagingInboxScreenState
       }) async {
     if (imageUrl.trim().isEmpty) return;
     FocusManager.instance.primaryFocus?.unfocus();
-    final TextDirection dir = Directionality.of(context);
+    final TextDirection direction = Directionality.of(context);
 
     await showDialog<void>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.88),
-      builder: (dialogCtx) {
+      builder: (dialogContext) {
         return Directionality(
-          textDirection: dir,
+          textDirection: direction,
           child: Dialog(
             backgroundColor: Colors.transparent,
             insetPadding: const EdgeInsets.all(14),
@@ -328,7 +650,7 @@ class _OnDemandStagingInboxScreenState
                     else
                       const Spacer(),
                     IconButton(
-                      onPressed: () => Navigator.of(dialogCtx).pop(),
+                      onPressed: () => Navigator.of(dialogContext).pop(),
                       style: IconButton.styleFrom(
                         backgroundColor: OnDemandUI.brandNavy,
                         foregroundColor: OnDemandUI.brandOrange,
@@ -344,7 +666,8 @@ class _OnDemandStagingInboxScreenState
                     child: Container(
                       color: OnDemandUI.lightCard,
                       constraints: BoxConstraints(
-                        maxHeight: MediaQuery.of(dialogCtx).size.height * 0.72,
+                        maxHeight:
+                        MediaQuery.of(dialogContext).size.height * 0.72,
                       ),
                       child: InteractiveViewer(
                         minScale: 0.8,
@@ -405,18 +728,18 @@ class _OnDemandStagingInboxScreenState
   Future<void> _openLastBatchReportModal() async {
     FocusManager.instance.primaryFocus?.unfocus();
     final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
 
     await OnDemandUI.showDarkModal<void>(
       context: context,
       isLight: true,
       title: isArabic ? 'تقرير آخر دفعة' : 'Last Batch Report',
       maxHeightFactor: 0.86,
-      builder: (modalCtx) {
+      builder: (modalContext) {
         return BlocBuilder<OnDemandCubit, OnDemandState>(
           bloc: cubit,
-          builder: (_, st) {
-            final summary = st.lastBatchSummary;
+          builder: (_, currentState) {
+            final summary = currentState.lastBatchSummary;
             if (summary == null) {
               return Padding(
                 padding: const EdgeInsets.symmetric(vertical: 20),
@@ -463,30 +786,30 @@ class _OnDemandStagingInboxScreenState
                         children: [
                           _badge(
                             isArabic
-                                ? 'المستلم: ${_fmtCount(summary.totalReceived, isArabic)}'
+                                ? 'المستلم: ${_formatCount(summary.totalReceived, isArabic)}'
                                 : 'Received: ${summary.totalReceived}',
                           ),
                           _badge(
                             isArabic
-                                ? 'المضاف: ${_fmtCount(summary.createdItems.length, isArabic)}'
+                                ? 'المضاف: ${_formatCount(summary.createdItems.length, isArabic)}'
                                 : 'Added: ${summary.createdItems.length}',
                             filled: true,
                           ),
                           _badge(
                             isArabic
-                                ? 'المكرر: ${_fmtCount(summary.skippedDuplicatesCount, isArabic)}'
+                                ? 'المكرر: ${_formatCount(summary.skippedDuplicatesCount, isArabic)}'
                                 : 'Dup: ${summary.skippedDuplicatesCount}',
                           ),
                           if (summary.aiFailedCount > 0)
                             _badge(
                               isArabic
-                                  ? 'فشل AI: ${_fmtCount(summary.aiFailedCount, isArabic)}'
+                                  ? 'فشل AI: ${_formatCount(summary.aiFailedCount, isArabic)}'
                                   : 'AI Failed: ${summary.aiFailedCount}',
                             ),
                           if (summary.uploadFailedCount > 0)
                             _badge(
                               isArabic
-                                  ? 'فشل رفع: ${_fmtCount(summary.uploadFailedCount, isArabic)}'
+                                  ? 'فشل رفع: ${_formatCount(summary.uploadFailedCount, isArabic)}'
                                   : 'Upload Failed: ${summary.uploadFailedCount}',
                             ),
                         ],
@@ -495,7 +818,6 @@ class _OnDemandStagingInboxScreenState
                   ),
                 ),
                 const SizedBox(height: 12),
-
                 if (summary.skippedDuplicates.isEmpty)
                   Container(
                     padding: const EdgeInsets.all(14),
@@ -520,7 +842,7 @@ class _OnDemandStagingInboxScreenState
                 else ...[
                   Text(
                     isArabic
-                        ? 'الصور المكررة المتخطّاة (${_fmtCount(summary.skippedDuplicates.length, isArabic)}):'
+                        ? 'الصور المكررة المتخطّاة (${_formatCount(summary.skippedDuplicates.length, isArabic)}):'
                         : 'Skipped Duplicates (${summary.skippedDuplicates.length}):',
                     style: const TextStyle(
                       fontFamily: OnDemandUI.fontFamily,
@@ -531,10 +853,11 @@ class _OnDemandStagingInboxScreenState
                   ),
                   const SizedBox(height: 8),
                   ...summary.skippedDuplicates.asMap().entries.map((mapEntry) {
-                    final idx = mapEntry.key + 1;
-                    final dup = mapEntry.value;
-                    final localExists = dup.localFilePath.isNotEmpty &&
-                        File(dup.localFilePath).existsSync();
+                    final int itemOrder = mapEntry.key + 1;
+                    final duplicateItem = mapEntry.value;
+                    final bool localExists =
+                        duplicateItem.localFilePath.isNotEmpty &&
+                            File(duplicateItem.localFilePath).existsSync();
 
                     return Container(
                       margin: const EdgeInsets.only(bottom: 10),
@@ -555,10 +878,10 @@ class _OnDemandStagingInboxScreenState
                               GestureDetector(
                                 onTap: localExists
                                     ? () => _openImageZoomDialog(
-                                  dup.localFilePath,
+                                  duplicateItem.localFilePath,
                                   caption: isArabic
-                                      ? 'مكرر ${_fmtCount(idx, isArabic)}'
-                                      : 'Duplicate $idx',
+                                      ? 'مكرر ${_formatCount(itemOrder, isArabic)}'
+                                      : 'Duplicate $itemOrder',
                                   isLocalFile: true,
                                 )
                                     : null,
@@ -566,7 +889,7 @@ class _OnDemandStagingInboxScreenState
                                   borderRadius: BorderRadius.circular(10),
                                   child: localExists
                                       ? Image.file(
-                                    File(dup.localFilePath),
+                                    File(duplicateItem.localFilePath),
                                     width: 62,
                                     height: 62,
                                     fit: BoxFit.cover,
@@ -582,7 +905,7 @@ class _OnDemandStagingInboxScreenState
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      '${_fmtCount(idx, isArabic)} - ${dup.reason}',
+                                      '${_formatCount(itemOrder, isArabic)} - ${duplicateItem.reason}',
                                       style: const TextStyle(
                                         fontFamily: OnDemandUI.fontFamily,
                                         color: OnDemandUI.brandNavy,
@@ -593,8 +916,8 @@ class _OnDemandStagingInboxScreenState
                                     const SizedBox(height: 4),
                                     Text(
                                       isArabic
-                                          ? 'مطابق مع: ${dup.matchedItemName.isNotEmpty ? dup.matchedItemName : 'عنصر بالصندوق'}'
-                                          : 'Matched: ${dup.matchedItemName}',
+                                          ? 'مطابق مع: ${duplicateItem.matchedItemName.isNotEmpty ? duplicateItem.matchedItemName : 'عنصر بالصندوق'}'
+                                          : 'Matched: ${duplicateItem.matchedItemName}',
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
@@ -606,17 +929,17 @@ class _OnDemandStagingInboxScreenState
                                   ],
                                 ),
                               ),
-                              if (dup.matchedImageUrl.isNotEmpty) ...[
+                              if (duplicateItem.matchedImageUrl.isNotEmpty) ...[
                                 const SizedBox(width: 8),
                                 GestureDetector(
                                   onTap: () => _openImageZoomDialog(
-                                    dup.matchedImageUrl,
-                                    caption: dup.matchedItemName,
+                                    duplicateItem.matchedImageUrl,
+                                    caption: duplicateItem.matchedItemName,
                                   ),
                                   child: ClipRRect(
                                     borderRadius: BorderRadius.circular(8),
                                     child: Image.network(
-                                      dup.matchedImageUrl,
+                                      duplicateItem.matchedImageUrl,
                                       width: 48,
                                       height: 48,
                                       fit: BoxFit.cover,
@@ -633,14 +956,17 @@ class _OnDemandStagingInboxScreenState
                             SizedBox(
                               height: 36,
                               child: ElevatedButton.icon(
-                                onPressed: st.isBusy
+                                onPressed: currentState.isBusy
                                     ? null
                                     : () async {
-                                  if (!await _ensureOnline(modalCtx)) {
+                                  if (!await _ensureOnline(
+                                    modalContext,
+                                  )) {
                                     return;
                                   }
-                                  await cubit
-                                      .forceImportSkippedDuplicate(dup);
+                                  await cubit.forceImportSkippedDuplicate(
+                                    duplicateItem,
+                                  );
                                 },
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: OnDemandUI.brandNavy,
@@ -687,32 +1013,32 @@ class _OnDemandStagingInboxScreenState
     if (items.length < 2) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
 
     OnDemandStagingItemModel primary = items.first;
-    for (final it in items) {
-      final scoreIt = (it.modelNumber.isNotEmpty ? 2 : 0) +
-          (it.extractedWholesalePrice > 0 ? 2 : 0) +
-          it.aiConfidenceScore;
-      final scorePrimary = (primary.modelNumber.isNotEmpty ? 2 : 0) +
+    for (final candidate in items) {
+      final double scoreCandidate = (candidate.modelNumber.isNotEmpty ? 2 : 0) +
+          (candidate.extractedWholesalePrice > 0 ? 2 : 0) +
+          candidate.aiConfidenceScore;
+      final double scorePrimary = (primary.modelNumber.isNotEmpty ? 2 : 0) +
           (primary.extractedWholesalePrice > 0 ? 2 : 0) +
           primary.aiConfidenceScore;
-      if (scoreIt > scorePrimary) {
-        primary = it;
+      if (scoreCandidate > scorePrimary) {
+        primary = candidate;
       }
     }
 
     String selectedPrimaryId = primary.id;
     bool reanalyzeWithAi = true;
 
-    final confirmed = await OnDemandUI.showDarkModal<bool>(
+    final bool? confirmed = await OnDemandUI.showDarkModal<bool>(
       context: context,
       isLight: true,
       title: isArabic
-          ? 'دمج ${_fmtCount(items.length, isArabic)} كروت في منتج واحد'
+          ? 'دمج ${_formatCount(items.length, isArabic)} كروت في منتج واحد'
           : 'Merge ${items.length} Cards',
       maxHeightFactor: 0.78,
-      builder: (modalCtx) {
+      builder: (modalContext) {
         return StatefulBuilder(
           builder: (_, setModalState) {
             return Column(
@@ -731,11 +1057,11 @@ class _OnDemandStagingInboxScreenState
                   ),
                 ),
                 const SizedBox(height: 10),
-                ...items.map((it) {
-                  final isChosen = it.id == selectedPrimaryId;
+                ...items.map((item) {
+                  final bool isChosen = item.id == selectedPrimaryId;
                   return GestureDetector(
                     onTap: () =>
-                        setModalState(() => selectedPrimaryId = it.id),
+                        setModalState(() => selectedPrimaryId = item.id),
                     child: Container(
                       margin: const EdgeInsets.only(bottom: 8),
                       padding: const EdgeInsets.all(10),
@@ -765,9 +1091,9 @@ class _OnDemandStagingInboxScreenState
                           const SizedBox(width: 8),
                           ClipRRect(
                             borderRadius: BorderRadius.circular(8),
-                            child: it.sourceImageUrl.isNotEmpty
+                            child: item.sourceImageUrl.isNotEmpty
                                 ? Image.network(
-                              it.sourceImageUrl,
+                              item.sourceImageUrl,
                               width: 44,
                               height: 44,
                               fit: BoxFit.cover,
@@ -782,7 +1108,7 @@ class _OnDemandStagingInboxScreenState
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  it.selectedName,
+                                  item.selectedName,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -794,7 +1120,7 @@ class _OnDemandStagingInboxScreenState
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  '${it.brand} ${it.modelNumber} • ${OnDemandUI.formatMoney(context, it.extractedWholesalePrice)}',
+                                  '${item.brand} ${item.modelNumber} • ${OnDemandUI.formatMoney(context, item.extractedWholesalePrice)}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -846,8 +1172,8 @@ class _OnDemandStagingInboxScreenState
                       Switch.adaptive(
                         value: reanalyzeWithAi,
                         activeTrackColor: OnDemandUI.brandOrange,
-                        onChanged: (v) =>
-                            setModalState(() => reanalyzeWithAi = v),
+                        onChanged: (value) =>
+                            setModalState(() => reanalyzeWithAi = value),
                       ),
                     ],
                   ),
@@ -857,7 +1183,7 @@ class _OnDemandStagingInboxScreenState
                   children: [
                     Expanded(
                       child: OutlinedButton(
-                        onPressed: () => Navigator.of(modalCtx).pop(false),
+                        onPressed: () => Navigator.of(modalContext).pop(false),
                         style: OutlinedButton.styleFrom(
                           backgroundColor: OnDemandUI.lightCard,
                           foregroundColor: OnDemandUI.brandNavy,
@@ -879,7 +1205,7 @@ class _OnDemandStagingInboxScreenState
                     const SizedBox(width: 10),
                     Expanded(
                       child: ElevatedButton.icon(
-                        onPressed: () => Navigator.of(modalCtx).pop(true),
+                        onPressed: () => Navigator.of(modalContext).pop(true),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: OnDemandUI.brandOrange,
                           foregroundColor: OnDemandUI.brandNavy,
@@ -910,11 +1236,11 @@ class _OnDemandStagingInboxScreenState
 
     if (confirmed == true && mounted) {
       if (reanalyzeWithAi && !await _ensureOnline(context)) return;
-      final chosenPrimary = items.firstWhere(
-            (i) => i.id == selectedPrimaryId,
+      final OnDemandStagingItemModel chosenPrimary = items.firstWhere(
+            (item) => item.id == selectedPrimaryId,
         orElse: () => items.first,
       );
-      final ok = await cubit.mergeSelectedStagingItemsIntoOne(
+      final bool ok = await cubit.mergeSelectedStagingItemsIntoOne(
         primaryItem: chosenPrimary,
         secondaryItems: items,
         reanalyzeWithAi: reanalyzeWithAi,
@@ -928,133 +1254,30 @@ class _OnDemandStagingInboxScreenState
     }
   }
 
-  Future<bool> _confirmPublishWithoutCleanImage(BuildContext hostCtx) async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    final bool isArabic = context.isArabicRead;
-    final confirmed = await OnDemandUI.showDarkModal<bool>(
-      context: hostCtx,
-      isLight: true,
-      title: isArabic ? 'تنبيه: بدون صورة نظيفة' : 'Warning: No Clean Image',
-      maxHeightFactor: 0.42,
-      builder: (modalCtx) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: OnDemandUI.lightCard,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: OnDemandUI.brandOrange),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(
-                    Icons.warning_amber_rounded,
-                    color: OnDemandUI.brandOrange,
-                    size: 22,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      isArabic
-                          ? 'لم يتم اختيار صورة نظيفة بعد. النشر الآن سيعرض صورة المورد.'
-                          : 'No clean image yet. Publishing will use the supplier photo.',
-                      style: const TextStyle(
-                        fontFamily: OnDemandUI.fontFamily,
-                        color: OnDemandUI.brandNavy,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        height: 1.45,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.of(modalCtx).pop(false),
-                    style: OutlinedButton.styleFrom(
-                      backgroundColor: OnDemandUI.lightCard,
-                      foregroundColor: OnDemandUI.brandNavy,
-                      side: const BorderSide(color: OnDemandUI.lightBorder),
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(11),
-                      ),
-                    ),
-                    child: Text(
-                      isArabic ? 'إلغاء' : 'Cancel',
-                      style: const TextStyle(
-                        fontFamily: OnDemandUI.fontFamily,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () => Navigator.of(modalCtx).pop(true),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: OnDemandUI.brandOrange,
-                      foregroundColor: OnDemandUI.brandNavy,
-                      elevation: 0,
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(11),
-                      ),
-                    ),
-                    child: Text(
-                      isArabic ? 'نشر بصورة المورد' : 'Publish Raw',
-                      style: const TextStyle(
-                        fontFamily: OnDemandUI.fontFamily,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        );
-      },
-    );
-    return confirmed == true;
-  }
-
   Future<String?> _cropSupplierImageAndUpload(String sourceImageUrl) async {
     FocusManager.instance.primaryFocus?.unfocus();
     final bool isArabic = context.isArabicRead;
     File? tempFile;
     try {
-      final uri = Uri.tryParse(sourceImageUrl.trim());
+      final Uri? uri = Uri.tryParse(sourceImageUrl.trim());
       if (uri == null) {
         throw Exception('رابط صورة المصدر غير صالح');
       }
 
-      final resp = await http
+      final http.Response response = await http
           .get(uri, headers: GoogleImageService.browserHeaders)
           .timeout(const Duration(seconds: 25));
-      if (resp.statusCode != 200 || resp.bodyBytes.isEmpty) {
-        throw Exception('تعذر تحميل صورة المصدر (${resp.statusCode})');
+      if (response.statusCode != 200 || response.bodyBytes.isEmpty) {
+        throw Exception('تعذر تحميل صورة المصدر (${response.statusCode})');
       }
 
-      final tempDir = await getTemporaryDirectory();
+      final Directory tempDir = await getTemporaryDirectory();
       tempFile = File(
         '${tempDir.path}/od_crop_src_${DateTime.now().millisecondsSinceEpoch}.jpg',
       );
-      await tempFile.writeAsBytes(resp.bodyBytes);
+      await tempFile.writeAsBytes(response.bodyBytes);
 
-      final cropped = await ImageCropper().cropImage(
+      final CroppedFile? cropped = await ImageCropper().cropImage(
         sourcePath: tempFile.path,
         uiSettings: [
           AndroidUiSettings(
@@ -1093,9 +1316,9 @@ class _OnDemandStagingInboxScreenState
     if (!mounted) return;
 
     final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
-    final suppliers = cubit.state.suppliers
-        .where((s) => s.isActive && !s.isArchived)
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
+    final List<OnDemandSupplierModel> suppliers = cubit.state.suppliers
+        .where((supplier) => supplier.isActive && !supplier.isArchived)
         .toList();
 
     if (suppliers.isEmpty) {
@@ -1121,10 +1344,12 @@ class _OnDemandStagingInboxScreenState
         title: isArabic ? 'اختر المورد' : 'Select Supplier',
         options: suppliers
             .map(
-              (s) => OnDemandPickerOption(
-            value: s,
-            label: s.name,
-            subtitle: s.pickupArea.isNotEmpty ? s.pickupArea : null,
+              (supplier) => OnDemandPickerOption(
+            value: supplier,
+            label: supplier.name,
+            subtitle: supplier.pickupArea.isNotEmpty
+                ? supplier.pickupArea
+                : null,
             icon: Icons.storefront_rounded,
           ),
         )
@@ -1133,9 +1358,9 @@ class _OnDemandStagingInboxScreenState
     }
 
     if (chosenSupplier == null || !mounted) return;
-    final selectedSupplier = chosenSupplier;
+    final OnDemandSupplierModel selectedSupplier = chosenSupplier;
 
-    final sourceChoice = await OnDemandUI.showOptionPickerModal<String>(
+    final String? sourceChoice = await OnDemandUI.showOptionPickerModal<String>(
       context: context,
       isLight: true,
       title: isArabic ? 'طريقة إدخال الصور' : 'Select Source',
@@ -1160,26 +1385,27 @@ class _OnDemandStagingInboxScreenState
     final List<File> files = [];
     try {
       if (sourceChoice == 'gallery_multi') {
-        final pickedList = await _picker.pickMultiImage();
-        for (final x in pickedList) {
-          if (x.path.isNotEmpty) {
-            files.add(File(x.path));
+        final List<XFile> pickedList = await _picker.pickMultiImage();
+        for (final pickedFile in pickedList) {
+          if (pickedFile.path.isNotEmpty) {
+            files.add(File(pickedFile.path));
           }
         }
       } else {
-        final shot = await _picker.pickImage(source: ImageSource.camera);
+        final XFile? shot =
+        await _picker.pickImage(source: ImageSource.camera);
         if (shot != null && shot.path.isNotEmpty) {
           files.add(File(shot.path));
         }
       }
     } catch (e) {
       if (!mounted) return;
-      final cleanErr =
+      final String cleanError =
       e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
       await OnDemandUI.showStatusDialog(
         context: context,
         title: isArabic ? 'تعذر قراءة الصور' : 'Pick Failed',
-        message: cleanErr,
+        message: cleanError,
         isError: true,
       );
       return;
@@ -1190,18 +1416,18 @@ class _OnDemandStagingInboxScreenState
     await Future.delayed(const Duration(milliseconds: 200));
     if (!mounted) return;
 
-    final captionCtrl = TextEditingController();
+    final TextEditingController captionController = TextEditingController();
     bool isMultiAngleSingleProduct = false;
     final bool canUseMultiAngle = files.length > 1 && files.length <= 8;
 
-    final proceed = await OnDemandUI.showDarkModal<bool>(
+    final bool? proceed = await OnDemandUI.showDarkModal<bool>(
       context: context,
       isLight: true,
       title: isArabic
-          ? 'رفع ${_fmtCount(files.length, isArabic)} صورة بالـ AI'
+          ? 'رفع ${_formatCount(files.length, isArabic)} صورة بالـ AI'
           : 'AI Batch (${files.length} images)',
       maxHeightFactor: 0.65,
-      builder: (sheetCtx) {
+      builder: (sheetContext) {
         return StatefulBuilder(
           builder: (_, setModalState) {
             return Column(
@@ -1257,7 +1483,7 @@ class _OnDemandStagingInboxScreenState
                   const SizedBox(height: 12),
                 ],
                 TextField(
-                  controller: captionCtrl,
+                  controller: captionController,
                   style: const TextStyle(
                     fontFamily: OnDemandUI.fontFamily,
                     color: OnDemandUI.brandNavy,
@@ -1272,7 +1498,7 @@ class _OnDemandStagingInboxScreenState
                 SizedBox(
                   height: 46,
                   child: ElevatedButton.icon(
-                    onPressed: () => Navigator.of(sheetCtx).pop(true),
+                    onPressed: () => Navigator.of(sheetContext).pop(true),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: OnDemandUI.brandOrange,
                       foregroundColor: OnDemandUI.brandNavy,
@@ -1301,8 +1527,8 @@ class _OnDemandStagingInboxScreenState
     );
 
     FocusManager.instance.primaryFocus?.unfocus();
-    final caption = captionCtrl.text.trim();
-    _disposeControllersSafely([captionCtrl]);
+    final String caption = captionController.text.trim();
+    _disposeControllersSafely([captionController]);
 
     if (proceed == true && mounted) {
       if (!await _ensureOnline(context)) return;
@@ -1390,11 +1616,17 @@ class _OnDemandStagingInboxScreenState
   }
 
   Future<void> _handleQuickPublish(OnDemandStagingItemModel item) async {
-    final cubit = context.read<OnDemandCubit>();
-    if (!_hasCleanImage(item)) {
-      final proceed = await _confirmPublishWithoutCleanImage(context);
-      if (!proceed || !mounted) return;
-    }
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
+    final ProductMatchResult? stockOverlap = _findStockOverlap(item);
+
+    final bool proceed = await _confirmPrePublishChecks(
+      hostContext: context,
+      hasCleanImage: _hasCleanImage(item),
+      wholesalePrice: item.extractedWholesalePrice,
+      sellingPrice: item.calculatedSellingPrice,
+      stockOverlap: stockOverlap,
+    );
+    if (!proceed || !mounted) return;
     await cubit.approveStagingAsNew(item, lockManualPrice: false);
   }
 
@@ -1402,20 +1634,22 @@ class _OnDemandStagingInboxScreenState
     if (items.isEmpty) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
 
     final int withoutCleanCount = items
-        .where((i) => !i.hasDuplicateMatch && !_hasCleanImage(i))
+        .where((item) => !item.hasDuplicateMatch && !_hasCleanImage(item))
         .length;
+    final int stockOverlapInBatchCount =
+        items.where((item) => _findStockOverlap(item) != null).length;
 
-    final confirmed = await OnDemandUI.showDarkModal<bool>(
+    final bool? confirmed = await OnDemandUI.showDarkModal<bool>(
       context: context,
       isLight: true,
       title: isArabic
-          ? 'اعتماد ${_fmtCount(items.length, isArabic)} عنصر'
+          ? 'اعتماد ${_formatCount(items.length, isArabic)} عنصر'
           : 'Approve ${items.length} Items',
-      maxHeightFactor: 0.44,
-      builder: (modalCtx) {
+      maxHeightFactor: 0.52,
+      builder: (modalContext) {
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1431,6 +1665,28 @@ class _OnDemandStagingInboxScreenState
                 fontWeight: FontWeight.w600,
               ),
             ),
+            if (stockOverlapInBatchCount > 0) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.amber.shade50,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: OnDemandUI.brandOrange, width: 1.3),
+                ),
+                child: Text(
+                  isArabic
+                      ? 'تنبيه تقاطع: ${_formatCount(stockOverlapInBatchCount, isArabic)} عنصر موجود بالفعل في المخزون الفعلي — راجعهم قبل النشر لتجنب ازدواجية العرض.'
+                      : 'Overlap Alert: $stockOverlapInBatchCount items already exist in owned stock.',
+                  style: const TextStyle(
+                    fontFamily: OnDemandUI.fontFamily,
+                    color: OnDemandUI.brandNavy,
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
             if (withoutCleanCount > 0) ...[
               const SizedBox(height: 10),
               Container(
@@ -1442,7 +1698,7 @@ class _OnDemandStagingInboxScreenState
                 ),
                 child: Text(
                   isArabic
-                      ? '${_fmtCount(withoutCleanCount, isArabic)} منتج بدون صورة نظيفة (سيُنشر بصورة المورد).'
+                      ? '${_formatCount(withoutCleanCount, isArabic)} منتج بدون صورة نظيفة (سيُنشر بصورة المورد).'
                       : '$withoutCleanCount items without clean image (raw photo will be used).',
                   style: const TextStyle(
                     fontFamily: OnDemandUI.fontFamily,
@@ -1458,7 +1714,7 @@ class _OnDemandStagingInboxScreenState
               children: [
                 Expanded(
                   child: OutlinedButton(
-                    onPressed: () => Navigator.of(modalCtx).pop(false),
+                    onPressed: () => Navigator.of(modalContext).pop(false),
                     style: OutlinedButton.styleFrom(
                       backgroundColor: OnDemandUI.lightCard,
                       foregroundColor: OnDemandUI.brandNavy,
@@ -1480,7 +1736,7 @@ class _OnDemandStagingInboxScreenState
                 const SizedBox(width: 10),
                 Expanded(
                   child: ElevatedButton.icon(
-                    onPressed: () => Navigator.of(modalCtx).pop(true),
+                    onPressed: () => Navigator.of(modalContext).pop(true),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: OnDemandUI.brandOrange,
                       foregroundColor: OnDemandUI.brandNavy,
@@ -1522,16 +1778,16 @@ class _OnDemandStagingInboxScreenState
     if (ids.isEmpty) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
 
-    final confirmed = await OnDemandUI.showDarkModal<bool>(
+    final bool? confirmed = await OnDemandUI.showDarkModal<bool>(
       context: context,
       isLight: true,
       title: isArabic
-          ? 'حذف ${_fmtCount(ids.length, isArabic)} عنصر'
+          ? 'حذف ${_formatCount(ids.length, isArabic)} عنصر'
           : 'Delete ${ids.length} Items',
       maxHeightFactor: 0.36,
-      builder: (modalCtx) {
+      builder: (modalContext) {
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1552,7 +1808,7 @@ class _OnDemandStagingInboxScreenState
               children: [
                 Expanded(
                   child: OutlinedButton(
-                    onPressed: () => Navigator.of(modalCtx).pop(false),
+                    onPressed: () => Navigator.of(modalContext).pop(false),
                     style: OutlinedButton.styleFrom(
                       backgroundColor: OnDemandUI.lightCard,
                       foregroundColor: OnDemandUI.brandNavy,
@@ -1574,7 +1830,7 @@ class _OnDemandStagingInboxScreenState
                 const SizedBox(width: 10),
                 Expanded(
                   child: ElevatedButton.icon(
-                    onPressed: () => Navigator.of(modalCtx).pop(true),
+                    onPressed: () => Navigator.of(modalContext).pop(true),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: OnDemandUI.brandNavy,
                       foregroundColor: OnDemandUI.brandOrange,
@@ -1615,50 +1871,54 @@ class _OnDemandStagingInboxScreenState
   Future<void> _openItemEditorModal(OnDemandStagingItemModel item) async {
     FocusManager.instance.primaryFocus?.unfocus();
     final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
     final config = cubit.state.config;
 
-    final nameCtrl = TextEditingController(
+    final TextEditingController nameController = TextEditingController(
       text: _isAiFailed(item) ? '' : item.selectedName,
     );
-    final brandCtrl = TextEditingController(text: item.brand);
-    final modelCtrl = TextEditingController(text: item.modelNumber);
-    final wholesaleCtrl = TextEditingController(
+    final TextEditingController brandController =
+    TextEditingController(text: item.brand);
+    final TextEditingController modelController =
+    TextEditingController(text: item.modelNumber);
+    final TextEditingController wholesaleController = TextEditingController(
       text: item.extractedWholesalePrice > 0
           ? _cleanNum(item.extractedWholesalePrice)
           : '',
     );
-    final sellingCtrl = TextEditingController(
+    final TextEditingController sellingController = TextEditingController(
       text: item.calculatedSellingPrice > 0
           ? _cleanNum(item.calculatedSellingPrice)
           : '',
     );
-    final descCtrl = TextEditingController(text: item.aiGeneratedDescription);
+    final TextEditingController descriptionController =
+    TextEditingController(text: item.aiGeneratedDescription);
 
-    final allControllers = [
-      nameCtrl,
-      brandCtrl,
-      modelCtrl,
-      wholesaleCtrl,
-      sellingCtrl,
-      descCtrl,
+    final List<TextEditingController> allControllers = [
+      nameController,
+      brandController,
+      modelController,
+      wholesaleController,
+      sellingController,
+      descriptionController,
     ];
 
     String mainCategory =
     OnDemandTaxonomy.categories.containsKey(item.suggestedCategory)
         ? item.suggestedCategory
         : 'Uncategorized';
-    List<String> subCats = OnDemandTaxonomy.subCategoriesFor(mainCategory);
-    String subCategory = subCats.contains(item.suggestedSubCategory)
+    List<String> subCategories =
+    OnDemandTaxonomy.subCategoriesFor(mainCategory);
+    String subCategory = subCategories.contains(item.suggestedSubCategory)
         ? item.suggestedSubCategory
-        : subCats.first;
+        : subCategories.first;
 
-    List<String> cleanImages = _extractRealCleanImages(item);
+    final List<String> cleanImages = _extractRealCleanImages(item);
     final List<String> allSourcePhotos = item.allSourceImages;
     int selectedSourceIndex = 0;
 
-    final OnDemandSupplierModel? supplierObj = cubit.state.suppliers
-        .where((s) => s.id == item.supplierId)
+    final OnDemandSupplierModel? supplierObject = cubit.state.suppliers
+        .where((supplier) => supplier.id == item.supplierId)
         .cast<OnDemandSupplierModel?>()
         .firstWhere((_) => true, orElse: () => null);
 
@@ -1666,8 +1926,8 @@ class _OnDemandStagingInboxScreenState
       if (wholesale <= 0) return 0.0;
       return config.calculateSellingPrice(
         wholesale,
-        supplierCustomPercent: supplierObj?.customProfitPercent,
-        supplierCustomFloorEgp: supplierObj?.customMinProfitFloorEgp,
+        supplierCustomPercent: supplierObject?.customProfitPercent,
+        supplierCustomFloorEgp: supplierObject?.customMinProfitFloorEgp,
       );
     }
 
@@ -1683,14 +1943,14 @@ class _OnDemandStagingInboxScreenState
     String? localCropError;
 
     void recalculateSellingFromWholesale(
-        String val,
+        String value,
         void Function(void Function()) setModalState,
         ) {
-      final w = odParseDouble(val);
-      if (w > 0 && !lockManualPrice) {
-        final calc = computeAutoSelling(w);
+      final double wholesaleValue = odParseDouble(value);
+      if (wholesaleValue > 0 && !lockManualPrice) {
+        final double calculated = computeAutoSelling(wholesaleValue);
         setModalState(() {
-          sellingCtrl.text = _cleanNum(calc);
+          sellingController.text = _cleanNum(calculated);
         });
       }
     }
@@ -1711,10 +1971,26 @@ class _OnDemandStagingInboxScreenState
               )]
                   : '';
 
+              final ProductMatchResult? liveStockOverlap =
+              _findStockOverlapForValues(
+                name: nameController.text,
+                brand: brandController.text,
+                modelNumber: modelController.text,
+              );
+
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (liveStockOverlap != null) ...[
+                    _buildStockOverlapBanner(
+                      overlap: liveStockOverlap,
+                      supplierWholesale:
+                      odParseDouble(wholesaleController.text),
+                      isArabic: isArabic,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   if (allSourcePhotos.isNotEmpty) ...[
                     Container(
                       padding: const EdgeInsets.all(10),
@@ -1775,7 +2051,7 @@ class _OnDemandStagingInboxScreenState
                                     Text(
                                       allSourcePhotos.length > 1
                                           ? (isArabic
-                                          ? 'صور المورد (${_fmtCount(allSourcePhotos.length, isArabic)} زوايا)'
+                                          ? 'صور المورد (${_formatCount(allSourcePhotos.length, isArabic)} زوايا)'
                                           : 'Supplier Photos (${allSourcePhotos.length} angles)')
                                           : (isArabic
                                           ? 'صورة المورد (اضغط للتكبير)'
@@ -1805,7 +2081,7 @@ class _OnDemandStagingInboxScreenState
                                             localCropError = null;
                                           });
                                           try {
-                                            final croppedUrl =
+                                            final String? croppedUrl =
                                             await _cropSupplierImageAndUpload(
                                               activeSourceUrl,
                                             );
@@ -1901,11 +2177,12 @@ class _OnDemandStagingInboxScreenState
                                 itemCount: allSourcePhotos.length,
                                 separatorBuilder: (_, _) =>
                                 const SizedBox(width: 6),
-                                itemBuilder: (_, idx) {
-                                  final active = idx == selectedSourceIndex;
+                                itemBuilder: (_, index) {
+                                  final bool active =
+                                      index == selectedSourceIndex;
                                   return GestureDetector(
                                     onTap: () => setModalState(
-                                          () => selectedSourceIndex = idx,
+                                          () => selectedSourceIndex = index,
                                     ),
                                     child: Container(
                                       decoration: BoxDecoration(
@@ -1920,7 +2197,7 @@ class _OnDemandStagingInboxScreenState
                                       child: ClipRRect(
                                         borderRadius: BorderRadius.circular(7),
                                         child: Image.network(
-                                          allSourcePhotos[idx],
+                                          allSourcePhotos[index],
                                           width: 50,
                                           height: 50,
                                           fit: BoxFit.cover,
@@ -1952,7 +2229,6 @@ class _OnDemandStagingInboxScreenState
                     ],
                     const SizedBox(height: 10),
                   ],
-
                   Row(
                     children: [
                       const Icon(
@@ -1965,7 +2241,7 @@ class _OnDemandStagingInboxScreenState
                         child: Text(
                           cleanImages.isNotEmpty
                               ? (isArabic
-                              ? 'الصور النظيفة (${_fmtCount(cleanImages.length, isArabic)})'
+                              ? 'الصور النظيفة (${_formatCount(cleanImages.length, isArabic)})'
                               : 'Clean Images (${cleanImages.length})')
                               : (isArabic
                               ? 'لا توجد صورة نظيفة بعد'
@@ -1981,7 +2257,6 @@ class _OnDemandStagingInboxScreenState
                     ],
                   ),
                   const SizedBox(height: 8),
-
                   if (cleanImages.isNotEmpty) ...[
                     SizedBox(
                       height: 88,
@@ -1989,16 +2264,16 @@ class _OnDemandStagingInboxScreenState
                         scrollDirection: Axis.horizontal,
                         itemCount: cleanImages.length,
                         separatorBuilder: (_, _) => const SizedBox(width: 8),
-                        itemBuilder: (_, idx) {
-                          final url = cleanImages[idx];
+                        itemBuilder: (_, index) {
+                          final String url = cleanImages[index];
                           return Stack(
                             children: [
                               GestureDetector(
                                 onTap: () => _openImageZoomDialog(
                                   url,
                                   caption: isArabic
-                                      ? 'صورة نظيفة ${_fmtCount(idx + 1, isArabic)}'
-                                      : 'Clean Image ${idx + 1}',
+                                      ? 'صورة نظيفة ${_formatCount(index + 1, isArabic)}'
+                                      : 'Clean Image ${index + 1}',
                                 ),
                                 child: Container(
                                   decoration: BoxDecoration(
@@ -2037,7 +2312,7 @@ class _OnDemandStagingInboxScreenState
                                   onTap: isSubmitting
                                       ? null
                                       : () => setModalState(
-                                        () => cleanImages.removeAt(idx),
+                                        () => cleanImages.removeAt(index),
                                   ),
                                   child: Container(
                                     padding: const EdgeInsets.all(3),
@@ -2060,7 +2335,6 @@ class _OnDemandStagingInboxScreenState
                     ),
                     const SizedBox(height: 10),
                   ],
-
                   ElevatedButton.icon(
                     onPressed: isSubmitting
                         ? null
@@ -2069,14 +2343,15 @@ class _OnDemandStagingInboxScreenState
                       if (!await _ensureOnline(ctx)) return;
                       if (!ctx.mounted) return;
 
-                      final initialQuery = _buildGoogleSearchQuery(
-                        name: nameCtrl.text,
-                        brand: brandCtrl.text,
-                        model: modelCtrl.text,
+                      final String initialQuery = _buildGoogleSearchQuery(
+                        name: nameController.text,
+                        brand: brandController.text,
+                        model: modelController.text,
                         subCategory: subCategory,
                       );
 
-                      final pickedUrls = await showDialog<List<String>>(
+                      final List<String>? pickedUrls =
+                      await showDialog<List<String>>(
                         context: ctx,
                         builder: (_) => GoogleImagePickerDialog(
                           productName: initialQuery,
@@ -2120,7 +2395,6 @@ class _OnDemandStagingInboxScreenState
                     ),
                   ),
                   const SizedBox(height: 12),
-
                   if (item.aiNameSuggestions.isNotEmpty) ...[
                     Text(
                       isArabic ? 'اقتراحات الـ AI:' : 'AI Suggestions:',
@@ -2135,11 +2409,13 @@ class _OnDemandStagingInboxScreenState
                     Wrap(
                       spacing: 6,
                       runSpacing: 6,
-                      children: item.aiNameSuggestions.map((sug) {
-                        final active = nameCtrl.text.trim() == sug.trim();
+                      children: item.aiNameSuggestions.map((suggestion) {
+                        final bool active =
+                            nameController.text.trim() == suggestion.trim();
                         return InkWell(
-                          onTap: () =>
-                              setModalState(() => nameCtrl.text = sug),
+                          onTap: () => setModalState(
+                                () => nameController.text = suggestion,
+                          ),
                           borderRadius: BorderRadius.circular(10),
                           child: Container(
                             padding: const EdgeInsets.symmetric(
@@ -2158,7 +2434,7 @@ class _OnDemandStagingInboxScreenState
                               ),
                             ),
                             child: Text(
-                              sug,
+                              suggestion,
                               style: TextStyle(
                                 fontFamily: OnDemandUI.fontFamily,
                                 color: active
@@ -2174,9 +2450,9 @@ class _OnDemandStagingInboxScreenState
                     ),
                     const SizedBox(height: 10),
                   ],
-
                   TextField(
-                    controller: nameCtrl,
+                    controller: nameController,
+                    onChanged: (_) => setModalState(() {}),
                     style: const TextStyle(
                       fontFamily: OnDemandUI.fontFamily,
                       color: OnDemandUI.brandNavy,
@@ -2189,12 +2465,12 @@ class _OnDemandStagingInboxScreenState
                     ),
                   ),
                   const SizedBox(height: 10),
-
                   Row(
                     children: [
                       Expanded(
                         child: TextField(
-                          controller: brandCtrl,
+                          controller: brandController,
+                          onChanged: (_) => setModalState(() {}),
                           style: const TextStyle(
                             fontFamily: OnDemandUI.fontFamily,
                             color: OnDemandUI.brandNavy,
@@ -2208,7 +2484,8 @@ class _OnDemandStagingInboxScreenState
                       const SizedBox(width: 10),
                       Expanded(
                         child: TextField(
-                          controller: modelCtrl,
+                          controller: modelController,
+                          onChanged: (_) => setModalState(() {}),
                           style: const TextStyle(
                             fontFamily: OnDemandUI.fontFamily,
                             color: OnDemandUI.brandNavy,
@@ -2222,18 +2499,19 @@ class _OnDemandStagingInboxScreenState
                     ],
                   ),
                   const SizedBox(height: 10),
-
                   Row(
                     children: [
                       Expanded(
                         child: TextField(
-                          controller: wholesaleCtrl,
+                          controller: wholesaleController,
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
                           inputFormatters: [_decimalFormatter],
-                          onChanged: (v) =>
-                              recalculateSellingFromWholesale(v, setModalState),
+                          onChanged: (value) => recalculateSellingFromWholesale(
+                            value,
+                            setModalState,
+                          ),
                           style: const TextStyle(
                             fontFamily: OnDemandUI.fontFamily,
                             color: OnDemandUI.brandNavy,
@@ -2249,21 +2527,23 @@ class _OnDemandStagingInboxScreenState
                       const SizedBox(width: 10),
                       Expanded(
                         child: TextField(
-                          controller: sellingCtrl,
+                          controller: sellingController,
                           keyboardType: const TextInputType.numberWithOptions(
                             decimal: true,
                           ),
                           inputFormatters: [_decimalFormatter],
-                          onChanged: (v) {
-                            final entered = odParseDouble(v);
-                            final autoSell = computeAutoSelling(
-                              odParseDouble(wholesaleCtrl.text),
+                          onChanged: (value) {
+                            final double entered = odParseDouble(value);
+                            final double autoSell = computeAutoSelling(
+                              odParseDouble(wholesaleController.text),
                             );
-                            final shouldLock = entered > 0 &&
+                            final bool shouldLock = entered > 0 &&
                                 autoSell > 0 &&
                                 (entered - autoSell).abs() > 0.5;
                             if (shouldLock != lockManualPrice) {
-                              setModalState(() => lockManualPrice = shouldLock);
+                              setModalState(
+                                    () => lockManualPrice = shouldLock,
+                              );
                             }
                           },
                           style: const TextStyle(
@@ -2281,7 +2561,6 @@ class _OnDemandStagingInboxScreenState
                     ],
                   ),
                   const SizedBox(height: 8),
-
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
@@ -2326,14 +2605,16 @@ class _OnDemandStagingInboxScreenState
                         Switch.adaptive(
                           value: lockManualPrice,
                           activeTrackColor: OnDemandUI.brandOrange,
-                          onChanged: (val) {
+                          onChanged: (value) {
                             setModalState(() {
-                              lockManualPrice = val;
-                              if (!val) {
-                                final w = odParseDouble(wholesaleCtrl.text);
-                                if (w > 0) {
-                                  sellingCtrl.text =
-                                      _cleanNum(computeAutoSelling(w));
+                              lockManualPrice = value;
+                              if (!value) {
+                                final double wholesaleValue =
+                                odParseDouble(wholesaleController.text);
+                                if (wholesaleValue > 0) {
+                                  sellingController.text = _cleanNum(
+                                    computeAutoSelling(wholesaleValue),
+                                  );
                                 }
                               }
                             });
@@ -2343,14 +2624,13 @@ class _OnDemandStagingInboxScreenState
                     ),
                   ),
                   const SizedBox(height: 10),
-
                   OnDemandUI.buildModalSelectorField(
                     label: isArabic ? 'القسم الرئيسي' : 'Main Category',
                     valueText: mainCategory,
                     icon: Icons.category_rounded,
                     isLight: true,
                     onTap: () async {
-                      final picked =
+                      final String? picked =
                       await OnDemandUI.showOptionPickerModal<String>(
                         context: ctx,
                         isLight: true,
@@ -2358,9 +2638,9 @@ class _OnDemandStagingInboxScreenState
                         selectedValue: mainCategory,
                         options: OnDemandTaxonomy.mainCategories
                             .map(
-                              (c) => OnDemandPickerOption(
-                            value: c,
-                            label: c,
+                              (category) => OnDemandPickerOption(
+                            value: category,
+                            label: category,
                             icon: Icons.folder_outlined,
                           ),
                         )
@@ -2369,31 +2649,31 @@ class _OnDemandStagingInboxScreenState
                       if (picked != null && ctx.mounted) {
                         setModalState(() {
                           mainCategory = picked;
-                          subCats = OnDemandTaxonomy.subCategoriesFor(picked);
-                          subCategory = subCats.first;
+                          subCategories =
+                              OnDemandTaxonomy.subCategoriesFor(picked);
+                          subCategory = subCategories.first;
                         });
                       }
                     },
                   ),
                   const SizedBox(height: 10),
-
                   OnDemandUI.buildModalSelectorField(
                     label: isArabic ? 'القسم الفرعي' : 'Sub-Category',
                     valueText: subCategory,
                     icon: Icons.account_tree_outlined,
                     isLight: true,
                     onTap: () async {
-                      final picked =
+                      final String? picked =
                       await OnDemandUI.showOptionPickerModal<String>(
                         context: ctx,
                         isLight: true,
                         title: isArabic ? 'القسم الفرعي' : 'Sub-Category',
                         selectedValue: subCategory,
-                        options: subCats
+                        options: subCategories
                             .map(
-                              (s) => OnDemandPickerOption(
-                            value: s,
-                            label: s,
+                              (sub) => OnDemandPickerOption(
+                            value: sub,
+                            label: sub,
                             icon: Icons.subdirectory_arrow_right_rounded,
                           ),
                         )
@@ -2405,7 +2685,6 @@ class _OnDemandStagingInboxScreenState
                     },
                   ),
                   const SizedBox(height: 10),
-
                   Row(
                     children: [
                       Text(
@@ -2422,18 +2701,20 @@ class _OnDemandStagingInboxScreenState
                         onTap: (isGeneratingDesc || isSubmitting)
                             ? null
                             : () async {
-                          if (nameCtrl.text.trim().isEmpty) return;
+                          if (nameController.text.trim().isEmpty) return;
                           if (!await _ensureOnline(ctx)) return;
                           if (!ctx.mounted) return;
                           setModalState(() => isGeneratingDesc = true);
-                          final generated = await cubit
-                              .generateAiDescription(nameCtrl.text.trim());
+                          final String? generated =
+                          await cubit.generateAiDescription(
+                            nameController.text.trim(),
+                          );
                           if (!ctx.mounted) return;
                           setModalState(() {
                             isGeneratingDesc = false;
                             if (generated != null &&
                                 generated.isNotEmpty) {
-                              descCtrl.text = generated;
+                              descriptionController.text = generated;
                             }
                           });
                         },
@@ -2483,9 +2764,8 @@ class _OnDemandStagingInboxScreenState
                     ],
                   ),
                   const SizedBox(height: 6),
-
                   TextField(
-                    controller: descCtrl,
+                    controller: descriptionController,
                     maxLines: 3,
                     style: const TextStyle(
                       fontFamily: OnDemandUI.fontFamily,
@@ -2500,8 +2780,6 @@ class _OnDemandStagingInboxScreenState
                     ),
                   ),
                   const SizedBox(height: 16),
-
-                  // أزرار الإلغاء والحفظ والاعتماد بألوان الهوية فقط (كحلي وبرتقالي)
                   Row(
                     children: [
                       Expanded(
@@ -2509,8 +2787,7 @@ class _OnDemandStagingInboxScreenState
                           onPressed: isSubmitting
                               ? null
                               : () {
-                            FocusManager.instance.primaryFocus
-                                ?.unfocus();
+                            FocusManager.instance.primaryFocus?.unfocus();
                             if (ctx.mounted && Navigator.canPop(ctx)) {
                               Navigator.of(ctx).pop();
                             }
@@ -2540,20 +2817,21 @@ class _OnDemandStagingInboxScreenState
                           onPressed: isSubmitting
                               ? null
                               : () async {
-                            FocusManager.instance.primaryFocus
-                                ?.unfocus();
+                            FocusManager.instance.primaryFocus?.unfocus();
                             setModalState(() => isSubmitting = true);
-                            final updatedDraft = item.copyWith(
-                              selectedName: nameCtrl.text.trim(),
-                              brand: brandCtrl.text.trim(),
-                              modelNumber: modelCtrl.text.trim(),
+                            final OnDemandStagingItemModel updatedDraft =
+                            item.copyWith(
+                              selectedName: nameController.text.trim(),
+                              brand: brandController.text.trim(),
+                              modelNumber: modelController.text.trim(),
                               suggestedCategory: mainCategory,
                               suggestedSubCategory: subCategory,
                               extractedWholesalePrice:
-                              odParseDouble(wholesaleCtrl.text),
+                              odParseDouble(wholesaleController.text),
                               calculatedSellingPrice:
-                              odParseDouble(sellingCtrl.text),
-                              aiGeneratedDescription: descCtrl.text.trim(),
+                              odParseDouble(sellingController.text),
+                              aiGeneratedDescription:
+                              descriptionController.text.trim(),
                               cleanImages: cleanImages,
                             );
                             await cubit.updateStagingDraft(updatedDraft);
@@ -2586,31 +2864,38 @@ class _OnDemandStagingInboxScreenState
                           onPressed: isSubmitting
                               ? null
                               : () async {
-                            FocusManager.instance.primaryFocus
-                                ?.unfocus();
-                            if (cleanImages.isEmpty) {
-                              final proceed =
-                              await _confirmPublishWithoutCleanImage(
-                                ctx,
-                              );
-                              if (!proceed || !ctx.mounted) return;
-                            }
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            final double enteredWholesale =
+                            odParseDouble(wholesaleController.text);
+                            final double enteredSelling =
+                            odParseDouble(sellingController.text);
+
+                            final bool proceed =
+                            await _confirmPrePublishChecks(
+                              hostContext: ctx,
+                              hasCleanImage: cleanImages.isNotEmpty,
+                              wholesalePrice: enteredWholesale,
+                              sellingPrice: enteredSelling,
+                              stockOverlap: liveStockOverlap,
+                            );
+                            if (!proceed || !ctx.mounted) return;
 
                             setModalState(() => isSubmitting = true);
-                            final readyItem = item.copyWith(
-                              selectedName: nameCtrl.text.trim(),
-                              brand: brandCtrl.text.trim(),
-                              modelNumber: modelCtrl.text.trim(),
+                            final OnDemandStagingItemModel readyItem =
+                            item.copyWith(
+                              selectedName: nameController.text.trim(),
+                              brand: brandController.text.trim(),
+                              modelNumber: modelController.text.trim(),
                               suggestedCategory: mainCategory,
                               suggestedSubCategory: subCategory,
-                              extractedWholesalePrice:
-                              odParseDouble(wholesaleCtrl.text),
-                              calculatedSellingPrice:
-                              odParseDouble(sellingCtrl.text),
-                              aiGeneratedDescription: descCtrl.text.trim(),
+                              extractedWholesalePrice: enteredWholesale,
+                              calculatedSellingPrice: enteredSelling,
+                              aiGeneratedDescription:
+                              descriptionController.text.trim(),
                               cleanImages: cleanImages,
                             );
-                            final ok = await cubit.approveStagingAsNew(
+                            final bool ok =
+                            await cubit.approveStagingAsNew(
                               readyItem,
                               lockManualPrice: lockManualPrice,
                             );
@@ -2672,41 +2957,48 @@ class _OnDemandStagingInboxScreenState
     return Directionality(
       textDirection: context.appDirection,
       child: BlocListener<OnDemandCubit, OnDemandState>(
-        listenWhen: (prev, curr) =>
-        curr.feedbackNonce != _lastHandledNonce &&
-            curr.feedbackNonce != prev.feedbackNonce,
-        listener: (context, state) {
+        listenWhen: (previous, current) =>
+        current.feedbackNonce != _lastHandledNonce &&
+            current.feedbackNonce != previous.feedbackNonce,
+        listener: (context, state) async {
           _lastHandledNonce = state.feedbackNonce;
           if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
 
-          final cubit = context.read<OnDemandCubit>();
+          final OnDemandCubit cubit = context.read<OnDemandCubit>();
           final bool useArabic = context.isArabicRead;
 
           if (state.errorMessage != null && state.errorMessage!.isNotEmpty) {
-            OnDemandUI.showStatusDialog(
+            final String message = state.errorMessage!;
+            cubit.clearFeedback();
+            await OnDemandUI.showStatusDialog(
               context: context,
               title: useArabic ? 'تنبيه' : 'Notice',
-              message: state.errorMessage,
+              message: message,
               isError: true,
             );
-            cubit.clearFeedback();
           } else if (state.successMessage != null &&
               state.successMessage!.isNotEmpty) {
-            OnDemandUI.showStatusDialog(
+            final String message = state.successMessage!;
+            cubit.clearFeedback();
+            await OnDemandUI.showStatusDialog(
               context: context,
               title: useArabic ? 'تم' : 'Done',
-              message: state.successMessage,
+              message: message,
             );
-            cubit.clearFeedback();
           }
         },
         child: BlocBuilder<OnDemandCubit, OnDemandState>(
           builder: (context, state) {
-            final allPending = state.pendingStagingItems;
+            final List<OnDemandStagingItemModel> allPending =
+                state.pendingStagingItems;
             final int aiFailedCount = allPending.where(_isAiFailed).length;
+            final int stockOverlapCount = allPending
+                .where((item) => _findStockOverlap(item) != null)
+                .length;
             final lastBatch = state.lastBatchSummary;
 
-            final pending = allPending.where((item) {
+            final List<OnDemandStagingItemModel> pending =
+            allPending.where((item) {
               if (_selectedFilter == 'quarantine' &&
                   item.type != StagingItemType.quarantinePriceAnomaly) {
                 return false;
@@ -2724,18 +3016,23 @@ class _OnDemandStagingInboxScreenState
               if (_selectedFilter == 'ai_failed' && !_isAiFailed(item)) {
                 return false;
               }
+              if (_selectedFilter == 'stock_overlap' &&
+                  _findStockOverlap(item) == null) {
+                return false;
+              }
               if (_searchQuery.trim().isNotEmpty) {
-                final q = _searchQuery.trim().toLowerCase();
-                return item.selectedName.toLowerCase().contains(q) ||
-                    item.supplierName.toLowerCase().contains(q) ||
-                    item.modelNumber.toLowerCase().contains(q) ||
-                    item.brand.toLowerCase().contains(q);
+                final String query = _searchQuery.trim().toLowerCase();
+                return item.selectedName.toLowerCase().contains(query) ||
+                    item.supplierName.toLowerCase().contains(query) ||
+                    item.modelNumber.toLowerCase().contains(query) ||
+                    item.brand.toLowerCase().contains(query);
               }
               return true;
             }).toList();
 
-            final visibleSelectedItems =
-            pending.where((i) => _selectedIds.contains(i.id)).toList();
+            final List<OnDemandStagingItemModel> visibleSelectedItems = pending
+                .where((item) => _selectedIds.contains(item.id))
+                .toList();
             final bool allVisibleSelected = pending.isNotEmpty &&
                 visibleSelectedItems.length == pending.length;
 
@@ -2752,7 +3049,6 @@ class _OnDemandStagingInboxScreenState
                 children: [
                   Column(
                     children: [
-                      // شريط البحث + التحديد الكامل + الفلاتر الظاهرة كلها بدون سكرول
                       Container(
                         padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
                         decoration: const BoxDecoration(
@@ -2769,8 +3065,8 @@ class _OnDemandStagingInboxScreenState
                                   Expanded(
                                     child: TextField(
                                       controller: _searchController,
-                                      onChanged: (v) =>
-                                          setState(() => _searchQuery = v),
+                                      onChanged: (value) =>
+                                          setState(() => _searchQuery = value),
                                       style: const TextStyle(
                                         fontFamily: OnDemandUI.fontFamily,
                                         color: OnDemandUI.brandNavy,
@@ -2851,7 +3147,7 @@ class _OnDemandStagingInboxScreenState
                                       ),
                                       child: Text(
                                         isArabic
-                                            ? '${_fmtCount(visibleSelectedItems.length, isArabic)} / ${_fmtCount(pending.length, isArabic)}'
+                                            ? '${_formatCount(visibleSelectedItems.length, isArabic)} / ${_formatCount(pending.length, isArabic)}'
                                             : '${visibleSelectedItems.length} / ${pending.length}',
                                         style: const TextStyle(
                                           fontFamily: OnDemandUI.fontFamily,
@@ -2954,15 +3250,13 @@ class _OnDemandStagingInboxScreenState
                                 ),
                               ),
                             const SizedBox(height: 8),
-
-                            // كل الفلاتر ظاهرة قدامك مرة واحدة بدون سكرول أفقي
                             Row(
                               children: [
                                 Expanded(
                                   child: _filterChip(
                                     key: 'all',
                                     label: isArabic
-                                        ? 'الكل (${_fmtCount(state.pendingStagingCount, isArabic)})'
+                                        ? 'الكل (${_formatCount(state.pendingStagingCount, isArabic)})'
                                         : 'All (${state.pendingStagingCount})',
                                   ),
                                 ),
@@ -2971,7 +3265,7 @@ class _OnDemandStagingInboxScreenState
                                   child: _filterChip(
                                     key: 'quarantine',
                                     label: isArabic
-                                        ? 'حجر (${_fmtCount(state.quarantineCount, isArabic)})'
+                                        ? 'حجر (${_formatCount(state.quarantineCount, isArabic)})'
                                         : 'Quar (${state.quarantineCount})',
                                   ),
                                 ),
@@ -2980,7 +3274,7 @@ class _OnDemandStagingInboxScreenState
                                   child: _filterChip(
                                     key: 'duplicates',
                                     label: isArabic
-                                        ? 'تكرار (${_fmtCount(state.duplicateCandidatesCount, isArabic)})'
+                                        ? 'تكرار (${_formatCount(state.duplicateCandidatesCount, isArabic)})'
                                         : 'Dup (${state.duplicateCandidatesCount})',
                                   ),
                                 ),
@@ -2993,23 +3287,37 @@ class _OnDemandStagingInboxScreenState
                                 ),
                               ],
                             ),
-                            if (aiFailedCount > 0) ...[
+                            if (aiFailedCount > 0 || stockOverlapCount > 0) ...[
                               const SizedBox(height: 6),
-                              Align(
-                                alignment: AlignmentDirectional.centerStart,
-                                child: _filterChip(
-                                  key: 'ai_failed',
-                                  label: isArabic
-                                      ? 'فشل AI (${_fmtCount(aiFailedCount, isArabic)})'
-                                      : 'AI Failed ($aiFailedCount)',
-                                ),
+                              Row(
+                                children: [
+                                  if (stockOverlapCount > 0)
+                                    Expanded(
+                                      child: _filterChip(
+                                        key: 'stock_overlap',
+                                        label: isArabic
+                                            ? 'تقاطع مخزون (${_formatCount(stockOverlapCount, isArabic)})'
+                                            : 'Stock Overlap ($stockOverlapCount)',
+                                      ),
+                                    ),
+                                  if (stockOverlapCount > 0 &&
+                                      aiFailedCount > 0)
+                                    const SizedBox(width: 6),
+                                  if (aiFailedCount > 0)
+                                    Expanded(
+                                      child: _filterChip(
+                                        key: 'ai_failed',
+                                        label: isArabic
+                                            ? 'فشل AI (${_formatCount(aiFailedCount, isArabic)})'
+                                            : 'AI Failed ($aiFailedCount)',
+                                      ),
+                                    ),
+                                ],
                               ),
                             ],
                           ],
                         ),
                       ),
-
-                      // بطاقة «تقرير آخر دفعة» تظهر تلقائياً بعد أي دفعة رفع
                       if (lastBatch != null)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
@@ -3071,7 +3379,7 @@ class _OnDemandStagingInboxScreenState
                                         ),
                                         Text(
                                           isArabic
-                                              ? 'أُضيف ${_fmtCount(lastBatch.createdItems.length, isArabic)} من ${_fmtCount(lastBatch.totalReceived, isArabic)}${lastBatch.skippedDuplicatesCount > 0 ? ' • مكرر: ${_fmtCount(lastBatch.skippedDuplicatesCount, isArabic)}' : ''}'
+                                              ? 'أُضيف ${_formatCount(lastBatch.createdItems.length, isArabic)} من ${_formatCount(lastBatch.totalReceived, isArabic)}${lastBatch.skippedDuplicatesCount > 0 ? ' • مكرر: ${_formatCount(lastBatch.skippedDuplicatesCount, isArabic)}' : ''}'
                                               : 'Added ${lastBatch.createdItems.length}/${lastBatch.totalReceived}${lastBatch.skippedDuplicatesCount > 0 ? ' • Dup: ${lastBatch.skippedDuplicatesCount}' : ''}',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
@@ -3110,7 +3418,6 @@ class _OnDemandStagingInboxScreenState
                             ),
                           ),
                         ),
-
                       Expanded(
                         child: pending.isEmpty
                             ? Center(
@@ -3147,8 +3454,6 @@ class _OnDemandStagingInboxScreenState
                           },
                         ),
                       ),
-
-                      // شريط تنفيذ العمليات الجماعية السفلي (اعتماد / حذف / دمج كمنتج واحد)
                       if (_selectionMode)
                         Container(
                           padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
@@ -3196,7 +3501,7 @@ class _OnDemandStagingInboxScreenState
                                       ),
                                       label: Text(
                                         isArabic
-                                            ? 'دمج ${_fmtCount(visibleSelectedItems.length, isArabic)} كمنتج واحد'
+                                            ? 'دمج ${_formatCount(visibleSelectedItems.length, isArabic)} كمنتج واحد'
                                             : 'Merge ${visibleSelectedItems.length} as One',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
@@ -3243,7 +3548,7 @@ class _OnDemandStagingInboxScreenState
                                           ),
                                           label: Text(
                                             isArabic
-                                                ? 'اعتماد (${_fmtCount(visibleSelectedItems.length, isArabic)})'
+                                                ? 'اعتماد (${_formatCount(visibleSelectedItems.length, isArabic)})'
                                                 : 'Approve (${visibleSelectedItems.length})',
                                             maxLines: 1,
                                             softWrap: false,
@@ -3341,7 +3646,7 @@ class _OnDemandStagingInboxScreenState
     required String key,
     required String label,
   }) {
-    final selected = _selectedFilter == key;
+    final bool selected = _selectedFilter == key;
     return InkWell(
       onTap: () => setState(() => _selectedFilter = key),
       borderRadius: BorderRadius.circular(9),
@@ -3380,20 +3685,25 @@ class _OnDemandStagingInboxScreenState
       bool isBusy,
       bool isArabic,
       ) {
-    final cubit = context.read<OnDemandCubit>();
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
 
     final bool aiFailed = _isAiFailed(item);
     final bool isQuarantine =
         item.type == StagingItemType.quarantinePriceAnomaly;
     final bool isLowTrust = item.aiConfidenceScore < confidenceThreshold;
     final bool hasClean = _hasCleanImage(item);
-    final List<String> cleanImgs = _extractRealCleanImages(item);
+    final List<String> cleanImages = _extractRealCleanImages(item);
     final String previewUrl =
-    hasClean ? cleanImgs.first : item.sourceImageUrl;
+    hasClean ? cleanImages.first : item.sourceImageUrl;
     final int anglesCount = item.allSourceImages.length;
     final bool isSelected = _selectedIds.contains(item.id);
+    final ProductMatchResult? stockOverlap = _findStockOverlap(item);
 
-    final bool highlighted = isSelected || aiFailed || isQuarantine || isLowTrust;
+    final bool highlighted = isSelected ||
+        aiFailed ||
+        isQuarantine ||
+        isLowTrust ||
+        stockOverlap != null;
     final Color cardBorderColor = highlighted
         ? OnDemandUI.brandOrange.withValues(alpha: 0.9)
         : OnDemandUI.brandOrange.withValues(alpha: 0.35);
@@ -3455,7 +3765,8 @@ class _OnDemandStagingInboxScreenState
                   const SizedBox(width: 8),
                 ],
                 Container(
-                  constraints: const BoxConstraints(minWidth: 34, minHeight: 30),
+                  constraints:
+                  const BoxConstraints(minWidth: 34, minHeight: 30),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
                     vertical: 3,
@@ -3466,7 +3777,7 @@ class _OnDemandStagingInboxScreenState
                     borderRadius: BorderRadius.circular(9),
                   ),
                   child: Text(
-                    _fmtCount(itemNumber, isArabic),
+                    _formatCount(itemNumber, isArabic),
                     style: const TextStyle(
                       fontFamily: OnDemandUI.fontFamily,
                       color: OnDemandUI.brandNavy,
@@ -3494,7 +3805,7 @@ class _OnDemandStagingInboxScreenState
                   const SizedBox(width: 6),
                   _badge(
                     isArabic
-                        ? '${_fmtCount(anglesCount, isArabic)} زوايا'
+                        ? '${_formatCount(anglesCount, isArabic)} زوايا'
                         : '$anglesCount angles',
                     filled: true,
                   ),
@@ -3508,7 +3819,6 @@ class _OnDemandStagingInboxScreenState
                 color: OnDemandUI.lightBorder,
               ),
             ),
-
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -3599,10 +3909,15 @@ class _OnDemandStagingInboxScreenState
                             aiFailed
                                 ? (isArabic ? 'فشل AI' : 'AI Failed')
                                 : (isArabic
-                                ? 'ثقة AI: ${_fmtCount((item.aiConfidenceScore * 100).round(), isArabic)}%'
+                                ? 'ثقة AI: ${_formatCount((item.aiConfidenceScore * 100).round(), isArabic)}%'
                                 : 'AI: ${(item.aiConfidenceScore * 100).round()}%'),
                             filled: aiFailed,
                           ),
+                          if (stockOverlap != null)
+                            _badge(
+                              isArabic ? 'موجود بالمخزون' : 'In Stock',
+                              filled: true,
+                            ),
                         ],
                       ),
                     ],
@@ -3610,6 +3925,16 @@ class _OnDemandStagingInboxScreenState
                 ),
               ],
             ),
+
+            // بانر تنبيه التقاطع الفوري مع المخزون الفعلي
+            if (stockOverlap != null) ...[
+              const SizedBox(height: 8),
+              _buildStockOverlapBanner(
+                overlap: stockOverlap,
+                supplierWholesale: item.extractedWholesalePrice,
+                isArabic: isArabic,
+              ),
+            ],
 
             if (item.notes.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -3638,9 +3963,7 @@ class _OnDemandStagingInboxScreenState
                 ),
               ),
             ],
-
             const SizedBox(height: 10),
-
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
@@ -3685,7 +4008,6 @@ class _OnDemandStagingInboxScreenState
                 ],
               ),
             ),
-
             if (item.hasDuplicateMatch) ...[
               const SizedBox(height: 8),
               Text(
@@ -3704,7 +4026,6 @@ class _OnDemandStagingInboxScreenState
                 ),
               ),
             ],
-
             if (!_selectionMode) ...[
               const SizedBox(height: 10),
               Row(

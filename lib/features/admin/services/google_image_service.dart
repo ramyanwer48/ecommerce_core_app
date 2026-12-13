@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
@@ -34,13 +33,13 @@ class CompressedImageResult {
 
 /// حساب البصمة البصرية (dHash 64-bit) لصورة بعد تصحيح اتجاهها
 String _computeVisualDHash(img.Image processed) {
-  final tiny = img.copyResize(
+  final img.Image tiny = img.copyResize(
     processed,
     width: 9,
     height: 8,
     interpolation: img.Interpolation.linear,
   );
-  final gray = img.grayscale(tiny);
+  final img.Image gray = img.grayscale(tiny);
 
   int high32 = 0;
   int low32 = 0;
@@ -48,9 +47,9 @@ String _computeVisualDHash(img.Image processed) {
 
   for (int y = 0; y < 8; y++) {
     for (int x = 0; x < 8; x++) {
-      final left = gray.getPixel(x, y).r;
-      final right = gray.getPixel(x + 1, y).r;
-      final bit = left > right ? 1 : 0;
+      final num left = gray.getPixel(x, y).r;
+      final num right = gray.getPixel(x + 1, y).r;
+      final int bit = left > right ? 1 : 0;
       if (bitIdx < 32) {
         high32 = ((high32 << 1) | bit) & 0xFFFFFFFF;
       } else {
@@ -65,7 +64,7 @@ String _computeVisualDHash(img.Image processed) {
 
 /// ضغط الصورة وتحويلها لـ JPEG وحساب بصمتها البصرية داخل Isolate خلفي
 CompressedImageResult _compressAndHashInIsolate(_ImageCompressParams params) {
-  final decoded = img.decodeImage(params.rawBytes);
+  final img.Image? decoded = img.decodeImage(params.rawBytes);
   if (decoded == null) {
     throw const FormatException('صيغة الصورة غير صالحة أو غير مدعومة');
   }
@@ -74,7 +73,7 @@ CompressedImageResult _compressAndHashInIsolate(_ImageCompressParams params) {
 
   // دمج الخلفية الشفافة قبل البصمة والضغط لضمان ثبات النتائج
   if (processed.hasAlpha) {
-    final whiteBg = img.Image(
+    final img.Image whiteBg = img.Image(
       width: processed.width,
       height: processed.height,
       numChannels: 3,
@@ -84,7 +83,7 @@ CompressedImageResult _compressAndHashInIsolate(_ImageCompressParams params) {
     processed = whiteBg;
   }
 
-  final visualHash = _computeVisualDHash(processed);
+  final String visualHash = _computeVisualDHash(processed);
 
   if (processed.width > params.maxDimension ||
       processed.height > params.maxDimension) {
@@ -106,7 +105,7 @@ CompressedImageResult _compressAndHashInIsolate(_ImageCompressParams params) {
   Uint8List encoded = img.encodeJpg(processed, quality: params.quality);
 
   if (encoded.lengthInBytes > params.maxOutputBytes) {
-    final smaller = processed.width >= processed.height
+    final img.Image smaller = processed.width >= processed.height
         ? img.copyResize(
       processed,
       width: min(processed.width, 800),
@@ -134,6 +133,8 @@ class GoogleImageService {
   static final Random _random = Random();
 
   static const int _maxRawDownloadBytes = 20 * 1024 * 1024;
+  static const Duration _downloadTimeout = Duration(seconds: 10);
+  static const Duration _uploadTimeout = Duration(seconds: 20);
 
   static const Map<String, String> browserHeaders = {
     'User-Agent':
@@ -162,24 +163,24 @@ class GoogleImageService {
   ];
 
   static bool _isUsableImageUrl(String rawUrl) {
-    final clean = rawUrl.trim();
+    final String clean = rawUrl.trim();
     if (clean.isEmpty) return false;
 
-    final uri = Uri.tryParse(clean);
+    final Uri? uri = Uri.tryParse(clean);
     if (uri == null || (!uri.isScheme('http') && !uri.isScheme('https'))) {
       return false;
     }
 
-    final host = uri.host.toLowerCase();
+    final String host = uri.host.toLowerCase();
     if (host.isEmpty) return false;
-    for (final blocked in _blockedHosts) {
+    for (final String blocked in _blockedHosts) {
       if (host == blocked || host.endsWith('.$blocked')) {
         return false;
       }
     }
 
-    final path = uri.path.toLowerCase();
-    for (final ext in _unsupportedExtensions) {
+    final String path = uri.path.toLowerCase();
+    for (final String ext in _unsupportedExtensions) {
       if (path.endsWith(ext)) return false;
     }
 
@@ -187,9 +188,17 @@ class GoogleImageService {
   }
 
   static String _uniqueTag() {
-    final ts = DateTime.now().microsecondsSinceEpoch;
-    final rnd = _random.nextInt(99999).toString().padLeft(5, '0');
+    final int ts = DateTime.now().microsecondsSinceEpoch;
+    final String rnd = _random.nextInt(99999).toString().padLeft(5, '0');
     return '${ts}_$rnd';
+  }
+
+  static String _sanitizeStorageFolder(String rawFolder) {
+    final String cleaned = rawFolder
+        .trim()
+        .replaceAll(RegExp(r'\.\.'), '')
+        .replaceAll(RegExp(r'^/+|/+$'), '');
+    return cleaned.isEmpty ? 'products_images' : cleaned;
   }
 
   static int _popCount32(int value) {
@@ -204,8 +213,8 @@ class GoogleImageService {
 
   /// حساب المسافة البصرية (Hamming Distance) بين بصمتين (0 = تطابق تام)
   static int visualHashDistance(String hashA, String hashB) {
-    final a = hashA.trim().toLowerCase();
-    final b = hashB.trim().toLowerCase();
+    final String a = hashA.trim().toLowerCase();
+    final String b = hashB.trim().toLowerCase();
     if (a.length != 16 || b.length != 16) return 64;
     if (a == '0000000000000000' ||
         b == '0000000000000000' ||
@@ -214,10 +223,10 @@ class GoogleImageService {
       return 64;
     }
 
-    final aHi = int.tryParse(a.substring(0, 8), radix: 16);
-    final aLo = int.tryParse(a.substring(8, 16), radix: 16);
-    final bHi = int.tryParse(b.substring(0, 8), radix: 16);
-    final bLo = int.tryParse(b.substring(8, 16), radix: 16);
+    final int? aHi = int.tryParse(a.substring(0, 8), radix: 16);
+    final int? aLo = int.tryParse(a.substring(8, 16), radix: 16);
+    final int? bHi = int.tryParse(b.substring(0, 8), radix: 16);
+    final int? bLo = int.tryParse(b.substring(8, 16), radix: 16);
     if (aHi == null || aLo == null || bHi == null || bLo == null) return 64;
 
     return _popCount32(aHi ^ bHi) + _popCount32(aLo ^ bLo);
@@ -270,14 +279,15 @@ class GoogleImageService {
 
   /// جلب روابط الصور من محرك بحث جوجل عبر Cloud Function الآمنة (Serper) مع فلترة الروابط التالفة
   static Future<List<String>> fetchImageUrls(String productName) async {
-    final cleanedQuery =
+    final String cleanedQuery =
     productName.trim().replaceAll(RegExp(r'\s+'), ' ');
     if (cleanedQuery.isEmpty) return const [];
 
     try {
       final HttpsCallable callable =
       FirebaseFunctions.instance.httpsCallable('searchGoogleImages');
-      final result = await callable.call({'query': cleanedQuery});
+      final HttpsCallableResult<dynamic> result = await callable
+          .call({'query': cleanedQuery}).timeout(const Duration(seconds: 15));
 
       final dynamic rawData = result.data;
       final List<dynamic> imagesData =
@@ -286,11 +296,14 @@ class GoogleImageService {
           : const [];
 
       final Set<String> uniqueUrls = {};
-      for (final item in imagesData) {
+      for (final dynamic item in imagesData) {
         if (item is Map) {
-          final link = (item['link'] ?? item['imageUrl'] ?? '').toString().trim();
-          final thumb =
-          (item['thumbnailUrl'] ?? item['thumbnail'] ?? '').toString().trim();
+          final String link =
+          (item['link'] ?? item['imageUrl'] ?? '').toString().trim();
+          final String thumb =
+          (item['thumbnailUrl'] ?? item['thumbnail'] ?? '')
+              .toString()
+              .trim();
 
           if (_isUsableImageUrl(link)) {
             uniqueUrls.add(link);
@@ -314,35 +327,38 @@ class GoogleImageService {
         int maxDimension = 1000,
         int quality = 82,
       }) async {
+    final http.Client client = http.Client();
     try {
-      final uri = Uri.tryParse(imageUrl.trim());
+      final Uri? uri = Uri.tryParse(imageUrl.trim());
       if (uri == null || (!uri.isScheme('http') && !uri.isScheme('https'))) {
         throw Exception('رابط الصورة غير صالح');
       }
 
-      http.Response response = await http
+      http.Response response = await client
           .get(uri, headers: browserHeaders)
-          .timeout(const Duration(seconds: 20));
+          .timeout(_downloadTimeout);
 
-      // إعادة محاولة واحدة بـ Referer لنفس الموقع لو الموقع بيمنع Hotlinking
+      // إعادة محاولة واحدة سريعة بـ Referer لنفس الموقع لو الموقع بيمنع Hotlinking
       if (response.statusCode == 403 ||
           response.statusCode == 401 ||
           response.statusCode == 406) {
-        final retryHeaders = {
+        final Map<String, String> retryHeaders = {
           ...browserHeaders,
           'Referer': '${uri.scheme}://${uri.host}/',
           'Accept': '*/*',
         };
-        response = await http
+        response = await client
             .get(uri, headers: retryHeaders)
-            .timeout(const Duration(seconds: 20));
+            .timeout(_downloadTimeout);
       }
 
       if (response.statusCode != 200) {
-        throw Exception('رفض الموقع المصدر تحميل الصورة (${response.statusCode})');
+        throw Exception(
+          'رفض الموقع المصدر تحميل الصورة (${response.statusCode})',
+        );
       }
 
-      final contentType =
+      final String contentType =
       (response.headers['content-type'] ?? '').toLowerCase();
       if (contentType.startsWith('text/') ||
           contentType.contains('html') ||
@@ -352,7 +368,7 @@ class GoogleImageService {
         throw Exception('الرابط يرجع صفحة ويب محمية وليس ملف صورة مباشر');
       }
 
-      final rawBytes = response.bodyBytes;
+      final Uint8List rawBytes = response.bodyBytes;
       if (rawBytes.isEmpty) {
         throw Exception('ملف الصورة فارغ');
       }
@@ -360,7 +376,7 @@ class GoogleImageService {
         throw Exception('حجم الصورة الأصلية كبير جداً');
       }
 
-      final jpegBytes = await compressToJpegBytes(
+      final Uint8List jpegBytes = await compressToJpegBytes(
         rawBytes,
         maxDimension: maxDimension,
         quality: quality,
@@ -372,9 +388,11 @@ class GoogleImageService {
         prefix: 'official',
       );
     } catch (e) {
-      final cleanMsg =
+      final String cleanMsg =
       e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
       throw Exception('فشل معالجة ورفع الصورة: $cleanMsg');
+    } finally {
+      client.close();
     }
   }
 
@@ -386,8 +404,8 @@ class GoogleImageService {
         int maxDimension = 1000,
         int quality = 82,
       }) async {
-    final rawBytes = await file.readAsBytes();
-    final jpegBytes = await compressToJpegBytes(
+    final Uint8List rawBytes = await file.readAsBytes();
+    final Uint8List jpegBytes = await compressToJpegBytes(
       rawBytes,
       maxDimension: maxDimension,
       quality: quality,
@@ -405,19 +423,21 @@ class GoogleImageService {
         String folder = 'products_images',
         String prefix = 'official',
       }) async {
-    final cleanFolder = folder.replaceAll(RegExp(r'^/+|/+$'), '');
-    final fileName = '$cleanFolder/${prefix}_${_uniqueTag()}.jpg';
+    final String cleanFolder = _sanitizeStorageFolder(folder);
+    final String fileName = '$cleanFolder/${prefix}_${_uniqueTag()}.jpg';
     final Reference ref = FirebaseStorage.instance.ref().child(fileName);
 
-    final TaskSnapshot snapshot = await ref.putData(
+    final TaskSnapshot snapshot = await ref
+        .putData(
       jpegBytes,
       SettableMetadata(
         contentType: 'image/jpeg',
         cacheControl: 'public, max-age=31536000',
       ),
-    );
+    )
+        .timeout(_uploadTimeout);
 
-    return snapshot.ref.getDownloadURL();
+    return snapshot.ref.getDownloadURL().timeout(_uploadTimeout);
   }
 
   /// معالجة ورفع مجموعة صور (Multi-Upload) دفعة واحدة مع تنبيه واضح عند فشل الكل
@@ -425,7 +445,7 @@ class GoogleImageService {
       List<String> imageUrls, {
         String folder = 'products_images',
       }) async {
-    final uniqueUrls = imageUrls
+    final List<String> uniqueUrls = imageUrls
         .map((u) => u.trim())
         .where((u) => u.isNotEmpty)
         .toSet()
@@ -436,9 +456,9 @@ class GoogleImageService {
     final List<String> uploadedUrls = [];
     String? lastError;
 
-    for (final url in uniqueUrls) {
+    for (final String url in uniqueUrls) {
       try {
-        final finalUrl = await downloadAndUploadSelectedImage(
+        final String finalUrl = await downloadAndUploadSelectedImage(
           url,
           folder: folder,
         );

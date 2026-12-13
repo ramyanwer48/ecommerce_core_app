@@ -1,17 +1,22 @@
 import 'dart:io';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:ecommerce_core_app/core/localization/locale_cubit.dart';
+import 'package:ecommerce_core_app/features/admin/data/repos/admin_returns_repo.dart';
 import 'package:ecommerce_core_app/features/on_demand/core/on_demand_ui.dart';
-import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_config_model.dart';
 import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_order_model.dart';
 import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_product_model.dart';
 import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_runner_model.dart';
 import 'package:ecommerce_core_app/features/on_demand/data/models/on_demand_supplier_model.dart';
 import 'package:ecommerce_core_app/features/on_demand/logic/on_demand_cubit.dart';
 import 'package:ecommerce_core_app/features/on_demand/logic/on_demand_state.dart';
+
+typedef OdOrderJsonMap = Map<String, dynamic>;
+typedef OdOrderList = List<OnDemandOrderModel>;
 
 class OnDemandOrdersScreen extends StatefulWidget {
   const OnDemandOrdersScreen({super.key});
@@ -21,8 +26,11 @@ class OnDemandOrdersScreen extends StatefulWidget {
 }
 
 class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final FirebaseAuth _auth = FirebaseAuth.instance;
   final ImagePicker _picker = ImagePicker();
   final TextEditingController _searchController = TextEditingController();
+
   String _searchQuery = '';
   String _statusFilter =
       'all'; // all | queued_batch | pending_supplier | client_confirm | rescue | runner_flow | delivered | closed
@@ -49,19 +57,999 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
         .replaceAll(RegExp(r'\.00$'), '');
   }
 
-  void _disposeControllersSafe(List<TextEditingController> ctrls) {
+  double _readRunnerCustodyFromDoc(OdOrderJsonMap data) {
+    return odParseDouble(
+      data['custodyBalance'] ??
+          data['cashCustodyBalance'] ??
+          data['currentCustody'] ??
+          0.0,
+    );
+  }
+
+  void _disposeControllersSafe(List<TextEditingController> controllers) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      for (final c in ctrls) {
-        c.dispose();
+      for (final controller in controllers) {
+        try {
+          controller.dispose();
+        } catch (_) {}
       }
     });
+  }
+
+  /// Modal قرار الأدمن عند تغيّر سعر المورد أثناء التنفيذ
+  Future<void> _openSupplierPriceChangeModal(
+      OnDemandOrderModel order, {
+        double? prefilledNewWholesale,
+      }) async {
+    final bool isArabic = context.isArabicRead;
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
+    final double minGuardrail = cubit.state.config.minMarginGuardrailEgp;
+
+    final TextEditingController newWholesaleCtrl = TextEditingController(
+      text: _cleanNum(prefilledNewWholesale ?? order.totalWholesaleCost),
+    );
+    final TextEditingController newSellingCtrl = TextEditingController(
+      text: _cleanNum(order.totalSellingAmount),
+    );
+    final TextEditingController noteCtrl = TextEditingController();
+
+    // absorb_margin | pass_to_customer | escalate_backup
+    String decision = 'absorb_margin';
+    bool isSaving = false;
+
+    await OnDemandUI.showDarkModal<void>(
+      context: context,
+      title: isArabic
+          ? 'قرار تغيّر سعر المورد — ${order.displayCode}'
+          : 'Supplier Price Change — ${order.displayCode}',
+      maxHeightFactor: 0.90,
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final double enteredWholesale =
+            odParseDouble(newWholesaleCtrl.text);
+            final double effectiveWholesale = enteredWholesale > 0
+                ? enteredWholesale
+                : order.totalWholesaleCost;
+            final double diffWholesale =
+            odRoundMoney(effectiveWholesale - order.totalWholesaleCost);
+
+            final double enteredSelling = odParseDouble(newSellingCtrl.text);
+            final double effectiveSelling = decision == 'pass_to_customer' &&
+                enteredSelling > 0
+                ? enteredSelling
+                : order.totalSellingAmount;
+
+            final double projectedNetProfit = odRoundMoney(
+              effectiveSelling -
+                  effectiveWholesale -
+                  order.runnerExpense -
+                  order.shippingExpense,
+            );
+            final bool isMarginDanger = projectedNetProfit < minGuardrail;
+            final bool isLoss = projectedNetProfit <= 0;
+
+            Widget decisionTile({
+              required String value,
+              required String titleAr,
+              required String titleEn,
+              required String subAr,
+              required String subEn,
+              required IconData icon,
+            }) {
+              final bool active = decision == value;
+              return InkWell(
+                onTap: isSaving
+                    ? null
+                    : () => setModalState(() => decision = value),
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: active
+                        ? OnDemandUI.brandOrange.withValues(alpha: 0.16)
+                        : OnDemandUI.cardPetrol,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: active
+                          ? OnDemandUI.brandOrange
+                          : OnDemandUI.borderPetrol,
+                      width: active ? 1.5 : 1,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        icon,
+                        color: active
+                            ? OnDemandUI.brandOrange
+                            : Colors.white70,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              isArabic ? titleAr : titleEn,
+                              style: const TextStyle(
+                                fontFamily: OnDemandUI.fontFamily,
+                                color: Colors.white,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            Text(
+                              isArabic ? subAr : subEn,
+                              style: const TextStyle(
+                                fontFamily: OnDemandUI.fontFamily,
+                                color: Colors.white60,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        active
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_off_rounded,
+                        color: active
+                            ? OnDemandUI.brandOrange
+                            : Colors.white54,
+                        size: 19,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    color: OnDemandUI.navyBg,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: OnDemandUI.borderPetrol),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isArabic
+                            ? 'المورد: ${order.activeSupplierName}'
+                            : 'Supplier: ${order.activeSupplierName}',
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        isArabic
+                            ? 'الجملة الأصلية: ${OnDemandUI.formatMoney(context, order.totalWholesaleCost)} • البيع الحالي: ${OnDemandUI.formatMoney(context, order.totalSellingAmount)}'
+                            : 'Original Cost: ${OnDemandUI.formatMoney(context, order.totalWholesaleCost)} • Sell: ${OnDemandUI.formatMoney(context, order.totalSellingAmount)}',
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: Colors.white70,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: newWholesaleCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  inputFormatters: [_decimalFormatter],
+                  onChanged: (_) => setModalState(() {}),
+                  style: const TextStyle(
+                    fontFamily: OnDemandUI.fontFamily,
+                    color: OnDemandUI.brandOrange,
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  decoration: OnDemandUI.fieldDecoration(
+                    isArabic
+                        ? 'سعر الجملة الجديد للمورد (ج.م) *'
+                        : 'New Supplier Wholesale Total (EGP) *',
+                    prefixIcon: Icons.price_change_rounded,
+                  ),
+                ),
+                const SizedBox(height: 8),
+
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: (isLoss
+                        ? OnDemandUI.dangerRed
+                        : (isMarginDanger
+                        ? OnDemandUI.warningAmber
+                        : OnDemandUI.successGreen))
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(
+                      color: isLoss
+                          ? OnDemandUI.dangerRed
+                          : (isMarginDanger
+                          ? OnDemandUI.warningAmber
+                          : OnDemandUI.successGreen),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isArabic
+                            ? 'فرق الجملة: ${diffWholesale >= 0 ? '+' : ''}${OnDemandUI.formatMoney(context, diffWholesale)} • صافي الربح المتوقع: ${OnDemandUI.formatMoney(context, projectedNetProfit)}'
+                            : 'Cost Diff: ${diffWholesale >= 0 ? '+' : ''}${OnDemandUI.formatMoney(context, diffWholesale)} • Projected Net: ${OnDemandUI.formatMoney(context, projectedNetProfit)}',
+                        style: TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: isLoss
+                              ? OnDemandUI.dangerRed
+                              : (isMarginDanger
+                              ? OnDemandUI.warningAmber
+                              : OnDemandUI.successGreen),
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      if (isMarginDanger) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          isArabic
+                              ? 'تحذير: صافي الربح أقل من صمام الأمان (${OnDemandUI.formatMoney(context, minGuardrail)}).'
+                              : 'Warning: Net profit is below margin guardrail (${OnDemandUI.formatMoney(context, minGuardrail)}).',
+                          style: const TextStyle(
+                            fontFamily: OnDemandUI.fontFamily,
+                            color: Colors.white,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                decisionTile(
+                  value: 'absorb_margin',
+                  titleAr: '1) امتصاص الفرق وتثبيت سعر العميل',
+                  titleEn: '1) Absorb Difference & Keep Client Price',
+                  subAr: 'تحديث الجملة والربح الصافي بدون إزعاج العميل',
+                  subEn: 'Update cost & net profit while keeping client price',
+                  icon: Icons.shield_outlined,
+                ),
+                decisionTile(
+                  value: 'pass_to_customer',
+                  titleAr: '2) تعديل سعر البيع وإبلاغ العميل عبر واتساب',
+                  titleEn: '2) Update Client Price & Notify on WhatsApp',
+                  subAr: 'تحديث سعر البيع النهائي والتواصل مع العميل للموافقة',
+                  subEn: 'Adjust final selling price and confirm with client',
+                  icon: Icons.chat_rounded,
+                ),
+                decisionTile(
+                  value: 'escalate_backup',
+                  titleAr: '3) رفض السعر والتحويل لمورد بديل',
+                  titleEn: '3) Reject Price & Escalate to Backup Supplier',
+                  subAr: 'رفض زيادة المورد الحالي والبحث عن مورد بديل',
+                  subEn: 'Reject current supplier hike and escalate',
+                  icon: Icons.alt_route_rounded,
+                ),
+
+                if (decision == 'pass_to_customer') ...[
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: newSellingCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    inputFormatters: [_decimalFormatter],
+                    onChanged: (_) => setModalState(() {}),
+                    style: const TextStyle(
+                      fontFamily: OnDemandUI.fontFamily,
+                      color: OnDemandUI.successGreen,
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    decoration: OnDemandUI.fieldDecoration(
+                      isArabic
+                          ? 'سعر البيع الجديد للعميل (ج.م) *'
+                          : 'New Customer Selling Price (EGP) *',
+                      prefixIcon: Icons.sell_rounded,
+                    ),
+                  ),
+                ],
+
+                const SizedBox(height: 8),
+                TextField(
+                  controller: noteCtrl,
+                  style: const TextStyle(
+                    fontFamily: OnDemandUI.fontFamily,
+                    color: Colors.white,
+                    fontSize: 12.5,
+                  ),
+                  decoration: OnDemandUI.fieldDecoration(
+                    isArabic
+                        ? 'ملاحظة سبب تغيّر السعر (اختياري)'
+                        : 'Price change reason (optional)',
+                    prefixIcon: Icons.note_alt_outlined,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  height: 48,
+                  child: ElevatedButton.icon(
+                    onPressed: isSaving
+                        ? null
+                        : () async {
+                      if (decision == 'escalate_backup') {
+                        setModalState(() => isSaving = true);
+                        await cubit.escalateOrMarkUnavailable(
+                          orderId: order.id,
+                          failedSupplierId: order.activeSupplierId,
+                        );
+                        if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+                        return;
+                      }
+
+                      if (enteredWholesale <= 0) {
+                        await OnDemandUI.showStatusDialog(
+                          context: sheetCtx,
+                          title: isArabic ? 'تنبيه' : 'Notice',
+                          message: isArabic
+                              ? 'أدخل سعر الجملة الجديد بشكل صحيح'
+                              : 'Enter a valid new wholesale total',
+                          isError: true,
+                        );
+                        return;
+                      }
+
+                      if (decision == 'pass_to_customer' &&
+                          enteredSelling <= 0) {
+                        await OnDemandUI.showStatusDialog(
+                          context: sheetCtx,
+                          title: isArabic ? 'تنبيه' : 'Notice',
+                          message: isArabic
+                              ? 'أدخل سعر البيع الجديد للعميل'
+                              : 'Enter a valid new selling price',
+                          isError: true,
+                        );
+                        return;
+                      }
+
+                      setModalState(() => isSaving = true);
+                      try {
+                        final Timestamp nowTs = Timestamp.now();
+                        final WriteBatch batch = _firestore.batch();
+                        final DocumentReference orderRef = _firestore
+                            .collection('on_demand_orders')
+                            .doc(order.id);
+
+                        batch.update(orderRef, {
+                          'previousWholesaleCost':
+                          order.totalWholesaleCost,
+                          'totalWholesaleCost':
+                          odRoundMoney(effectiveWholesale),
+                          'totalSellingAmount':
+                          odRoundMoney(effectiveSelling),
+                          'netProfit': projectedNetProfit,
+                          'supplierPriceChangedDuringExecution': true,
+                          'supplierPriceChangeDecision': decision,
+                          'supplierPriceChangeDiff': diffWholesale,
+                          'supplierPriceChangeNote': noteCtrl.text.trim(),
+                          'supplierPriceChangedBy':
+                          _auth.currentUser?.email ?? 'admin',
+                          'supplierPriceChangedAt': nowTs,
+                          if (decision == 'pass_to_customer')
+                            'executionLocked': false,
+                          'updatedAt': nowTs,
+                        });
+
+                        final DocumentReference odLedgerRef = _firestore
+                            .collection('on_demand_ledger')
+                            .doc();
+                        batch.set(odLedgerRef, {
+                          'id': odLedgerRef.id,
+                          'orderId': order.id,
+                          'orderCode': order.displayCode,
+                          'supplierId': order.activeSupplierId,
+                          'supplierName': order.activeSupplierName,
+                          'type': 'supplier_price_adjustment',
+                          'decision': decision,
+                          'oldWholesaleCost': order.totalWholesaleCost,
+                          'newWholesaleCost':
+                          odRoundMoney(effectiveWholesale),
+                          'oldSellingAmount': order.totalSellingAmount,
+                          'newSellingAmount':
+                          odRoundMoney(effectiveSelling),
+                          'amount': diffWholesale,
+                          'note': noteCtrl.text.trim(),
+                          'createdAt': nowTs,
+                        });
+
+                        await batch.commit();
+
+                        if (sheetCtx.mounted) {
+                          Navigator.of(sheetCtx).pop();
+                        }
+
+                        if (decision == 'pass_to_customer' && mounted) {
+                          await cubit.openCustomerConfirmWhatsApp(order);
+                        }
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setModalState(() => isSaving = false);
+                          await OnDemandUI.showStatusDialog(
+                            context: ctx,
+                            title: isArabic ? 'خطأ' : 'Error',
+                            message: e.toString(),
+                            isError: true,
+                          );
+                        }
+                      }
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: OnDemandUI.brandOrange,
+                      foregroundColor: OnDemandUI.navyBg,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    icon: isSaving
+                        ? const SizedBox(
+                      width: 17,
+                      height: 17,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: OnDemandUI.navyBg,
+                      ),
+                    )
+                        : const Icon(Icons.gavel_rounded),
+                    label: Text(
+                      isArabic
+                          ? 'اعتماد قرار تغيّر السعر'
+                          : 'Apply Price Decision',
+                      style: const TextStyle(
+                        fontFamily: OnDemandUI.fontFamily,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    _disposeControllersSafe([newWholesaleCtrl, newSellingCtrl, noteCtrl]);
+  }
+
+  /// Modal تتبع وصرف وتسوية عهدة المناديب في أوردرات التوريد
+  Future<void> _openRunnersCustodyModal(OnDemandState state) async {
+    final bool isArabic = context.isArabicRead;
+    final List<OnDemandRunnerModel> activeRunners =
+    state.runners.where((r) => !r.isArchived).toList();
+
+    await OnDemandUI.showDarkModal<void>(
+      context: context,
+      title: isArabic
+          ? 'تتبع عهدة المناديب (التوريد)'
+          : 'Runners Custody Tracker',
+      maxHeightFactor: 0.86,
+      builder: (modalCtx) {
+        if (activeRunners.isEmpty) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 20),
+            child: Text(
+              isArabic
+                  ? 'لا يوجد مناديب مسجلون حالياً'
+                  : 'No runners registered yet',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontFamily: OnDemandUI.fontFamily,
+                color: Colors.white70,
+              ),
+            ),
+          );
+        }
+
+        return StreamBuilder<QuerySnapshot>(
+          stream: _firestore.collection('on_demand_runners').snapshots(),
+          builder: (context, runnerSnap) {
+            final Map<String, double> custodyByRunnerId = {};
+            if (runnerSnap.hasData) {
+              for (final doc in runnerSnap.data!.docs) {
+                final Object? raw = doc.data();
+                if (raw is Map) {
+                  custodyByRunnerId[doc.id] =
+                      _readRunnerCustodyFromDoc(OdOrderJsonMap.from(raw));
+                }
+              }
+            }
+
+            double totalCustodyAllRunners = 0.0;
+            for (final runner in activeRunners) {
+              totalCustodyAllRunners = odRoundMoney(
+                totalCustodyAllRunners + (custodyByRunnerId[runner.id] ?? 0.0),
+              );
+            }
+
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: OnDemandUI.navyBg,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: OnDemandUI.brandOrange,
+                      width: 1.3,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        isArabic
+                            ? 'إجمالي عهد المناديب الحالية:'
+                            : 'Total Runners Custody:',
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: Colors.white70,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        OnDemandUI.formatMoney(context, totalCustodyAllRunners),
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: OnDemandUI.brandOrange,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ...activeRunners.map((runner) {
+                  final double liveCustody = custodyByRunnerId[runner.id] ?? 0.0;
+                  final OdOrderList runnerActiveOrders = state.orders
+                      .where(
+                        (o) =>
+                    o.assignedRunnerId == runner.id &&
+                        o.status != OnDemandOrderStatus.delivered &&
+                        o.status != OnDemandOrderStatus.cancelled &&
+                        o.status != OnDemandOrderStatus.returned,
+                  )
+                      .toList();
+
+                  final double cashPaidInActive = runnerActiveOrders.fold<double>(
+                    0.0,
+                        (sum, o) => o.runnerPaidSupplierCash
+                        ? odRoundMoney(sum + o.totalWholesaleCost)
+                        : sum,
+                  );
+                  final double pendingFees = runnerActiveOrders.fold<double>(
+                    0.0,
+                        (sum, o) => odRoundMoney(sum + o.runnerExpense),
+                  );
+
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: OnDemandUI.cardPetrol,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: OnDemandUI.borderPetrol),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                runner.name,
+                                style: const TextStyle(
+                                  fontFamily: OnDemandUI.fontFamily,
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              OnDemandUI.formatMoney(context, liveCustody),
+                              style: TextStyle(
+                                fontFamily: OnDemandUI.fontFamily,
+                                color: liveCustody >= 0
+                                    ? OnDemandUI.brandOrange
+                                    : OnDemandUI.dangerRed,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          isArabic
+                              ? 'أوردرات جارية: ${context.fmtNum(runnerActiveOrders.length)} • دفع كاش للموردين: ${OnDemandUI.formatMoney(context, cashPaidInActive)} • أتعاب مشاوير: ${OnDemandUI.formatMoney(context, pendingFees)}'
+                              : 'Active: ${runnerActiveOrders.length} • Cash paid: ${OnDemandUI.formatMoney(context, cashPaidInActive)} • Fees: ${OnDemandUI.formatMoney(context, pendingFees)}',
+                          style: const TextStyle(
+                            fontFamily: OnDemandUI.fontFamily,
+                            color: Colors.white70,
+                            fontSize: 11.5,
+                            height: 1.4,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                onPressed: () => _openRunnerCustodyActionModal(
+                                  hostContext: modalCtx,
+                                  runner: runner,
+                                  isIssueAdvance: true,
+                                  currentCustody: liveCustody,
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: OnDemandUI.brandOrange,
+                                  foregroundColor: OnDemandUI.navyBg,
+                                  padding:
+                                  const EdgeInsets.symmetric(vertical: 8),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                ),
+                                icon: const Icon(Icons.add_card_rounded, size: 16),
+                                label: Text(
+                                  isArabic ? 'صرف عهدة' : 'Issue Cash',
+                                  style: const TextStyle(
+                                    fontFamily: OnDemandUI.fontFamily,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: liveCustody <= 0
+                                    ? null
+                                    : () => _openRunnerCustodyActionModal(
+                                  hostContext: modalCtx,
+                                  runner: runner,
+                                  isIssueAdvance: false,
+                                  currentCustody: liveCustody,
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: OnDemandUI.successGreen,
+                                  side: const BorderSide(
+                                    color: OnDemandUI.borderPetrol,
+                                  ),
+                                  padding:
+                                  const EdgeInsets.symmetric(vertical: 8),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.assignment_returned_rounded,
+                                  size: 16,
+                                ),
+                                label: Text(
+                                  isArabic ? 'تسوية / توريد' : 'Settle Back',
+                                  style: const TextStyle(
+                                    fontFamily: OnDemandUI.fontFamily,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  /// Modal صرف عهدة نقدية لمندوب أو توريدها راجع للخزينة (قيد مزدوج متوازن)
+  Future<void> _openRunnerCustodyActionModal({
+    required BuildContext hostContext,
+    required OnDemandRunnerModel runner,
+    required bool isIssueAdvance,
+    required double currentCustody,
+  }) async {
+    final bool isArabic = context.isArabicRead;
+    final TextEditingController amountCtrl = TextEditingController(
+      text: !isIssueAdvance && currentCustody > 0
+          ? _cleanNum(currentCustody)
+          : '',
+    );
+    final TextEditingController noteCtrl = TextEditingController();
+    String treasuryKey = 'cash_drawer';
+    bool isSaving = false;
+
+    await OnDemandUI.showDarkModal<void>(
+      context: hostContext,
+      title: isIssueAdvance
+          ? (isArabic
+          ? 'صرف عهدة للمندوب — ${runner.name}'
+          : 'Issue Custody — ${runner.name}')
+          : (isArabic
+          ? 'تسوية وتوريد عهدة — ${runner.name}'
+          : 'Settle Custody — ${runner.name}'),
+      maxHeightFactor: 0.72,
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final String treasuryLabel = treasuryKey == 'bank_instapay'
+                ? 'حساب إنستا باي / البنك'
+                : (treasuryKey == 'e_wallet'
+                ? 'المحفظة الإلكترونية'
+                : 'الخزينة (كاش)');
+
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: amountCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  inputFormatters: [_decimalFormatter],
+                  style: const TextStyle(
+                    fontFamily: OnDemandUI.fontFamily,
+                    color: OnDemandUI.brandOrange,
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  decoration: OnDemandUI.fieldDecoration(
+                    isArabic ? 'المبلغ (ج.م) *' : 'Amount (EGP) *',
+                    prefixIcon: Icons.payments_rounded,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                OnDemandUI.buildModalSelectorField(
+                  label: isIssueAdvance
+                      ? (isArabic ? 'الصرف من خزينة' : 'Source Treasury')
+                      : (isArabic ? 'التوريد إلى خزينة' : 'Target Treasury'),
+                  valueText: treasuryLabel,
+                  icon: Icons.account_balance_wallet_rounded,
+                  onTap: () async {
+                    final String? picked =
+                    await OnDemandUI.showOptionPickerModal<String>(
+                      context: sheetCtx,
+                      title: isArabic ? 'اختر الخزينة' : 'Select Treasury',
+                      selectedValue: treasuryKey,
+                      options: [
+                        OnDemandPickerOption(
+                          value: 'cash_drawer',
+                          label: isArabic ? 'كاش الدرج' : 'Cash Drawer',
+                          icon: Icons.payments_outlined,
+                        ),
+                        OnDemandPickerOption(
+                          value: 'bank_instapay',
+                          label: isArabic ? 'بنك / إنستا باي' : 'Bank/InstaPay',
+                          icon: Icons.account_balance_rounded,
+                        ),
+                        OnDemandPickerOption(
+                          value: 'e_wallet',
+                          label: isArabic ? 'محفظة إلكترونية' : 'E-Wallet',
+                          icon: Icons.account_balance_wallet_outlined,
+                        ),
+                      ],
+                    );
+                    if (picked != null && ctx.mounted) {
+                      setModalState(() => treasuryKey = picked);
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: noteCtrl,
+                  style: const TextStyle(
+                    fontFamily: OnDemandUI.fontFamily,
+                    color: Colors.white,
+                  ),
+                  decoration: OnDemandUI.fieldDecoration(
+                    isArabic ? 'ملاحظة (اختياري)' : 'Note (optional)',
+                    prefixIcon: Icons.note_outlined,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  height: 46,
+                  child: ElevatedButton.icon(
+                    onPressed: isSaving
+                        ? null
+                        : () async {
+                      final double amount =
+                      odRoundMoney(odParseDouble(amountCtrl.text));
+                      if (amount <= 0) return;
+
+                      setModalState(() => isSaving = true);
+                      try {
+                        final Timestamp nowTs = Timestamp.now();
+                        final DocumentReference runnerRef = _firestore
+                            .collection('on_demand_runners')
+                            .doc(runner.id);
+
+                        await _firestore.runTransaction((tx) async {
+                          final DocumentSnapshot rSnap =
+                          await tx.get(runnerRef);
+                          final double delta =
+                          isIssueAdvance ? amount : -amount;
+
+                          if (rSnap.exists) {
+                            tx.update(runnerRef, {
+                              'custodyBalance':
+                              FieldValue.increment(delta),
+                              'updatedAt': nowTs,
+                            });
+                          } else {
+                            tx.set(
+                              runnerRef,
+                              {
+                                'custodyBalance': delta,
+                                'updatedAt': nowTs,
+                              },
+                              SetOptions(merge: true),
+                            );
+                          }
+
+                          final DocumentReference ledgerRef = _firestore
+                              .collection('ledger_entries')
+                              .doc();
+                          final String desc = isIssueAdvance
+                              ? 'صرف عهدة نقدية للمندوب (${runner.name})${noteCtrl.text.trim().isNotEmpty ? ' — ${noteCtrl.text.trim()}' : ''}'
+                              : 'تسوية وتوريد عهدة من المندوب (${runner.name}) إلى $treasuryLabel${noteCtrl.text.trim().isNotEmpty ? ' — ${noteCtrl.text.trim()}' : ''}';
+
+                          tx.set(ledgerRef, {
+                            'id': ledgerRef.id,
+                            'date': nowTs,
+                            'timestamp': nowTs,
+                            'type': isIssueAdvance
+                                ? 'runner_custody_advance'
+                                : 'runner_custody_settlement',
+                            'transactionType': isIssueAdvance
+                                ? 'runner_custody_advance'
+                                : 'runner_custody_settlement',
+                            'sourceTrack': 'on_demand',
+                            'treasuryAccount': treasuryKey,
+                            'counterpartyTreasury': 'runner_custody',
+                            'runnerId': runner.id,
+                            'runnerName': runner.name,
+                            'amount': amount,
+                            'totalDebit': amount,
+                            'totalCredit': amount,
+                            'description': desc,
+                            'entries': isIssueAdvance
+                                ? [
+                              {
+                                'account': 'عهدة المندوب: ${runner.name}',
+                                'debit': amount,
+                                'credit': 0.0,
+                              },
+                              {
+                                'account': treasuryLabel,
+                                'debit': 0.0,
+                                'credit': amount,
+                              },
+                            ]
+                                : [
+                              {
+                                'account': treasuryLabel,
+                                'debit': amount,
+                                'credit': 0.0,
+                              },
+                              {
+                                'account': 'عهدة المندوب: ${runner.name}',
+                                'debit': 0.0,
+                                'credit': amount,
+                              },
+                            ],
+                          });
+
+                          final DocumentReference odLedgerRef = _firestore
+                              .collection('on_demand_ledger')
+                              .doc();
+                          tx.set(odLedgerRef, {
+                            'id': odLedgerRef.id,
+                            'runnerId': runner.id,
+                            'runnerName': runner.name,
+                            'type': isIssueAdvance
+                                ? 'runner_custody_advance'
+                                : 'runner_custody_settlement',
+                            'amount': amount,
+                            'treasuryAccount': treasuryKey,
+                            'description': desc,
+                            'createdAt': nowTs,
+                          });
+                        });
+
+                        if (sheetCtx.mounted) {
+                          Navigator.of(sheetCtx).pop();
+                        }
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setModalState(() => isSaving = false);
+                          await OnDemandUI.showStatusDialog(
+                            context: ctx,
+                            title: isArabic ? 'خطأ' : 'Error',
+                            message: e.toString(),
+                            isError: true,
+                          );
+                        }
+                      }
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: isIssueAdvance
+                          ? OnDemandUI.brandOrange
+                          : OnDemandUI.successGreen,
+                      foregroundColor: OnDemandUI.navyBg,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    icon: const Icon(Icons.check_circle_rounded),
+                    label: Text(
+                      isIssueAdvance
+                          ? (isArabic ? 'تأكيد صرف العهدة' : 'Confirm Issue')
+                          : (isArabic ? 'تأكيد التوريد للخزينة' : 'Confirm Settle'),
+                      style: const TextStyle(
+                        fontFamily: OnDemandUI.fontFamily,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    _disposeControllersSafe([amountCtrl, noteCtrl]);
   }
 
   /// نافذة إنشاء أوردر توريد سريع (لاختبار الدورة الكاملة أو الحجز المباشر)
   Future<void> _openCreateOrderModal() async {
     final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
-    final orderableProducts = cubit.state.products
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
+    final List<OnDemandProductModel> orderableProducts = cubit.state.products
         .where((p) => !p.isArchived && p.isOrderable(cubit.state.config))
         .toList();
 
@@ -78,11 +1066,12 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
     }
 
     OnDemandProductModel selectedProduct = orderableProducts.first;
-    final qtyCtrl = TextEditingController(text: '1');
-    final customerNameCtrl = TextEditingController();
-    final customerPhoneCtrl = TextEditingController();
-    final customerAddressCtrl = TextEditingController();
-    final shippingExpCtrl = TextEditingController(text: '0');
+    final TextEditingController qtyCtrl = TextEditingController(text: '1');
+    final TextEditingController customerNameCtrl = TextEditingController();
+    final TextEditingController customerPhoneCtrl = TextEditingController();
+    final TextEditingController customerAddressCtrl = TextEditingController();
+    final TextEditingController shippingExpCtrl =
+    TextEditingController(text: '0');
     String paymentMethod =
     isArabic ? 'الدفع عند الاستلام' : 'Cash on Delivery';
     bool forceUrgent = false;
@@ -95,7 +1084,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
             final best = selectedProduct.bestOffer(cubit.state.config);
-            final unitSell =
+            final double unitSell =
             selectedProduct.effectiveSellingPrice(cubit.state.config);
 
             return Column(
@@ -112,7 +1101,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                       : null,
                   icon: Icons.inventory_2_outlined,
                   onTap: () async {
-                    final picked = await OnDemandUI
+                    final OnDemandProductModel? picked = await OnDemandUI
                         .showOptionPickerModal<OnDemandProductModel>(
                       context: sheetCtx,
                       title: isArabic ? 'اختر المنتج' : 'Select Product',
@@ -220,7 +1209,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                   valueText: paymentMethod,
                   icon: Icons.payments_rounded,
                   onTap: () async {
-                    final methods = isArabic
+                    final List<String> methods = isArabic
                         ? [
                       'الدفع عند الاستلام',
                       'إنستا باي',
@@ -233,7 +1222,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                       'E-Wallet',
                       'Bank Transfer',
                     ];
-                    final picked =
+                    final String? picked =
                     await OnDemandUI.showOptionPickerModal<String>(
                       context: sheetCtx,
                       title: isArabic ? 'طريقة الدفع' : 'Payment Method',
@@ -285,12 +1274,13 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                   height: 48,
                   child: ElevatedButton.icon(
                     onPressed: () async {
-                      final qty = odParseInt(qtyCtrl.text, defaultValue: 1)
+                      final int qty = odParseInt(qtyCtrl.text, defaultValue: 1)
                           .clamp(1, 999);
-                      final cName = customerNameCtrl.text.trim().isNotEmpty
+                      final String cName =
+                      customerNameCtrl.text.trim().isNotEmpty
                           ? customerNameCtrl.text.trim()
                           : (isArabic ? 'عميل مباشر' : 'Walk-in Customer');
-                      final lineTotal = odRoundMoney(unitSell * qty);
+                      final double lineTotal = odRoundMoney(unitSell * qty);
 
                       final created = await cubit.createOrderAndDispatch(
                         userId: 'admin_direct',
@@ -360,16 +1350,16 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
     required OnDemandSupplierModel? supplier,
     required String supplierId,
     required String supplierName,
-    required List<OnDemandOrderModel> batchOrders,
+    required OdOrderList batchOrders,
   }) async {
     if (batchOrders.isEmpty) return;
     final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
 
     final Map<String, bool> availabilityByOrder = {
       for (final o in batchOrders) o.id: true,
     };
-    final Map<String, TextEditingController> costCtrls = {
+    final Map<String, TextEditingController> costControllers = {
       for (final o in batchOrders)
         o.id: TextEditingController(text: _cleanNum(o.totalWholesaleCost)),
     };
@@ -400,8 +1390,8 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                 ),
                 const SizedBox(height: 12),
                 ...batchOrders.map((ord) {
-                  final isAvail = availabilityByOrder[ord.id] ?? true;
-                  final itemsText = ord.items
+                  final bool isAvail = availabilityByOrder[ord.id] ?? true;
+                  final String itemsText = ord.items
                       .map((i) => '${i.productName} ×${i.quantity}')
                       .join(' • ');
                   return Container(
@@ -479,7 +1469,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                         if (isAvail) ...[
                           const SizedBox(height: 8),
                           TextField(
-                            controller: costCtrls[ord.id],
+                            controller: costControllers[ord.id],
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
@@ -505,10 +1495,11 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                   height: 48,
                   child: ElevatedButton.icon(
                     onPressed: () async {
-                      final decisions = batchOrders.map((ord) {
-                        final ok = availabilityByOrder[ord.id] ?? true;
-                        final rawCost =
-                        odParseDouble(costCtrls[ord.id]?.text ?? '');
+                      final List<BatchOrderResponseDecision> decisions =
+                      batchOrders.map((ord) {
+                        final bool ok = availabilityByOrder[ord.id] ?? true;
+                        final double rawCost =
+                        odParseDouble(costControllers[ord.id]?.text ?? '');
                         return BatchOrderResponseDecision(
                           orderId: ord.id,
                           isAvailable: ok,
@@ -549,16 +1540,17 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
       },
     );
 
-    _disposeControllersSafe(costCtrls.values.toList());
+    _disposeControllersSafe(costControllers.values.toList());
   }
 
-  /// نافذة تسجيل رد المورد على طلب واحد (بدون أي التزام مالي قبل موافقة العميل)
+  /// نافذة تسجيل رد المورد على طلب واحد (مع كشف تغيّر السعر وفتح قرار الأدمن تلقائياً إن زاد السعر)
   Future<void> _openConfirmSupplierModal(OnDemandOrderModel order) async {
     final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
-    final wholesaleCtrl = TextEditingController(
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
+    final TextEditingController wholesaleCtrl = TextEditingController(
       text: _cleanNum(order.totalWholesaleCost),
     );
+    double? escalatedNewCost;
 
     await OnDemandUI.showDarkModal<void>(
       context: context,
@@ -567,93 +1559,161 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
           : 'Record Supplier Reply — ${order.displayCode}',
       maxHeightFactor: 0.68,
       builder: (sheetCtx) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              isArabic
-                  ? 'المورد: ${order.activeSupplierName}\nسيُثبّت التوفر والسعر هنا، ثم نرسل للعميل عبر واتساب ليؤكد قبل التنفيذ وصرف المندوب.'
-                  : 'Supplier: ${order.activeSupplierName}\nRecords availability & price before customer WhatsApp confirmation.',
-              style: const TextStyle(
-                fontFamily: OnDemandUI.fontFamily,
-                color: Colors.white70,
-                fontSize: 12.5,
-                height: 1.5,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: wholesaleCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              inputFormatters: [_decimalFormatter],
-              style: const TextStyle(
-                fontFamily: OnDemandUI.fontFamily,
-                color: OnDemandUI.brandOrange,
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-              ),
-              decoration: OnDemandUI.fieldDecoration(
-                isArabic
-                    ? 'إجمالي سعر الجملة المعتمد (ج.م)'
-                    : 'Confirmed Wholesale Total (EGP)',
-                prefixIcon: Icons.price_check_rounded,
-              ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 48,
-              child: ElevatedButton.icon(
-                onPressed: () async {
-                  final val = odParseDouble(wholesaleCtrl.text);
-                  await cubit.confirmOrderBySupplier(
-                    orderId: order.id,
-                    supplierId: order.activeSupplierId,
-                    updatedTotalWholesaleCost: val > 0 ? val : null,
-                    confirmedBy: 'admin',
-                  );
-                  if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: OnDemandUI.successGreen,
-                  foregroundColor: OnDemandUI.navyBg,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                icon: const Icon(Icons.check_circle_rounded),
-                label: Text(
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final double entered = odParseDouble(wholesaleCtrl.text);
+            final bool priceIncreased = entered > 0 &&
+                (entered - order.totalWholesaleCost) > 0.5;
+
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
                   isArabic
-                      ? 'تأكيد التوفر وإرسال للعميل'
-                      : 'Confirm & Queue Client Ping',
+                      ? 'المورد: ${order.activeSupplierName}\nسيُثبّت التوفر والسعر هنا، ثم نرسل للعميل عبر واتساب ليؤكد قبل التنفيذ وصرف المندوب.'
+                      : 'Supplier: ${order.activeSupplierName}\nRecords availability & price before customer WhatsApp confirmation.',
                   style: const TextStyle(
                     fontFamily: OnDemandUI.fontFamily,
-                    fontWeight: FontWeight.bold,
+                    color: Colors.white70,
+                    fontSize: 12.5,
+                    height: 1.5,
                   ),
                 ),
-              ),
-            ),
-          ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: wholesaleCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  inputFormatters: [_decimalFormatter],
+                  onChanged: (_) => setModalState(() {}),
+                  style: const TextStyle(
+                    fontFamily: OnDemandUI.fontFamily,
+                    color: OnDemandUI.brandOrange,
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  decoration: OnDemandUI.fieldDecoration(
+                    isArabic
+                        ? 'إجمالي سعر الجملة المعتمد (ج.م)'
+                        : 'Confirmed Wholesale Total (EGP)',
+                    prefixIcon: Icons.price_check_rounded,
+                  ),
+                ),
+                if (priceIncreased) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(9),
+                    decoration: BoxDecoration(
+                      color: OnDemandUI.warningAmber.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: OnDemandUI.warningAmber),
+                    ),
+                    child: Text(
+                      isArabic
+                          ? 'تنبيه: سعر المورد زاد بمقدار ${OnDemandUI.formatMoney(context, entered - order.totalWholesaleCost)} — يمكنك فتح نافذة قرار تغيّر السعر لتعديل سعر العميل أو التحويل لمورد بديل.'
+                          : 'Alert: Supplier cost increased by ${OnDemandUI.formatMoney(context, entered - order.totalWholesaleCost)}.',
+                      style: const TextStyle(
+                        fontFamily: OnDemandUI.fontFamily,
+                        color: OnDemandUI.warningAmber,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                if (priceIncreased) ...[
+                  SizedBox(
+                    height: 44,
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        escalatedNewCost = entered;
+                        Navigator.of(sheetCtx).pop();
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: OnDemandUI.brandOrange,
+                        side: const BorderSide(color: OnDemandUI.brandOrange),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      icon: const Icon(Icons.gavel_rounded, size: 18),
+                      label: Text(
+                        isArabic
+                            ? 'فتح قرار تغيّر سعر المورد'
+                            : 'Open Price Change Decision',
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                SizedBox(
+                  height: 48,
+                  child: ElevatedButton.icon(
+                    onPressed: () async {
+                      final double val = odParseDouble(wholesaleCtrl.text);
+                      await cubit.confirmOrderBySupplier(
+                        orderId: order.id,
+                        supplierId: order.activeSupplierId,
+                        updatedTotalWholesaleCost: val > 0 ? val : null,
+                        confirmedBy: 'admin',
+                      );
+                      if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+                    },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: OnDemandUI.successGreen,
+                      foregroundColor: OnDemandUI.navyBg,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    icon: const Icon(Icons.check_circle_rounded),
+                    label: Text(
+                      isArabic
+                          ? 'تأكيد التوفر وإرسال للعميل'
+                          : 'Confirm & Queue Client Ping',
+                      style: const TextStyle(
+                        fontFamily: OnDemandUI.fontFamily,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
         );
       },
     );
 
     _disposeControllersSafe([wholesaleCtrl]);
+
+    if (escalatedNewCost != null && mounted) {
+      await _openSupplierPriceChangeModal(
+        order,
+        prefilledNewWholesale: escalatedNewCost,
+      );
+    }
   }
 
   /// نافذة توثيق عربون جدية العميل (مع صورة الإيصال والرقم المرجعي)
   Future<void> _openVerifyDepositModal(OnDemandOrderModel order) async {
     final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
 
-    final amountCtrl = TextEditingController(
+    final TextEditingController amountCtrl = TextEditingController(
       text: order.depositRequiredAmount > 0
           ? _cleanNum(order.depositRequiredAmount)
           : '',
     );
-    final refCtrl = TextEditingController(text: order.depositReference);
+    final TextEditingController refCtrl =
+    TextEditingController(text: order.depositReference);
     String channel = 'InstaPay';
     File? receiptFile;
 
@@ -695,7 +1755,9 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                     fontWeight: FontWeight.bold,
                   ),
                   decoration: OnDemandUI.fieldDecoration(
-                    isArabic ? 'مبلغ العربون المحوّل (ج.م)' : 'Paid Deposit (EGP)',
+                    isArabic
+                        ? 'مبلغ العربون المحوّل (ج.م)'
+                        : 'Paid Deposit (EGP)',
                     prefixIcon: Icons.payments_rounded,
                   ),
                 ),
@@ -705,13 +1767,13 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                   valueText: channel,
                   icon: Icons.account_balance_wallet_rounded,
                   onTap: () async {
-                    final channels = [
+                    final List<String> channels = [
                       'InstaPay',
                       isArabic ? 'فودافون كاش' : 'Vodafone Cash',
                       isArabic ? 'أورنج كاش' : 'Orange Cash',
                       isArabic ? 'تحويل بنكي' : 'Bank Transfer',
                     ];
-                    final picked =
+                    final String? picked =
                     await OnDemandUI.showOptionPickerModal<String>(
                       context: sheetCtx,
                       title: isArabic ? 'اختر وسيلة التحويل' : 'Channel',
@@ -748,7 +1810,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                 const SizedBox(height: 10),
                 OutlinedButton.icon(
                   onPressed: () async {
-                    final picked = await _picker.pickImage(
+                    final XFile? picked = await _picker.pickImage(
                       source: ImageSource.gallery,
                       imageQuality: 80,
                     );
@@ -796,7 +1858,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                   height: 48,
                   child: ElevatedButton.icon(
                     onPressed: () async {
-                      final amt = odParseDouble(amountCtrl.text);
+                      final double amt = odParseDouble(amountCtrl.text);
                       if (amt <= 0) {
                         await OnDemandUI.showStatusDialog(
                           context: sheetCtx,
@@ -808,7 +1870,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                         );
                         return;
                       }
-                      final ok = await cubit.verifyCustomerDeposit(
+                      final bool ok = await cubit.verifyCustomerDeposit(
                         orderId: order.id,
                         paidAmount: amt,
                         reference: refCtrl.text.trim(),
@@ -851,8 +1913,8 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
   /// نافذة إسناد مندوب التجميع والتغليف
   Future<void> _openAssignRunnerModal(OnDemandOrderModel order) async {
     final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
-    final runners = cubit.state.runners
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
+    final List<OnDemandRunnerModel> runners = cubit.state.runners
         .where((r) => r.isActive && !r.isArchived)
         .toList();
 
@@ -872,7 +1934,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
           (r) => r.id == order.assignedRunnerId,
       orElse: () => runners.first,
     );
-    final feeCtrl = TextEditingController(
+    final TextEditingController feeCtrl = TextEditingController(
       text: order.runnerExpense > 0
           ? _cleanNum(order.runnerExpense)
           : _cleanNum(selectedRunner.defaultTaskFeeEgp),
@@ -901,7 +1963,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                       : null,
                   icon: Icons.delivery_dining_rounded,
                   onTap: () async {
-                    final picked = await OnDemandUI
+                    final OnDemandRunnerModel? picked = await OnDemandUI
                         .showOptionPickerModal<OnDemandRunnerModel>(
                       context: sheetCtx,
                       title: isArabic ? 'اختر المندوب' : 'Select Runner',
@@ -949,7 +2011,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                   height: 48,
                   child: ElevatedButton.icon(
                     onPressed: () async {
-                      final fee = odParseDouble(feeCtrl.text);
+                      final double fee = odParseDouble(feeCtrl.text);
                       await cubit.assignRunnerAndNotify(
                         orderId: order.id,
                         runner: selectedRunner,
@@ -984,21 +2046,42 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
     _disposeControllersSafe([feeCtrl]);
   }
 
-  /// نافذة تأكيد استلام المندوب من المورد + خيار خصم الجملة كاش من العهدة
+  /// نافذة تأكيد استلام المندوب من المورد + عرض رصيد عهدة المندوب الفعلي قبل الخصم
   Future<void> _openPickupModal(OnDemandOrderModel order) async {
     final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
     bool payCashFromCustody = order.assignedRunnerId.isNotEmpty;
+
+    double runnerCurrentCustody = 0.0;
+    if (order.assignedRunnerId.isNotEmpty) {
+      try {
+        final DocumentSnapshot rSnap = await _firestore
+            .collection('on_demand_runners')
+            .doc(order.assignedRunnerId)
+            .get();
+        if (rSnap.exists && rSnap.data() is Map) {
+          runnerCurrentCustody =
+              _readRunnerCustodyFromDoc(OdOrderJsonMap.from(rSnap.data() as Map));
+        }
+      } catch (_) {}
+    }
+
+    if (!mounted) return;
 
     await OnDemandUI.showDarkModal<void>(
       context: context,
       title: isArabic
           ? 'تأكيد الاستلام — ${order.displayCode}'
           : 'Confirm Pickup — ${order.displayCode}',
-      maxHeightFactor: 0.62,
+      maxHeightFactor: 0.70,
       builder: (sheetCtx) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
+            final double projectedCustodyAfter =
+            odRoundMoney(runnerCurrentCustody - order.totalWholesaleCost);
+            final bool custodyInsufficient =
+                payCashFromCustody && projectedCustodyAfter < 0;
+
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1014,6 +2097,53 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                     fontWeight: FontWeight.bold,
                   ),
                 ),
+                if (order.assignedRunnerId.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: OnDemandUI.navyBg,
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(
+                        color: custodyInsufficient
+                            ? OnDemandUI.dangerRed
+                            : OnDemandUI.infoCyan,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isArabic
+                              ? 'عهدة المندوب (${order.assignedRunnerName}): ${OnDemandUI.formatMoney(context, runnerCurrentCustody)}'
+                              : 'Runner Custody (${order.assignedRunnerName}): ${OnDemandUI.formatMoney(context, runnerCurrentCustody)}',
+                          style: const TextStyle(
+                            fontFamily: OnDemandUI.fontFamily,
+                            color: OnDemandUI.infoCyan,
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        if (payCashFromCustody) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            isArabic
+                                ? 'المتبقي في العهدة بعد الدفع: ${OnDemandUI.formatMoney(context, projectedCustodyAfter)}'
+                                : 'Projected Custody After Payment: ${OnDemandUI.formatMoney(context, projectedCustodyAfter)}',
+                            style: TextStyle(
+                              fontFamily: OnDemandUI.fontFamily,
+                              color: custodyInsufficient
+                                  ? OnDemandUI.dangerRed
+                                  : OnDemandUI.successGreen,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Container(
                   decoration: BoxDecoration(
@@ -1091,16 +2221,17 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
   /// بوابة التوثيق الإجبارية قبل التغليف والشحن (Mandatory QC Photo Gate)
   Future<void> _openMandatoryQcShipModal(OnDemandOrderModel order) async {
     final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
 
     File? capturedPhoto;
-    final waybillCtrl = TextEditingController(text: order.waybillNumber);
-    final companyCtrl = TextEditingController(
+    final TextEditingController waybillCtrl =
+    TextEditingController(text: order.waybillNumber);
+    final TextEditingController companyCtrl = TextEditingController(
       text: order.shippingCompanyName.isNotEmpty
           ? order.shippingCompanyName
           : (isArabic ? 'بوسطة (Bosta)' : 'Bosta'),
     );
-    final shippingExpCtrl = TextEditingController(
+    final TextEditingController shippingExpCtrl = TextEditingController(
       text: order.shippingExpense > 0 ? _cleanNum(order.shippingExpense) : '0',
     );
 
@@ -1132,7 +2263,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                 const SizedBox(height: 12),
                 InkWell(
                   onTap: () async {
-                    final shot = await _picker.pickImage(
+                    final XFile? shot = await _picker.pickImage(
                       source: ImageSource.camera,
                       imageQuality: 85,
                     );
@@ -1252,7 +2383,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                         return;
                       }
 
-                      final ok = await cubit.uploadQcAndShip(
+                      final bool ok = await cubit.uploadQcAndShip(
                         orderId: order.id,
                         qcPhotoFile: capturedPhoto!,
                         waybillNumber: waybillCtrl.text.trim(),
@@ -1292,16 +2423,17 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
     _disposeControllersSafe([waybillCtrl, companyCtrl, shippingExpCtrl]);
   }
 
-  /// نافذة إلغاء الأوردر أو تسجيل المرتجع بقيود عكسية كاملة
+  /// نافذة إلغاء الأوردر أو تسجيل المرتجع (مع خيار تحويل مرتجع التوريد لدفعة مخزون FIFO لو رفضه المورد)
   Future<void> _openCancelOrReturnModal(
       OnDemandOrderModel order, {
         required bool isReturn,
       }) async {
     final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
-    final reasonCtrl = TextEditingController();
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
+    final TextEditingController reasonCtrl = TextEditingController();
     bool refundCustody = order.runnerPaidSupplierCash;
     bool refundDeposit = order.depositVerified && order.depositPaidAmount > 0;
+    bool supplierRejectedConvertToStock = false;
 
     await OnDemandUI.showDarkModal<void>(
       context: context,
@@ -1312,7 +2444,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
           : (isArabic
           ? 'إلغاء أوردر — ${order.displayCode}'
           : 'Cancel Order — ${order.displayCode}'),
-      maxHeightFactor: 0.72,
+      maxHeightFactor: 0.78,
       builder: (sheetCtx) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
@@ -1334,6 +2466,52 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                     prefixIcon: Icons.comment_bank_outlined,
                   ),
                 ),
+                if (isReturn) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: OnDemandUI.cardPetrol,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: supplierRejectedConvertToStock
+                            ? OnDemandUI.brandOrange
+                            : OnDemandUI.borderPetrol,
+                      ),
+                    ),
+                    child: SwitchListTile(
+                      dense: true,
+                      title: Text(
+                        isArabic
+                            ? 'المورد رفض المرتجع — تحويله رسمياً لدفعة مخزون FIFO'
+                            : 'Supplier Rejected — Convert to Owned FIFO Batch',
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      subtitle: Text(
+                        isArabic
+                            ? 'يُضاف لمخزونك بتكلفته الفعلية (${OnDemandUI.formatMoney(context, order.totalWholesaleCost)})'
+                            : 'Adds to your owned stock at actual cost',
+                        style: const TextStyle(
+                          fontFamily: OnDemandUI.fontFamily,
+                          color: Colors.white60,
+                          fontSize: 11,
+                        ),
+                      ),
+                      value: supplierRejectedConvertToStock,
+                      activeThumbColor: OnDemandUI.brandOrange,
+                      activeTrackColor:
+                      OnDemandUI.brandOrange.withValues(alpha: 0.35),
+                      onChanged: (v) => setModalState(() {
+                        supplierRejectedConvertToStock = v;
+                        if (v) refundCustody = false;
+                      }),
+                    ),
+                  ),
+                ],
                 if (order.depositVerified && order.depositPaidAmount > 0) ...[
                   const SizedBox(height: 10),
                   Container(
@@ -1359,12 +2537,12 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                       activeThumbColor: OnDemandUI.brandOrange,
                       activeTrackColor:
                       OnDemandUI.brandOrange.withValues(alpha: 0.35),
-                      onChanged: (v) =>
-                          setModalState(() => refundDeposit = v),
+                      onChanged: (v) => setModalState(() => refundDeposit = v),
                     ),
                   ),
                 ],
-                if (order.runnerPaidSupplierCash) ...[
+                if (order.runnerPaidSupplierCash &&
+                    !supplierRejectedConvertToStock) ...[
                   const SizedBox(height: 10),
                   Container(
                     decoration: BoxDecoration(
@@ -1389,8 +2567,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                       activeThumbColor: OnDemandUI.brandOrange,
                       activeTrackColor:
                       OnDemandUI.brandOrange.withValues(alpha: 0.35),
-                      onChanged: (v) =>
-                          setModalState(() => refundCustody = v),
+                      onChanged: (v) => setModalState(() => refundCustody = v),
                     ),
                   ),
                 ],
@@ -1408,6 +2585,32 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                         refundCashToRunnerCustody: refundCustody,
                         refundCustomerDeposit: refundDeposit,
                       );
+
+                      if (isReturn && supplierRejectedConvertToStock) {
+                        final int totalQty = order.items.fold<int>(
+                          0,
+                              (sum, item) => sum + (item.quantity > 0 ? item.quantity : 1),
+                        );
+                        final int safeQty = totalQty > 0 ? totalQty : 1;
+                        final double unitCost =
+                        odRoundMoney(order.totalWholesaleCost / safeQty);
+                        final double unitSell =
+                        odRoundMoney(order.totalSellingAmount / safeQty);
+                        final String prodName = order.items.isNotEmpty
+                            ? order.items.first.productName
+                            : 'منتج محوّل من ${order.displayCode}';
+
+                        await AdminReturnsRepo().convertOnDemandReturnToOwnedStock(
+                          onDemandOrderId: order.id,
+                          productName: prodName,
+                          quantity: safeQty,
+                          actualUnitCost: unitCost,
+                          sellingPrice: unitSell,
+                          supplierId: order.activeSupplierId,
+                          supplierName: order.activeSupplierName,
+                        );
+                      }
+
                       if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
                     },
                     style: ElevatedButton.styleFrom(
@@ -1445,24 +2648,22 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
       OnDemandState state,
       bool isArabic,
       ) {
-    final cubit = context.read<OnDemandCubit>();
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
 
-    // 1. طلبات في طابور الدفعة لم يتم إرسالها للمورد بعد (pending)
-    final Map<String, List<OnDemandOrderModel>> queuedBySupplier = {};
-    for (final o in state.orders) {
-      if (o.status == OnDemandOrderStatus.pending &&
-          o.activeSupplierId.isNotEmpty) {
-        queuedBySupplier.putIfAbsent(o.activeSupplierId, () => []).add(o);
+    final Map<String, OdOrderList> queuedBySupplier = {};
+    for (final order in state.orders) {
+      if (order.status == OnDemandOrderStatus.pending &&
+          order.activeSupplierId.isNotEmpty) {
+        queuedBySupplier.putIfAbsent(order.activeSupplierId, () => []).add(order);
       }
     }
 
-    // 2. طلبات أُرسلت بالفعل للمورد في دفعات أو بانتظار الرد (awaitingSupplier / escalatedToBackup)
-    final Map<String, List<OnDemandOrderModel>> sentBySupplier = {};
-    for (final o in state.orders) {
-      if ((o.status == OnDemandOrderStatus.awaitingSupplier ||
-          o.status == OnDemandOrderStatus.escalatedToBackup) &&
-          o.activeSupplierId.isNotEmpty) {
-        sentBySupplier.putIfAbsent(o.activeSupplierId, () => []).add(o);
+    final Map<String, OdOrderList> sentBySupplier = {};
+    for (final order in state.orders) {
+      if ((order.status == OnDemandOrderStatus.awaitingSupplier ||
+          order.status == OnDemandOrderStatus.escalatedToBackup) &&
+          order.activeSupplierId.isNotEmpty) {
+        sentBySupplier.putIfAbsent(order.activeSupplierId, () => []).add(order);
       }
     }
 
@@ -1508,21 +2709,21 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
             ],
           ),
           const SizedBox(height: 10),
-
           ...queuedBySupplier.entries.map((entry) {
-            final supId = entry.key;
-            final groupOrders = entry.value;
-            final sup = state.suppliers
+            final String supId = entry.key;
+            final OdOrderList groupOrders = entry.value;
+            final OnDemandSupplierModel? sup = state.suppliers
                 .where((s) => s.id == supId)
                 .cast<OnDemandSupplierModel?>()
                 .firstWhere((_) => true, orElse: () => null);
-            final supName =
+            final String supName =
                 sup?.name ?? groupOrders.first.activeSupplierName;
-            final totalCost = groupOrders.fold<double>(
+            final double totalCost = groupOrders.fold<double>(
               0.0,
                   (sum, o) => odRoundMoney(sum + o.totalWholesaleCost),
             );
-            final slotText = groupOrders.first.scheduledBatchSlot.isNotEmpty
+            final String slotText =
+            groupOrders.first.scheduledBatchSlot.isNotEmpty
                 ? groupOrders.first.scheduledBatchSlot
                 : state.config.getNextBatchSlotLabel(
               customSlots: sup?.batchScheduleSlots,
@@ -1584,7 +2785,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                           onPressed: state.isBusy
                               ? null
                               : () async {
-                            final targetSup = sup ??
+                            final OnDemandSupplierModel targetSup = sup ??
                                 OnDemandSupplierModel(
                                   id: supId,
                                   name: supName,
@@ -1622,7 +2823,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                           onPressed: state.isBusy
                               ? null
                               : () async {
-                            final targetSup = sup ??
+                            final OnDemandSupplierModel targetSup = sup ??
                                 OnDemandSupplierModel(
                                   id: supId,
                                   name: supName,
@@ -1663,15 +2864,14 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
               ),
             );
           }),
-
           ...sentBySupplier.entries.map((entry) {
-            final supId = entry.key;
-            final sentOrders = entry.value;
-            final sup = state.suppliers
+            final String supId = entry.key;
+            final OdOrderList sentOrders = entry.value;
+            final OnDemandSupplierModel? sup = state.suppliers
                 .where((s) => s.id == supId)
                 .cast<OnDemandSupplierModel?>()
                 .firstWhere((_) => true, orElse: () => null);
-            final supName =
+            final String supName =
                 sup?.name ?? sentOrders.first.activeSupplierName;
 
             return Container(
@@ -1745,39 +2945,46 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
     return Directionality(
       textDirection: context.appDirection,
       child: BlocConsumer<OnDemandCubit, OnDemandState>(
-        listener: (context, state) {
+        listener: (context, state) async {
           if (state.feedbackNonce != _lastHandledNonce) {
             _lastHandledNonce = state.feedbackNonce;
+            final OnDemandCubit cubit = context.read<OnDemandCubit>();
+            final bool useArabic = context.isArabicRead;
+
             if (state.errorMessage != null && state.errorMessage!.isNotEmpty) {
-              OnDemandUI.showStatusDialog(
+              final String msg = state.errorMessage!;
+              cubit.clearFeedback();
+              await OnDemandUI.showStatusDialog(
                 context: context,
-                title: isArabic ? 'تنبيه' : 'Notice',
-                message: state.errorMessage,
+                title: useArabic ? 'تنبيه' : 'Notice',
+                message: msg,
                 isError: true,
               );
-              context.read<OnDemandCubit>().clearFeedback();
             } else if (state.successMessage != null &&
                 state.successMessage!.isNotEmpty) {
-              OnDemandUI.showStatusDialog(
+              final String msg = state.successMessage!;
+              cubit.clearFeedback();
+              await OnDemandUI.showStatusDialog(
                 context: context,
-                title: isArabic ? 'تم بنجاح' : 'Success',
-                message: state.successMessage,
+                title: useArabic ? 'تم بنجاح' : 'Success',
+                message: msg,
               );
-              context.read<OnDemandCubit>().clearFeedback();
             }
           }
         },
         builder: (context, state) {
-          final queuedCount = state.orders
+          final int queuedCount = state.orders
               .where((o) => o.status == OnDemandOrderStatus.pending)
               .length;
-          final clientConfirmCount = state.orders
-              .where((o) =>
-          o.status == OnDemandOrderStatus.supplierConfirmed &&
-              !o.executionLocked)
+          final int clientConfirmCount = state.orders
+              .where(
+                (o) =>
+            o.status == OnDemandOrderStatus.supplierConfirmed &&
+                !o.executionLocked,
+          )
               .length;
 
-          final filtered = state.orders.where((o) {
+          final OdOrderList filtered = state.orders.where((o) {
             if (_statusFilter == 'queued_batch') {
               if (o.status != OnDemandOrderStatus.pending) return false;
             } else if (_statusFilter == 'pending_supplier') {
@@ -1811,7 +3018,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
             }
 
             if (_searchQuery.trim().isNotEmpty) {
-              final q = _searchQuery.trim().toLowerCase();
+              final String q = _searchQuery.trim().toLowerCase();
               return o.displayCode.toLowerCase().contains(q) ||
                   o.customerName.toLowerCase().contains(q) ||
                   o.customerPhone.toLowerCase().contains(q) ||
@@ -1841,21 +3048,62 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                   ),
                   child: Column(
                     children: [
-                      TextField(
-                        controller: _searchController,
-                        onChanged: (v) => setState(() => _searchQuery = v),
-                        style: const TextStyle(
-                          fontFamily: OnDemandUI.fontFamily,
-                          color: Colors.white,
-                          fontSize: 13.5,
-                        ),
-                        decoration: OnDemandUI.fieldDecoration(
-                          context.tr(
-                            'ابحث بكود OD أو العميل أو الهاتف أو المورد...',
-                            'Search OD code, customer, phone, or supplier...',
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _searchController,
+                              onChanged: (v) =>
+                                  setState(() => _searchQuery = v),
+                              style: const TextStyle(
+                                fontFamily: OnDemandUI.fontFamily,
+                                color: Colors.white,
+                                fontSize: 13.5,
+                              ),
+                              decoration: OnDemandUI.fieldDecoration(
+                                context.tr(
+                                  'ابحث بكود OD أو العميل أو المورد...',
+                                  'Search OD code, client, or supplier...',
+                                ),
+                                prefixIcon: Icons.search_rounded,
+                              ),
+                            ),
                           ),
-                          prefixIcon: Icons.search_rounded,
-                        ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            height: 46,
+                            child: ElevatedButton.icon(
+                              onPressed: () => _openRunnersCustodyModal(state),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: OnDemandUI.navyBg,
+                                foregroundColor: OnDemandUI.brandOrange,
+                                elevation: 0,
+                                side: const BorderSide(
+                                  color: OnDemandUI.brandOrange,
+                                  width: 1.3,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.account_balance_wallet_rounded,
+                                size: 17,
+                              ),
+                              label: Text(
+                                isArabic ? 'عهد المناديب' : 'Custody',
+                                style: const TextStyle(
+                                  fontFamily: OnDemandUI.fontFamily,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 10),
                       SingleChildScrollView(
@@ -1937,7 +3185,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
                           isArabic,
                         );
                       }
-                      final order = filtered[index - 1];
+                      final OnDemandOrderModel order = filtered[index - 1];
                       return _buildOrderCard(context, order, state);
                     },
                   ),
@@ -1968,7 +3216,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
     required String label,
     required Color color,
   }) {
-    final selected = _statusFilter == id;
+    final bool selected = _statusFilter == id;
     return InkWell(
       onTap: () => setState(() => _statusFilter = id),
       borderRadius: BorderRadius.circular(10),
@@ -2001,7 +3249,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
       OnDemandState state,
       ) {
     final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
 
     Color statusColor = OnDemandUI.brandOrange;
     if (order.status == OnDemandOrderStatus.delivered) {
@@ -2018,12 +3266,12 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
       statusColor = OnDemandUI.infoCyan;
     }
 
-    final supplierModel = state.suppliers
+    final OnDemandSupplierModel? supplierModel = state.suppliers
         .where((s) => s.id == order.activeSupplierId)
         .cast<OnDemandSupplierModel?>()
         .firstWhere((_) => true, orElse: () => null);
 
-    final itemsSummary = order.items
+    final String itemsSummary = order.items
         .map((i) => '${i.productName} ×${context.fmtNum(i.quantity)}')
         .join(' • ');
 
@@ -2079,7 +3327,6 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
             ],
           ),
           const SizedBox(height: 6),
-
           Wrap(
             spacing: 6,
             runSpacing: 6,
@@ -2109,9 +3356,11 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
               if (order.assignedRunnerName.isNotEmpty)
                 _badge(
                   isArabic
-                      ? 'المندوب: ${order.assignedRunnerName}'
-                      : 'Runner: ${order.assignedRunnerName}',
-                  OnDemandUI.infoCyan,
+                      ? 'المندوب: ${order.assignedRunnerName}${order.runnerPaidSupplierCash ? ' (دفع من العهدة)' : ''}'
+                      : 'Runner: ${order.assignedRunnerName}${order.runnerPaidSupplierCash ? ' (Paid Custody)' : ''}',
+                  order.runnerPaidSupplierCash
+                      ? OnDemandUI.successGreen
+                      : OnDemandUI.infoCyan,
                 ),
               if (order.depositRequiredAmount > 0)
                 _badge(
@@ -2134,7 +3383,6 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
             ],
           ),
           const SizedBox(height: 8),
-
           Text(
             itemsSummary,
             style: const TextStyle(
@@ -2145,7 +3393,6 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
             ),
           ),
           const SizedBox(height: 8),
-
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
@@ -2195,7 +3442,6 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
             ),
           ),
 
-          // أزرار الربط بالبوتات (تيليجرام + واتساب الرابط السحري) عند انتظار المورد
           if (order.status == OnDemandOrderStatus.awaitingSupplier ||
               order.status == OnDemandOrderStatus.escalatedToBackup) ...[
             const SizedBox(height: 10),
@@ -2269,7 +3515,7 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
       bool isBusy,
       ) {
     final bool isArabic = context.isArabicRead;
-    final cubit = context.read<OnDemandCubit>();
+    final OnDemandCubit cubit = context.read<OnDemandCubit>();
 
     if (order.status == OnDemandOrderStatus.delivered ||
         order.status == OnDemandOrderStatus.cancelled ||
@@ -2307,6 +3553,13 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
       );
     }
 
+    final bool canTriggerPriceChangeDecision =
+        order.status == OnDemandOrderStatus.awaitingSupplier ||
+            order.status == OnDemandOrderStatus.escalatedToBackup ||
+            order.status == OnDemandOrderStatus.supplierConfirmed ||
+            order.status == OnDemandOrderStatus.runnerAssigned ||
+            order.status == OnDemandOrderStatus.pickedUpFromSupplier;
+
     return Wrap(
       spacing: 8,
       runSpacing: 8,
@@ -2316,8 +3569,10 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
             onPressed: isBusy
                 ? null
                 : () {
-              final currentState = context.read<OnDemandCubit>().state;
-              final targetSup = currentState.suppliers
+              final OnDemandState currentState =
+                  context.read<OnDemandCubit>().state;
+              final OnDemandSupplierModel targetSup = currentState
+                  .suppliers
                   .where((s) => s.id == order.activeSupplierId)
                   .cast<OnDemandSupplierModel?>()
                   .firstWhere((_) => true, orElse: () => null) ??
@@ -2399,7 +3654,6 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
           ),
         ],
 
-        // بعد رد المورد: تأكيد العميل + العربون + التنفيذ الذري بضغطة واحدة
         if (order.status == OnDemandOrderStatus.supplierConfirmed &&
             !order.executionLocked) ...[
           OutlinedButton.icon(
@@ -2536,9 +3790,8 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
 
         if (order.status == OnDemandOrderStatus.shipped) ...[
           ElevatedButton.icon(
-            onPressed: isBusy
-                ? null
-                : () => cubit.markOrderDelivered(order.id),
+            onPressed:
+            isBusy ? null : () => cubit.markOrderDelivered(order.id),
             style: ElevatedButton.styleFrom(
               backgroundColor: OnDemandUI.successGreen,
               foregroundColor: OnDemandUI.navyBg,
@@ -2557,6 +3810,30 @@ class _OnDemandOrdersScreenState extends State<OnDemandOrdersScreen> {
             ),
           ),
         ],
+
+        if (canTriggerPriceChangeDecision)
+          OutlinedButton.icon(
+            onPressed:
+            isBusy ? null : () => _openSupplierPriceChangeModal(order),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: OnDemandUI.warningAmber,
+              side: BorderSide(
+                color: OnDemandUI.warningAmber.withValues(alpha: 0.6),
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            icon: const Icon(Icons.price_change_outlined, size: 16),
+            label: Text(
+              isArabic ? 'تغيّر سعر المورد' : 'Price Change',
+              style: const TextStyle(
+                fontFamily: OnDemandUI.fontFamily,
+                fontSize: 11.5,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
 
         OutlinedButton.icon(
           onPressed: isBusy

@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../core/localization/locale_cubit.dart';
@@ -9,6 +11,10 @@ import '../logic/partners_profit_cubit.dart';
 import '../logic/partners_profit_state.dart';
 import '../../../core/widgets/custom_date_range_filter.dart';
 import '../../../core/models/erp_models.dart';
+import '../../on_demand/data/models/on_demand_config_model.dart';
+
+typedef PartnerJsonMap = Map<String, dynamic>;
+typedef PartnerResultMap = Map<String, PartnerCalculationResult>;
 
 class PartnersManagementScreen extends StatefulWidget {
   const PartnersManagementScreen({super.key});
@@ -20,25 +26,38 @@ class PartnersManagementScreen extends StatefulWidget {
 
 class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
   final PartnersProfitCubit _profitCubit = PartnersProfitCubit();
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final FirebaseAuth _auth = FirebaseAuth.instance;
 
   static const String _shareholdersCollection = 'shareholders';
   static const String _ledgerEntriesCollection = 'ledger_entries';
 
+  static final TextInputFormatter _decimalFormatter =
+  FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'));
+
   double _currentManagementPool = 30.0;
 
-  double _totalSalesAmount = 0.0;
-  double _totalExpensesAmount = 0.0;
+  double _periodStockSales = 0.0;
+  double _periodStockExpenses = 0.0;
+  double _periodStockNetProfit = 0.0;
+  double _periodOnDemandRawProfit = 0.0;
+  double _periodIncludedOnDemandProfit = 0.0;
   double _fetchedNetOperatingProfit = 0.0;
   double _totalStoreCapital = 0.0;
+
+  bool _shareOnDemandProfits = true;
+  double _onDemandProfitSharePercent = 100.0;
 
   bool _isLoadingData = true;
   bool _needsMigration = false;
 
   List<PartnerModel> _firebasePartners = [];
   List<LedgerEntryModel> _firebaseLedgers = [];
+  List<PartnerJsonMap> _rawLedgerDocs = [];
+  List<PartnerJsonMap> _rawOnDemandOrders = [];
 
   final Map<String, double> _partnerDirectCapital = {};
-  Map<String, dynamic> _calculatedResultsMap = {};
+  PartnerResultMap _calculatedResultsMap = {};
   final Map<String, String?> _firebaseImageUrls = {};
 
   DateTime? _filterStartDate;
@@ -47,7 +66,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
+    final DateTime now = DateTime.now();
     _filterStartDate = DateTime(now.year, now.month, 1);
     _filterEndDate = DateTime(now.year, now.month + 1, 0);
 
@@ -58,6 +77,16 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
   void dispose() {
     _profitCubit.close();
     super.dispose();
+  }
+
+  void _disposeControllersSafely(List<TextEditingController> controllers) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final controller in controllers) {
+        try {
+          controller.dispose();
+        } catch (_) {}
+      }
+    });
   }
 
   DateTime _parseSafeDate(dynamic value) {
@@ -71,45 +100,82 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
   double _parseSafeDouble(dynamic value) {
     if (value == null) return 0.0;
     if (value is num) return value.toDouble();
-    return double.tryParse(value.toString()) ?? 0.0;
+    return double.tryParse(value.toString().trim()) ?? 0.0;
+  }
+
+  double _roundMoney(double value) {
+    if (!value.isFinite) return 0.0;
+    return (value * 100).round() / 100.0;
+  }
+
+  bool _isDateInSelectedPeriod(DateTime date) {
+    if (_filterStartDate == null || _filterEndDate == null) return true;
+    final DateTime day = DateTime(date.year, date.month, date.day);
+    final DateTime start = DateTime(
+      _filterStartDate!.year,
+      _filterStartDate!.month,
+      _filterStartDate!.day,
+    );
+    final DateTime end = DateTime(
+      _filterEndDate!.year,
+      _filterEndDate!.month,
+      _filterEndDate!.day,
+    );
+    return !day.isBefore(start) && !day.isAfter(end);
+  }
+
+  String _treasuryLedgerAccountName(String treasuryKey) {
+    switch (treasuryKey) {
+      case 'bank_instapay':
+        return 'حساب إنستا باي / البنك';
+      case 'e_wallet':
+        return 'المحفظة الإلكترونية';
+      default:
+        return 'الخزينة (كاش)';
+    }
   }
 
   Future<void> _migrateAndCleanFirebaseStructure() async {
     final bool isArabic = context.isArabicRead;
     setState(() => _isLoadingData = true);
     try {
-      final firestore = FirebaseFirestore.instance;
-      var allLedgersSnap =
-      await firestore.collection(_ledgerEntriesCollection).get();
-      Map<String, double> accountCapitalMap = {};
-      for (var doc in allLedgersSnap.docs) {
-        var d = doc.data();
-        String accId = (d['accountId'] ?? d['partnerId'] ?? '').toString();
-        double credit = _parseSafeDouble(d['credit'] ?? d['amount']);
-        double debit = _parseSafeDouble(d['debit']);
+      final QuerySnapshot allLedgersSnap =
+      await _firestore.collection(_ledgerEntriesCollection).get();
+      final Map<String, double> accountCapitalMap = {};
+      for (final doc in allLedgersSnap.docs) {
+        final Object? raw = doc.data();
+        if (raw is! Map) continue;
+        final String accId =
+        (raw['accountId'] ?? raw['partnerId'] ?? '').toString();
+        final double credit = _parseSafeDouble(raw['credit'] ?? raw['amount']);
+        final double debit = _parseSafeDouble(raw['debit']);
         if (accId.isNotEmpty) {
           accountCapitalMap[accId] =
               (accountCapitalMap[accId] ?? 0.0) + (credit - debit);
         }
       }
 
-      var oldPartnersSnap = await firestore.collection('partners').get();
-      Map<String, QueryDocumentSnapshot> uniqueShareholdersByName = {};
-      List<QueryDocumentSnapshot> duplicatePartnerDocs = [];
+      final QuerySnapshot oldPartnersSnap =
+      await _firestore.collection('partners').get();
+      final Map<String, QueryDocumentSnapshot> uniqueShareholdersByName = {};
+      final List<QueryDocumentSnapshot> duplicatePartnerDocs = [];
 
-      for (var doc in oldPartnersSnap.docs) {
-        var data = doc.data();
-        String type = (data['type'] ?? '').toString().trim().toLowerCase();
-        String name = (data['name'] ?? '').toString().trim();
+      for (final doc in oldPartnersSnap.docs) {
+        final Object? raw = doc.data();
+        if (raw is! Map) continue;
+        final PartnerJsonMap data = PartnerJsonMap.from(raw);
+        final String type =
+        (data['type'] ?? '').toString().trim().toLowerCase();
+        final String name = (data['name'] ?? '').toString().trim();
 
         if (type == 'customer') {
-          await firestore
+          await _firestore
               .collection('customers')
               .doc(doc.id)
               .set(data, SetOptions(merge: true));
           await doc.reference.delete();
         } else if (type == 'supplier') {
-          await firestore
+          await _firestore
               .collection('suppliers')
               .doc(doc.id)
               .set(data, SetOptions(merge: true));
@@ -123,11 +189,14 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
           if (!uniqueShareholdersByName.containsKey(name)) {
             uniqueShareholdersByName[name] = doc;
           } else {
-            var existingDoc = uniqueShareholdersByName[name]!;
-            var existingData = existingDoc.data() as Map<String, dynamic>;
-            double existingCap = (accountCapitalMap[existingDoc.id] ?? 0.0) +
-                _parseSafeDouble(existingData['capital']);
-            double currentCap = (accountCapitalMap[doc.id] ?? 0.0) +
+            final QueryDocumentSnapshot existingDoc =
+            uniqueShareholdersByName[name]!;
+            final PartnerJsonMap existingData =
+            PartnerJsonMap.from(existingDoc.data() as Map);
+            final double existingCap =
+                (accountCapitalMap[existingDoc.id] ?? 0.0) +
+                    _parseSafeDouble(existingData['capital']);
+            final double currentCap = (accountCapitalMap[doc.id] ?? 0.0) +
                 _parseSafeDouble(data['capital']);
 
             if (currentCap > existingCap) {
@@ -142,26 +211,27 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
         }
       }
 
-      for (var entry in uniqueShareholdersByName.entries) {
-        var doc = entry.value;
-        var data = Map<String, dynamic>.from(doc.data() as Map<String, dynamic>);
-        double cap = (accountCapitalMap[doc.id] ?? 0.0) > 0
+      for (final entry in uniqueShareholdersByName.entries) {
+        final QueryDocumentSnapshot doc = entry.value;
+        final PartnerJsonMap data = PartnerJsonMap.from(doc.data() as Map);
+        final double cap = (accountCapitalMap[doc.id] ?? 0.0) > 0
             ? accountCapitalMap[doc.id]!
             : _parseSafeDouble(data['capital']);
 
         data['type'] = 'partner';
         data['capital'] = cap;
-        data['joinDate'] =
-            data['joinDate'] ?? data['createdAt'] ?? FieldValue.serverTimestamp();
+        data['joinDate'] = data['joinDate'] ??
+            data['createdAt'] ??
+            FieldValue.serverTimestamp();
 
-        await firestore
+        await _firestore
             .collection(_shareholdersCollection)
             .doc(doc.id)
             .set(data);
         await doc.reference.delete();
       }
 
-      for (var dupDoc in duplicatePartnerDocs) {
+      for (final dupDoc in duplicatePartnerDocs) {
         await dupDoc.reference.delete();
       }
 
@@ -184,62 +254,48 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
     if (!mounted) return;
     setState(() => _isLoadingData = true);
 
-    double totalSales = 0.0;
-    double totalPurchases = 0.0;
-    double totalExpenses = 0.0;
-    List<PartnerModel> fetchedPartners = [];
-    List<LedgerEntryModel> fetchedLedgers = [];
+    final List<PartnerModel> fetchedPartners = [];
+    final List<LedgerEntryModel> fetchedLedgers = [];
+    final List<PartnerJsonMap> fetchedRawLedgers = [];
+    final List<PartnerJsonMap> fetchedOnDemandOrders = [];
+
     _partnerDirectCapital.clear();
     double tempStoreCapital = 0.0;
+    bool shareOd = true;
+    double odSharePercent = 100.0;
 
-    final firestore = FirebaseFirestore.instance;
-
+    // 1. قراءة إعدادات أرباح التوريد والشركاء من OnDemandConfigModel
     try {
-      var ordersSnap = await firestore.collection('orders').get();
-      for (var doc in ordersSnap.docs) {
-        var data = doc.data();
-        totalSales += _parseSafeDouble(data['totalPrice'] ?? data['totalAmount']);
+      final DocumentSnapshot cfgSnap = await _firestore
+          .collection('on_demand_settings')
+          .doc('main_config')
+          .get();
+      if (cfgSnap.exists && cfgSnap.data() is Map) {
+        final OnDemandConfigModel cfg = OnDemandConfigModel.fromJson(
+          PartnerJsonMap.from(cfgSnap.data() as Map),
+        );
+        shareOd = cfg.shareOnDemandProfitsWithPartners;
+        odSharePercent = cfg.onDemandPartnerProfitSharePercent;
       }
     } catch (_) {}
 
-    try {
-      var invoicesSnap = await firestore.collection('invoices').get();
-      for (var doc in invoicesSnap.docs) {
-        var data = doc.data();
-        totalSales += _parseSafeDouble(data['totalAmount'] ?? data['totalPrice']);
-      }
-    } catch (_) {}
-
-    try {
-      var purchasesSnap = await firestore.collection('purchases').get();
-      for (var doc in purchasesSnap.docs) {
-        var data = doc.data();
-        totalPurchases +=
-            _parseSafeDouble(data['totalAmount'] ?? data['totalCost']);
-      }
-    } catch (_) {}
-
-    try {
-      var expensesSnap = await firestore.collection('expenses').get();
-      for (var doc in expensesSnap.docs) {
-        var data = doc.data();
-        totalExpenses += _parseSafeDouble(data['amount']);
-      }
-    } catch (_) {}
-
+    // 2. فحص الحاجة للترحيل وجلب الشركاء
     bool hasUnmigratedEntities = false;
     try {
-      var oldCheckSnap = await firestore.collection('partners').limit(1).get();
+      final QuerySnapshot oldCheckSnap =
+      await _firestore.collection('partners').limit(1).get();
       hasUnmigratedEntities = oldCheckSnap.docs.isNotEmpty;
     } catch (_) {}
 
     try {
-      var shareholdersSnap =
-      await firestore.collection(_shareholdersCollection).get();
+      final QuerySnapshot shareholdersSnap =
+      await _firestore.collection(_shareholdersCollection).get();
       if (shareholdersSnap.docs.isNotEmpty) {
-        for (var doc in shareholdersSnap.docs) {
-          var data = doc.data();
-          PartnerModel partner = PartnerModel(
+        for (final doc in shareholdersSnap.docs) {
+          final Object? raw = doc.data();
+          if (raw is! Map) continue;
+          final PartnerJsonMap data = PartnerJsonMap.from(raw);
+          final PartnerModel partner = PartnerModel(
             id: doc.id,
             name: (data['name'] ?? 'شريك').toString(),
             type: 'partner',
@@ -250,17 +306,21 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
           fetchedPartners.add(partner);
           _firebaseImageUrls[doc.id] = data['imageUrl']?.toString();
 
-          double directCap =
+          final double directCap =
           _parseSafeDouble(data['capital'] ?? data['initialCapital']);
           if (directCap > 0) {
             _partnerDirectCapital[doc.id] = directCap;
           }
         }
       } else if (hasUnmigratedEntities) {
-        var oldSnap = await firestore.collection('partners').get();
-        for (var doc in oldSnap.docs) {
-          var data = doc.data();
-          String docType = (data['type'] ?? '').toString().trim().toLowerCase();
+        final QuerySnapshot oldSnap =
+        await _firestore.collection('partners').get();
+        for (final doc in oldSnap.docs) {
+          final Object? raw = doc.data();
+          if (raw is! Map) continue;
+          final PartnerJsonMap data = PartnerJsonMap.from(raw);
+          final String docType =
+          (data['type'] ?? '').toString().trim().toLowerCase();
           if (docType == 'partner' || data.containsKey('managementRatio')) {
             fetchedPartners.add(
               PartnerModel(
@@ -273,30 +333,34 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
               ),
             );
             _firebaseImageUrls[doc.id] = data['imageUrl']?.toString();
-            double directCap = _parseSafeDouble(data['capital']);
+            final double directCap = _parseSafeDouble(data['capital']);
             if (directCap > 0) _partnerDirectCapital[doc.id] = directCap;
           }
         }
       }
     } catch (e) {
-      debugPrint("Shareholders fetch error: $e");
+      debugPrint('Shareholders fetch error: $e');
     }
 
+    // 3. جلب دفتر اليومية الموحد (لحساب أرباح المخزون + رأس المال + الهدايا الشخصية + المسحوبات)
     try {
-      var ledgersSnap =
-      await firestore.collection(_ledgerEntriesCollection).get();
-      for (var doc in ledgersSnap.docs) {
-        var data = doc.data();
-        String txType =
+      final QuerySnapshot ledgersSnap =
+      await _firestore.collection(_ledgerEntriesCollection).get();
+      for (final doc in ledgersSnap.docs) {
+        final Object? raw = doc.data();
+        if (raw is! Map) continue;
+        final PartnerJsonMap data = PartnerJsonMap.from(raw);
+        data['id'] = doc.id;
+        fetchedRawLedgers.add(data);
+
+        final String txType =
         (data['transactionType'] ?? data['type'] ?? '').toString();
-        String accId =
+        final String accId =
         (data['accountId'] ?? data['partnerId'] ?? '').toString();
 
         if (txType == 'capital_deposit' ||
             txType == 'profit_capitalization' ||
-            txType == 'capital_withdrawal' ||
-            txType == 'withdrawal' ||
-            accId.isNotEmpty) {
+            txType == 'capital_withdrawal') {
           fetchedLedgers.add(
             LedgerEntryModel(
               id: doc.id,
@@ -308,19 +372,43 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
               timestamp: _parseSafeDate(
                 data['timestamp'] ?? data['date'] ?? data['createdAt'],
               ),
-              transactionType: txType.isEmpty ? 'capital_deposit' : txType,
+              transactionType: txType,
             ),
           );
         }
       }
     } catch (e) {
-      debugPrint("Ledger entries fetch error: $e");
+      debugPrint('Ledger entries fetch error: $e');
     }
 
-    for (var partner in fetchedPartners) {
-      bool hasLedger = fetchedLedgers.any((l) => l.accountId == partner.id);
-      if (!hasLedger) {
-        double fallbackCap = _partnerDirectCapital[partner.id] ?? 0.0;
+    // 4. جلب أوردرات التوريد المسلمة لحساب صافي أرباح التوريد للفترة
+    try {
+      final QuerySnapshot odSnap = await _firestore
+          .collection('on_demand_orders')
+          .where('status', isEqualTo: 'delivered')
+          .get();
+      for (final doc in odSnap.docs) {
+        final Object? raw = doc.data();
+        if (raw is! Map) continue;
+        final PartnerJsonMap data = PartnerJsonMap.from(raw);
+        data['id'] = doc.id;
+        fetchedOnDemandOrders.add(data);
+      }
+    } catch (e) {
+      debugPrint('On-Demand orders fetch error: $e');
+    }
+
+    // 5. احتساب رأس المال المودع لكل شريك مع Fallback
+    for (final partner in fetchedPartners) {
+      final bool hasCapitalLedger = fetchedLedgers.any(
+            (l) =>
+        l.accountId == partner.id &&
+            (l.transactionType == 'capital_deposit' ||
+                l.transactionType == 'profit_capitalization' ||
+                l.transactionType == 'capital_withdrawal'),
+      );
+      if (!hasCapitalLedger) {
+        final double fallbackCap = _partnerDirectCapital[partner.id] ?? 0.0;
         fetchedLedgers.add(
           LedgerEntryModel(
             id: 'fallback_${partner.id}',
@@ -336,41 +424,163 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
       }
 
       double partnerCurrentCap = fetchedLedgers
-          .where(
-            (l) =>
-        l.accountId == partner.id &&
-            (l.transactionType == 'capital_deposit' ||
-                l.transactionType == 'profit_capitalization' ||
-                l.transactionType == 'capital_withdrawal'),
-      )
-          .fold(0.0, (sum, l) => sum + (l.credit - l.debit));
+          .where((l) => l.accountId == partner.id)
+          .fold<double>(0.0, (sum, l) => sum + (l.credit - l.debit));
 
       if (partnerCurrentCap <= 0) {
         partnerCurrentCap = _partnerDirectCapital[partner.id] ?? 0.0;
       }
-      tempStoreCapital += partnerCurrentCap;
+      tempStoreCapital = _roundMoney(tempStoreCapital + partnerCurrentCap);
     }
 
-    if (mounted) {
-      setState(() {
-        _totalSalesAmount = totalSales;
-        _totalExpensesAmount = totalPurchases + totalExpenses;
-        _fetchedNetOperatingProfit = _totalSalesAmount - _totalExpensesAmount;
-        _firebasePartners = fetchedPartners;
-        _firebaseLedgers = fetchedLedgers;
-        _totalStoreCapital = tempStoreCapital;
-        _needsMigration = hasUnmigratedEntities;
-        _isLoadingData = false;
-      });
+    if (!mounted) return;
+    setState(() {
+      _shareOnDemandProfits = shareOd;
+      _onDemandProfitSharePercent = odSharePercent;
+      _firebasePartners = fetchedPartners;
+      _firebaseLedgers = fetchedLedgers;
+      _rawLedgerDocs = fetchedRawLedgers;
+      _rawOnDemandOrders = fetchedOnDemandOrders;
+      _totalStoreCapital = tempStoreCapital;
+      _needsMigration = hasUnmigratedEntities;
+      _isLoadingData = false;
+    });
 
-      _triggerCubitCalculation();
-    }
+    _triggerCubitCalculation();
   }
 
+  /// حساب أرباح الفترة المختارة (مخزون FIFO + توريد حسب الإعدادات) وجاري/هدايا كل شريك
   void _triggerCubitCalculation() {
     if (_filterStartDate == null || _filterEndDate == null) return;
 
-    List<PartnerModel> processedPartners = _firebasePartners.map((p) {
+    double stockRevenues = 0.0;
+    double stockReturns = 0.0;
+    double stockCogs = 0.0;
+    double operatingExpenses = 0.0;
+    double auditSpoilage = 0.0;
+
+    final Map<String, double> personalGiftsByPartner = {};
+    final Map<String, double> cashDrawingsByPartner = {};
+
+    for (final data in _rawLedgerDocs) {
+      final DateTime docDate = _parseSafeDate(
+        data['date'] ?? data['timestamp'] ?? data['createdAt'],
+      );
+      if (!_isDateInSelectedPeriod(docDate)) continue;
+
+      final String type = (data['type'] ?? '').toString().toLowerCase();
+      final String txType =
+      (data['transactionType'] ?? '').toString().toLowerCase();
+      final String accId =
+      (data['accountId'] ?? data['partnerId'] ?? '').toString().trim();
+      final String partnerNameInDoc =
+      (data['partnerName'] ?? '').toString().trim();
+
+      String resolvedPartnerId = accId;
+      if (resolvedPartnerId.isEmpty && partnerNameInDoc.isNotEmpty) {
+        for (final p in _firebasePartners) {
+          if (p.name.trim() == partnerNameInDoc) {
+            resolvedPartnerId = p.id;
+            break;
+          }
+        }
+      }
+
+      // 1) الهدايا الشخصية من المخزون المحمّلة على جاري الشريك فقط
+      if (type == 'partner_personal_gift' ||
+          txType == 'partner_drawing_stock' ||
+          data['isPartnerPersonalCharge'] == true) {
+        final double giftCost = _roundMoney(_parseSafeDouble(data['amount']));
+        if (resolvedPartnerId.isNotEmpty && giftCost > 0) {
+          personalGiftsByPartner[resolvedPartnerId] = _roundMoney(
+            (personalGiftsByPartner[resolvedPartnerId] ?? 0.0) + giftCost,
+          );
+        }
+        continue;
+      }
+
+      // 2) مسحوبات الأرباح النقدية (جاري الشريك) — لا تدخل كمصروف تشغيلي
+      if (type == 'partner_profit_withdrawal' ||
+          txType == 'partner_profit_withdrawal') {
+        final double drawingAmt =
+        _roundMoney(_parseSafeDouble(data['amount'] ?? data['debit']));
+        if (resolvedPartnerId.isNotEmpty && drawingAmt > 0) {
+          cashDrawingsByPartner[resolvedPartnerId] = _roundMoney(
+            (cashDrawingsByPartner[resolvedPartnerId] ?? 0.0) + drawingAmt,
+          );
+        }
+        continue;
+      }
+
+      // 3) أرباح وخسائر المخزون والتشغيل من القيود المزدوجة
+      final Object? rawEntries = data['entries'];
+      if (rawEntries is List && rawEntries.isNotEmpty) {
+        for (final rawEntry in rawEntries) {
+          if (rawEntry is! Map) continue;
+          final String account = (rawEntry['account'] ?? '').toString();
+          final double debit = _roundMoney(_parseSafeDouble(rawEntry['debit']));
+          final double credit =
+          _roundMoney(_parseSafeDouble(rawEntry['credit']));
+
+          if (account.contains('إيرادات المبيعات') ||
+              account.contains('إيرادات فروق الاستبدال') ||
+              account.contains('إيراد مصادرة عربون') ||
+              account.contains('فائض جرد') ||
+              account.contains('خصم مكتسب')) {
+            stockRevenues = _roundMoney(stockRevenues + credit - debit);
+          } else if (account.contains('مردودات المبيعات') ||
+              account.contains('مردودات فروق الاستبدال')) {
+            stockReturns = _roundMoney(stockReturns + debit - credit);
+          } else if (account.contains('تكلفة البضاعة المباعة')) {
+            stockCogs = _roundMoney(stockCogs + debit - credit);
+          } else if (account.contains('مصروف توالف') ||
+              account.contains('عجز جرد')) {
+            auditSpoilage = _roundMoney(auditSpoilage + debit - credit);
+          } else if (account.contains('مصروف') ||
+              account.contains('مصاريف شحن') ||
+              account.contains('فرق وزن') ||
+              account.contains('عمولات دفع') ||
+              account.contains('خسائر شحن') ||
+              account.contains('خسائر مرتجعات')) {
+            operatingExpenses = _roundMoney(operatingExpenses + debit - credit);
+          }
+        }
+      } else if (type == 'expense' && data['isReversed'] != true) {
+        operatingExpenses =
+            _roundMoney(operatingExpenses + _parseSafeDouble(data['amount']));
+      }
+    }
+
+    // 4) صافي أرباح التوريد المسلّمة خلال نفس الفترة
+    double odRawProfit = 0.0;
+    for (final odOrder in _rawOnDemandOrders) {
+      final DateTime odDate = _parseSafeDate(
+        odOrder['deliveredAt'] ?? odOrder['updatedAt'] ?? odOrder['createdAt'],
+      );
+      if (!_isDateInSelectedPeriod(odDate)) continue;
+      odRawProfit = _roundMoney(
+        odRawProfit + _parseSafeDouble(odOrder['netProfit']),
+      );
+    }
+
+    final double netSales = _roundMoney(stockRevenues - stockReturns);
+    final double totalCostsAndExpenses =
+    _roundMoney(stockCogs + operatingExpenses + auditSpoilage);
+    final double stockNet = _roundMoney(netSales - totalCostsAndExpenses);
+    final double includedOd = _shareOnDemandProfits
+        ? _roundMoney(odRawProfit * (_onDemandProfitSharePercent / 100.0))
+        : 0.0;
+
+    setState(() {
+      _periodStockSales = netSales;
+      _periodStockExpenses = totalCostsAndExpenses;
+      _periodStockNetProfit = stockNet;
+      _periodOnDemandRawProfit = odRawProfit;
+      _periodIncludedOnDemandProfit = includedOd;
+      _fetchedNetOperatingProfit = _roundMoney(stockNet + includedOd);
+    });
+
+    final List<PartnerModel> processedPartners = _firebasePartners.map((p) {
       return PartnerModel(
         id: p.id,
         name: p.name,
@@ -384,10 +594,16 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
     _profitCubit.calculateProfitsForPeriod(
       startDate: _filterStartDate!,
       endDate: _filterEndDate!,
-      totalSales: _totalSalesAmount,
-      totalExpenses: _totalExpensesAmount,
+      totalSales: netSales,
+      totalExpenses: totalCostsAndExpenses,
       partners: processedPartners,
       capitalLedgers: _firebaseLedgers,
+      stockNetProfitOverride: stockNet,
+      onDemandRawProfit: odRawProfit,
+      shareOnDemandProfitsWithPartners: _shareOnDemandProfits,
+      onDemandPartnerProfitSharePercent: _onDemandProfitSharePercent,
+      partnerPersonalGifts: personalGiftsByPartner,
+      partnerCashDrawings: cashDrawingsByPartner,
     );
   }
 
@@ -395,16 +611,17 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
       String name,
       double capital,
       double mngRatio,
+      String treasuryKey,
       ) async {
     final bool isArabic = context.isArabicRead;
     setState(() => _isLoadingData = true);
     try {
-      final firestore = FirebaseFirestore.instance;
-      WriteBatch batch = firestore.batch();
+      final WriteBatch batch = _firestore.batch();
+      final Timestamp nowTs = Timestamp.now();
 
-      DocumentReference partnerRef =
-      firestore.collection(_shareholdersCollection).doc();
-      PartnerModel newPartner = PartnerModel(
+      final DocumentReference partnerRef =
+      _firestore.collection(_shareholdersCollection).doc();
+      final PartnerModel newPartner = PartnerModel(
         id: partnerRef.id,
         name: name,
         type: 'partner',
@@ -413,25 +630,44 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
         joinDate: DateTime.now(),
       );
 
-      Map<String, dynamic> partnerData = newPartner.toMap();
+      final PartnerJsonMap partnerData = newPartner.toMap();
       partnerData['capital'] = capital;
       partnerData['type'] = 'partner';
+      partnerData['currentAccountBalance'] = 0.0;
+      partnerData['personalDrawings'] = 0.0;
+      partnerData['personalGiftsTotal'] = 0.0;
       batch.set(partnerRef, partnerData);
 
       if (capital > 0) {
-        DocumentReference ledgerRef =
-        firestore.collection(_ledgerEntriesCollection).doc();
-        LedgerEntryModel newLedger = LedgerEntryModel(
-          id: ledgerRef.id,
-          accountId: partnerRef.id,
-          debit: 0.0,
-          credit: capital,
-          referenceId: 'initial_deposit',
-          description: 'إيداع رأس مال مبدئي للشريك $name',
-          timestamp: DateTime.now(),
-          transactionType: 'capital_deposit',
-        );
-        batch.set(ledgerRef, newLedger.toMap());
+        final DocumentReference ledgerRef =
+        _firestore.collection(_ledgerEntriesCollection).doc();
+        final String treasuryAccountLabel =
+        _treasuryLedgerAccountName(treasuryKey);
+
+        batch.set(ledgerRef, {
+          'id': ledgerRef.id,
+          'accountId': partnerRef.id,
+          'partnerId': partnerRef.id,
+          'partnerName': name,
+          'debit': 0.0,
+          'credit': capital,
+          'amount': capital,
+          'totalDebit': capital,
+          'totalCredit': capital,
+          'referenceId': 'initial_deposit',
+          'description': 'إيداع رأس مال مبدئي للشريك $name',
+          'note': 'إيداع رأس مال مبدئي للشريك $name',
+          'date': nowTs,
+          'timestamp': nowTs,
+          'type': 'capital_deposit',
+          'transactionType': 'capital_deposit',
+          'treasuryAccount': treasuryKey,
+          'performedBy': _auth.currentUser?.email ?? 'admin',
+          'entries': [
+            {'account': treasuryAccountLabel, 'debit': capital, 'credit': 0.0},
+            {'account': 'رأس مال الشريك: $name', 'debit': 0.0, 'credit': capital},
+          ],
+        });
       }
 
       await batch.commit();
@@ -453,94 +689,142 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
   Future<void> _depositOrUpdateCapital(
       PartnerModel partner,
       double amount,
+      String treasuryKey,
       ) async {
     final bool isArabic = context.isArabicRead;
     setState(() => _isLoadingData = true);
     try {
-      final firestore = FirebaseFirestore.instance;
-      WriteBatch batch = firestore.batch();
+      final WriteBatch batch = _firestore.batch();
+      final Timestamp nowTs = Timestamp.now();
+      final String treasuryAccountLabel =
+      _treasuryLedgerAccountName(treasuryKey);
 
-      DocumentReference partnerRef =
-      firestore.collection(_shareholdersCollection).doc(partner.id);
+      final DocumentReference partnerRef =
+      _firestore.collection(_shareholdersCollection).doc(partner.id);
       batch.set(
         partnerRef,
-        {'capital': FieldValue.increment(amount)},
+        {'capital': FieldValue.increment(amount), 'updatedAt': nowTs},
         SetOptions(merge: true),
       );
 
-      DocumentReference ledgerRef =
-      firestore.collection(_ledgerEntriesCollection).doc();
-      LedgerEntryModel newLedger = LedgerEntryModel(
-        id: ledgerRef.id,
-        accountId: partner.id,
-        debit: 0.0,
-        credit: amount,
-        referenceId: 'capital_topup',
-        description: 'إيداع رأس مال للشريك ${partner.name}',
-        timestamp: DateTime.now(),
-        transactionType: 'capital_deposit',
-      );
-      batch.set(ledgerRef, newLedger.toMap());
-
-      await batch.commit();
-      _showSuccessMessage(
-        isArabic ? 'تم الإيداع بنجاح' : 'Deposit recorded successfully',
-      );
-      await _fetchAllDataFromFirebase();
-    } catch (e) {
-      if (mounted) setState(() => _isLoadingData = false);
-    }
-  }
-
-  Future<void> _withdrawCash(
-      PartnerModel partner,
-      double amount,
-      String description,
-      ) async {
-    final bool isArabic = context.isArabicRead;
-    setState(() => _isLoadingData = true);
-    try {
-      final firestore = FirebaseFirestore.instance;
-      WriteBatch batch = firestore.batch();
-
-      DocumentReference ledgerRef =
-      firestore.collection(_ledgerEntriesCollection).doc();
-      LedgerEntryModel newLedger = LedgerEntryModel(
-        id: ledgerRef.id,
-        accountId: partner.id,
-        debit: amount,
-        credit: 0.0,
-        referenceId: 'withdrawal',
-        description: description.isEmpty
-            ? 'مسحوبات نقدية - ${partner.name}'
-            : description,
-        timestamp: DateTime.now(),
-        transactionType: 'capital_withdrawal',
-      );
-      batch.set(ledgerRef, newLedger.toMap());
-
-      DocumentReference expenseRef =
-      firestore.collection('expenses').doc(ledgerRef.id);
-      batch.set(expenseRef, {
+      final DocumentReference ledgerRef =
+      _firestore.collection(_ledgerEntriesCollection).doc();
+      batch.set(ledgerRef, {
         'id': ledgerRef.id,
-        'type': 'expense',
-        'transactionType': 'partner_withdrawal',
-        'amount': amount,
-        'date': FieldValue.serverTimestamp(),
-        'note': description.isEmpty
-            ? 'مسحوبات أرباح - ${partner.name}'
-            : description,
+        'accountId': partner.id,
+        'partnerId': partner.id,
         'partnerName': partner.name,
+        'debit': 0.0,
+        'credit': amount,
+        'amount': amount,
+        'totalDebit': amount,
+        'totalCredit': amount,
+        'referenceId': 'capital_topup',
+        'description': 'إيداع رأس مال للشريك ${partner.name}',
+        'note': 'إيداع رأس مال للشريك ${partner.name}',
+        'date': nowTs,
+        'timestamp': nowTs,
+        'type': 'capital_deposit',
+        'transactionType': 'capital_deposit',
+        'treasuryAccount': treasuryKey,
+        'performedBy': _auth.currentUser?.email ?? 'admin',
+        'entries': [
+          {'account': treasuryAccountLabel, 'debit': amount, 'credit': 0.0},
+          {
+            'account': 'رأس مال الشريك: ${partner.name}',
+            'debit': 0.0,
+            'credit': amount,
+          },
+        ],
       });
 
       await batch.commit();
       _showSuccessMessage(
         isArabic
-            ? 'تم سحب المبلغ من الخزينة بنجاح'
-            : 'Amount withdrawn from treasury successfully',
+            ? 'تم الإيداع وترحيله للخزينة بنجاح'
+            : 'Deposit recorded and posted to treasury',
       );
       await _fetchAllDataFromFirebase();
-    } catch (e) {
+    } catch (_) {
+      if (mounted) setState(() => _isLoadingData = false);
+    }
+  }
+
+  /// سحب أرباح (جاري) أو تخفيض رأس المال — قيد مزدوج متوازن بدون المساس بمصروفات الشركة
+  Future<void> _withdrawPartnerCash({
+    required PartnerModel partner,
+    required double amount,
+    required String description,
+    required String treasuryKey,
+    required bool isCapitalReduction,
+  }) async {
+    final bool isArabic = context.isArabicRead;
+    setState(() => _isLoadingData = true);
+    try {
+      final WriteBatch batch = _firestore.batch();
+      final Timestamp nowTs = Timestamp.now();
+      final String treasuryAccountLabel =
+      _treasuryLedgerAccountName(treasuryKey);
+      final String txType = isCapitalReduction
+          ? 'capital_withdrawal'
+          : 'partner_profit_withdrawal';
+      final String finalDesc = description.isNotEmpty
+          ? description
+          : (isCapitalReduction
+          ? 'تخفيض/سحب من رأس المال - ${partner.name}'
+          : 'صرف أرباح / مسحوبات جاري - ${partner.name}');
+
+      if (isCapitalReduction) {
+        final DocumentReference partnerRef =
+        _firestore.collection(_shareholdersCollection).doc(partner.id);
+        batch.set(
+          partnerRef,
+          {'capital': FieldValue.increment(-amount), 'updatedAt': nowTs},
+          SetOptions(merge: true),
+        );
+      }
+
+      final DocumentReference ledgerRef =
+      _firestore.collection(_ledgerEntriesCollection).doc();
+      batch.set(ledgerRef, {
+        'id': ledgerRef.id,
+        'accountId': partner.id,
+        'partnerId': partner.id,
+        'partnerName': partner.name,
+        'debit': amount,
+        'credit': 0.0,
+        'amount': amount,
+        'totalDebit': amount,
+        'totalCredit': amount,
+        'referenceId': txType,
+        'description': finalDesc,
+        'note': finalDesc,
+        'date': nowTs,
+        'timestamp': nowTs,
+        'type': txType,
+        'transactionType': txType,
+        'treasuryAccount': treasuryKey,
+        'performedBy': _auth.currentUser?.email ?? 'admin',
+        'entries': [
+          {
+            'account': isCapitalReduction
+                ? 'رأس مال الشريك: ${partner.name}'
+                : 'توزيع أرباح / جاري الشريك: ${partner.name}',
+            'debit': amount,
+            'credit': 0.0,
+          },
+          {'account': treasuryAccountLabel, 'debit': 0.0, 'credit': amount},
+        ],
+      });
+
+      await batch.commit();
+      _showSuccessMessage(
+        isArabic
+            ? 'تم تنفيذ السحب وخصمه من الخزينة المختارة بنجاح'
+            : 'Withdrawal posted from selected treasury successfully',
+      );
+      await _fetchAllDataFromFirebase();
+    } catch (_) {
       if (mounted) setState(() => _isLoadingData = false);
     }
   }
@@ -549,39 +833,59 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
     final bool isArabic = context.isArabicRead;
     setState(() => _isLoadingData = true);
     try {
-      final firestore = FirebaseFirestore.instance;
-      WriteBatch batch = firestore.batch();
+      final WriteBatch batch = _firestore.batch();
+      final Timestamp nowTs = Timestamp.now();
 
-      DocumentReference partnerRef =
-      firestore.collection(_shareholdersCollection).doc(partner.id);
+      final DocumentReference partnerRef =
+      _firestore.collection(_shareholdersCollection).doc(partner.id);
       batch.set(
         partnerRef,
-        {'capital': FieldValue.increment(amount)},
+        {'capital': FieldValue.increment(amount), 'updatedAt': nowTs},
         SetOptions(merge: true),
       );
 
-      DocumentReference ledgerRef =
-      firestore.collection(_ledgerEntriesCollection).doc();
-      LedgerEntryModel newLedger = LedgerEntryModel(
-        id: ledgerRef.id,
-        accountId: partner.id,
-        debit: 0.0,
-        credit: amount,
-        referenceId: 'profit_capitalization',
-        description: 'رسملة أرباح (إضافة لرأس المال) - ${partner.name}',
-        timestamp: DateTime.now(),
-        transactionType: 'profit_capitalization',
-      );
-      batch.set(ledgerRef, newLedger.toMap());
+      final DocumentReference ledgerRef =
+      _firestore.collection(_ledgerEntriesCollection).doc();
+      batch.set(ledgerRef, {
+        'id': ledgerRef.id,
+        'accountId': partner.id,
+        'partnerId': partner.id,
+        'partnerName': partner.name,
+        'debit': 0.0,
+        'credit': amount,
+        'amount': amount,
+        'totalDebit': amount,
+        'totalCredit': amount,
+        'referenceId': 'profit_capitalization',
+        'description': 'رسملة أرباح (إضافة لرأس المال) - ${partner.name}',
+        'note': 'رسملة أرباح (إضافة لرأس المال) - ${partner.name}',
+        'date': nowTs,
+        'timestamp': nowTs,
+        'type': 'profit_capitalization',
+        'transactionType': 'profit_capitalization',
+        'performedBy': _auth.currentUser?.email ?? 'admin',
+        'entries': [
+          {
+            'account': 'أرباح محتجزة قابلة للتوزيع: ${partner.name}',
+            'debit': amount,
+            'credit': 0.0,
+          },
+          {
+            'account': 'رأس مال الشريك: ${partner.name}',
+            'debit': 0.0,
+            'credit': amount,
+          },
+        ],
+      });
 
       await batch.commit();
       _showSuccessMessage(
         isArabic
-            ? 'تم إضافة الأرباح إلى رأس مال الشريك بنجاح'
-            : 'Profits added to partner capital successfully',
+            ? 'تم رسملة الأرباح وإضافتها لرأس مال الشريك بنجاح'
+            : 'Profits capitalized into partner capital successfully',
       );
       await _fetchAllDataFromFirebase();
-    } catch (e) {
+    } catch (_) {
       if (mounted) setState(() => _isLoadingData = false);
     }
   }
@@ -590,24 +894,23 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
     final bool isArabic = context.isArabicRead;
     setState(() => _isLoadingData = true);
     try {
-      final firestore = FirebaseFirestore.instance;
-      WriteBatch batch = firestore.batch();
-      batch.delete(firestore.collection(_shareholdersCollection).doc(partnerId));
+      final WriteBatch batch = _firestore.batch();
+      batch.delete(
+        _firestore.collection(_shareholdersCollection).doc(partnerId),
+      );
 
-      var snap = await firestore
+      final QuerySnapshot snap = await _firestore
           .collection(_ledgerEntriesCollection)
           .where('accountId', isEqualTo: partnerId)
           .get();
-      for (var doc in snap.docs) {
+      for (final doc in snap.docs) {
         batch.delete(doc.reference);
       }
 
       await batch.commit();
-      _showSuccessMessage(
-        isArabic ? 'تم إزالة الشريك' : 'Partner removed',
-      );
+      _showSuccessMessage(isArabic ? 'تم إزالة الشريك' : 'Partner removed');
       await _fetchAllDataFromFirebase();
-    } catch (e) {
+    } catch (_) {
       if (mounted) setState(() => _isLoadingData = false);
     }
   }
@@ -619,7 +922,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
     final bool isArabic = context.isArabicRead;
     setState(() => _isLoadingData = true);
     try {
-      await FirebaseFirestore.instance
+      await _firestore
           .collection(_shareholdersCollection)
           .doc(partnerId)
           .update({'managementRatio': newRatio});
@@ -629,7 +932,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
             : 'Management share updated successfully',
       );
       await _fetchAllDataFromFirebase();
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() => _isLoadingData = false);
         _showSuccessMessage(
@@ -644,8 +947,8 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
 
   Future<void> _pickPartnerImage(String partnerId) async {
     final bool isArabic = context.isArabicRead;
-    final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(
+    final ImagePicker picker = ImagePicker();
+    final XFile? pickedFile = await picker.pickImage(
       source: ImageSource.gallery,
       imageQuality: 70,
     );
@@ -653,16 +956,16 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
     if (pickedFile != null) {
       setState(() => _isLoadingData = true);
       try {
-        String fileName =
+        final String fileName =
             'partners_images/${partnerId}_${DateTime.now().millisecondsSinceEpoch}.jpg';
-        Reference storageRef = FirebaseStorage.instance.ref().child(fileName);
+        final Reference storageRef =
+        FirebaseStorage.instance.ref().child(fileName);
 
-        UploadTask uploadTask = storageRef.putFile(File(pickedFile.path));
-        TaskSnapshot snapshot = await uploadTask;
+        final UploadTask uploadTask = storageRef.putFile(File(pickedFile.path));
+        final TaskSnapshot snapshot = await uploadTask;
+        final String downloadUrl = await snapshot.ref.getDownloadURL();
 
-        String downloadUrl = await snapshot.ref.getDownloadURL();
-
-        await FirebaseFirestore.instance
+        await _firestore
             .collection(_shareholdersCollection)
             .doc(partnerId)
             .update({'imageUrl': downloadUrl});
@@ -673,7 +976,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
               : 'Partner photo uploaded and saved successfully!',
         );
         await _fetchAllDataFromFirebase();
-      } catch (e) {
+      } catch (_) {
         if (mounted) {
           setState(() => _isLoadingData = false);
           _showSuccessMessage(
@@ -719,121 +1022,302 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
     );
   }
 
-  void _showWithdrawalSheet(BuildContext context, PartnerModel partner) {
+  Widget _buildTreasuryChipsRow({
+    required String selectedKey,
+    required ValueChanged<String> onSelected,
+    required bool isArabic,
+  }) {
+    Widget chip(String key, String ar, String en, IconData icon) {
+      final bool active = selectedKey == key;
+      return Expanded(
+        child: InkWell(
+          onTap: () => onSelected(key),
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+            decoration: BoxDecoration(
+              color: active ? const Color(0xFF0D1B2A) : const Color(0xFFF5F7FA),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: active ? Colors.orange.shade600 : Colors.grey.shade300,
+              ),
+            ),
+            child: Column(
+              children: [
+                Icon(
+                  icon,
+                  size: 16,
+                  color: active ? Colors.orange.shade400 : const Color(0xFF0D1B2A),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  isArabic ? ar : en,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.bold,
+                    color: active ? Colors.white : const Color(0xFF0D1B2A),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        chip('cash_drawer', 'كاش الدرج', 'Cash', Icons.payments_outlined),
+        const SizedBox(width: 6),
+        chip(
+          'bank_instapay',
+          'بنك / إنستا',
+          'Bank/Insta',
+          Icons.account_balance_rounded,
+        ),
+        const SizedBox(width: 6),
+        chip(
+          'e_wallet',
+          'محفظة',
+          'Wallet',
+          Icons.account_balance_wallet_outlined,
+        ),
+      ],
+    );
+  }
+
+  void _showWithdrawalSheet(
+      BuildContext context,
+      PartnerModel partner,
+      double netPayableProfit,
+      ) {
     final bool isArabic = context.isArabicRead;
-    final TextEditingController amountController = TextEditingController();
+    final TextEditingController amountController = TextEditingController(
+      text: netPayableProfit > 0 ? netPayableProfit.toStringAsFixed(0) : '',
+    );
     final TextEditingController noteController = TextEditingController();
-    showModalBottomSheet(
+    String selectedTreasury = 'cash_drawer';
+    bool isCapitalReduction = false;
+
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Directionality(
-        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
-        child: Container(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(ctx).viewInsets.bottom,
-            left: 20,
-            right: 20,
-            top: 20,
-          ),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                isArabic
-                    ? 'سحب أرباح / نقدي: ${partner.name}'
-                    : 'Cash / Profit Withdrawal: ${partner.name}',
-                style: const TextStyle(
-                  fontFamily: 'Cairo',
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                  color: Colors.red,
-                ),
-              ),
-              const Divider(),
-              const SizedBox(height: 12),
-              TextField(
-                controller: amountController,
-                keyboardType:
-                const TextInputType.numberWithOptions(decimal: true),
-                style: const TextStyle(fontFamily: 'Cairo'),
-                decoration: InputDecoration(
-                  labelText:
-                  isArabic ? 'مبلغ السحب (ج.م)' : 'Withdrawal Amount (EGP)',
-                  labelStyle: const TextStyle(fontFamily: 'Cairo'),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
+      builder: (ctx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) => Directionality(
+          textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+          child: Container(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+              left: 20,
+              right: 20,
+              top: 20,
+            ),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    isArabic
+                        ? 'صرف أرباح / سحب: ${partner.name}'
+                        : 'Profit Payout / Withdrawal: ${partner.name}',
+                    style: const TextStyle(
+                      fontFamily: 'Cairo',
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                      color: Colors.red,
+                    ),
                   ),
-                  prefixIcon: const Icon(Icons.money_off, color: Colors.red),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: noteController,
-                style: const TextStyle(fontFamily: 'Cairo'),
-                decoration: InputDecoration(
-                  labelText:
-                  isArabic ? 'البيان (اختياري)' : 'Note (Optional)',
-                  hintText: isArabic
-                      ? 'مثال: سحب جزء من أرباح شهر أكتوبر'
-                      : 'e.g., Partial October profit withdrawal',
-                  labelStyle: const TextStyle(fontFamily: 'Cairo'),
-                  hintStyle: const TextStyle(fontFamily: 'Cairo'),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
+                  const Divider(),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          onTap: () =>
+                              setSheetState(() => isCapitalReduction = false),
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: !isCapitalReduction
+                                  ? Colors.red.shade50
+                                  : Colors.grey.shade100,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: !isCapitalReduction
+                                    ? Colors.red.shade400
+                                    : Colors.grey.shade300,
+                              ),
+                            ),
+                            child: Text(
+                              isArabic ? 'صرف أرباح / جاري' : 'Profit Payout',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: !isCapitalReduction
+                                    ? Colors.red.shade800
+                                    : Colors.black54,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: InkWell(
+                          onTap: () =>
+                              setSheetState(() => isCapitalReduction = true),
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: isCapitalReduction
+                                  ? Colors.red.shade50
+                                  : Colors.grey.shade100,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: isCapitalReduction
+                                    ? Colors.red.shade400
+                                    : Colors.grey.shade300,
+                              ),
+                            ),
+                            child: Text(
+                              isArabic
+                                  ? 'تخفيض رأس المال'
+                                  : 'Capital Reduction',
+                              style: TextStyle(
+                                fontFamily: 'Cairo',
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: isCapitalReduction
+                                    ? Colors.red.shade800
+                                    : Colors.black54,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.red.shade700,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
+                  const SizedBox(height: 12),
+                  Text(
+                    isArabic ? 'الصرف من خزينة:' : 'Pay From Treasury:',
+                    style: const TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
-                ),
-                onPressed: () {
-                  double amount = double.tryParse(amountController.text) ?? 0.0;
-                  if (amount > 0) {
-                    Navigator.pop(ctx);
-                    _withdrawCash(partner, amount, noteController.text.trim());
-                  }
-                },
-                child: Text(
-                  isArabic
-                      ? 'تأكيد السحب من الخزينة'
-                      : 'Confirm Treasury Withdrawal',
-                  style: const TextStyle(
-                    fontFamily: 'Cairo',
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
+                  const SizedBox(height: 6),
+                  _buildTreasuryChipsRow(
+                    selectedKey: selectedTreasury,
+                    onSelected: (k) =>
+                        setSheetState(() => selectedTreasury = k),
+                    isArabic: isArabic,
                   ),
-                ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: amountController,
+                    keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: [_decimalFormatter],
+                    style: const TextStyle(fontFamily: 'Cairo'),
+                    decoration: InputDecoration(
+                      labelText: isArabic
+                          ? 'مبلغ الصرف / السحب (ج.م)'
+                          : 'Withdrawal Amount (EGP)',
+                      labelStyle: const TextStyle(fontFamily: 'Cairo'),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      prefixIcon:
+                      const Icon(Icons.money_off, color: Colors.red),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: noteController,
+                    style: const TextStyle(fontFamily: 'Cairo'),
+                    decoration: InputDecoration(
+                      labelText:
+                      isArabic ? 'البيان (اختياري)' : 'Note (Optional)',
+                      hintText: isArabic
+                          ? 'مثال: تسوية وصرف أرباح الشهر'
+                          : 'e.g., Monthly profit settlement',
+                      labelStyle: const TextStyle(fontFamily: 'Cairo'),
+                      hintStyle: const TextStyle(fontFamily: 'Cairo'),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.red.shade700,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: () {
+                      final double amount =
+                          double.tryParse(amountController.text) ?? 0.0;
+                      if (amount > 0) {
+                        Navigator.pop(ctx);
+                        _withdrawPartnerCash(
+                          partner: partner,
+                          amount: amount,
+                          description: noteController.text.trim(),
+                          treasuryKey: selectedTreasury,
+                          isCapitalReduction: isCapitalReduction,
+                        );
+                      }
+                    },
+                    child: Text(
+                      isArabic
+                          ? 'تأكيد الصرف من الخزينة'
+                          : 'Confirm Treasury Payout',
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 20),
-            ],
+            ),
           ),
         ),
       ),
+    ).whenComplete(
+          () => _disposeControllersSafely([amountController, noteController]),
     );
   }
 
   void _showCapitalizeProfitSheet(
       BuildContext context,
       PartnerModel partner,
-      double availableProfit,
+      double availableNetProfit,
       ) {
     final bool isArabic = context.isArabicRead;
     final TextEditingController amountController = TextEditingController(
-      text: availableProfit > 0 ? availableProfit.toStringAsFixed(0) : '',
+      text: availableNetProfit > 0 ? availableNetProfit.toStringAsFixed(0) : '',
     );
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -841,7 +1325,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
         textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Container(
           padding: EdgeInsets.only(
-            bottom: MediaQuery.of(ctx).viewInsets.bottom,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
             left: 20,
             right: 20,
             top: 20,
@@ -856,8 +1340,8 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
             children: [
               Text(
                 isArabic
-                    ? 'رسملة الأرباح: ${partner.name}'
-                    : 'Capitalize Profits: ${partner.name}',
+                    ? 'رسملة صافي الأرباح: ${partner.name}'
+                    : 'Capitalize Net Profits: ${partner.name}',
                 style: const TextStyle(
                   fontFamily: 'Cairo',
                   fontWeight: FontWeight.bold,
@@ -867,8 +1351,8 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
               ),
               Text(
                 isArabic
-                    ? 'ستقوم هذه العملية بنقل الأرباح إلى رأس المال دون التأثير على سيولة الخزينة.'
-                    : 'This transfers profits into capital without affecting treasury liquidity.',
+                    ? 'تنقل صافي الأرباح المستحقة (بعد خصم جاري الشريك) إلى رأس المال بدون التأثير على السيولة.'
+                    : 'Transfers net payable profit (after current account deductions) to capital.',
                 style: const TextStyle(
                   fontFamily: 'Cairo',
                   fontSize: 12,
@@ -881,6 +1365,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                 controller: amountController,
                 keyboardType:
                 const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: [_decimalFormatter],
                 style: const TextStyle(fontFamily: 'Cairo'),
                 decoration: InputDecoration(
                   labelText: isArabic
@@ -903,7 +1388,8 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                   ),
                 ),
                 onPressed: () {
-                  double amount = double.tryParse(amountController.text) ?? 0.0;
+                  final double amount =
+                      double.tryParse(amountController.text) ?? 0.0;
                   if (amount > 0) {
                     Navigator.pop(ctx);
                     _capitalizeProfit(partner, amount);
@@ -918,103 +1404,128 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                   ),
                 ),
               ),
-              const SizedBox(height: 20),
             ],
           ),
         ),
       ),
-    );
+    ).whenComplete(() => _disposeControllersSafely([amountController]));
   }
 
   void _showDepositCapitalDialog(BuildContext context, PartnerModel partner) {
     final bool isArabic = context.isArabicRead;
     final TextEditingController amountController = TextEditingController();
-    showModalBottomSheet(
+    String selectedTreasury = 'cash_drawer';
+
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Directionality(
-        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
-        child: Container(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(ctx).viewInsets.bottom,
-            left: 20,
-            right: 20,
-            top: 20,
-          ),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                isArabic
-                    ? 'إيداع رأس مال جديد: ${partner.name}'
-                    : 'Deposit New Capital: ${partner.name}',
-                style: const TextStyle(
-                  fontFamily: 'Cairo',
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                  color: Color(0xFF0D1B2A),
-                ),
-              ),
-              const Divider(),
-              const SizedBox(height: 12),
-              TextField(
-                controller: amountController,
-                keyboardType:
-                const TextInputType.numberWithOptions(decimal: true),
-                style: const TextStyle(fontFamily: 'Cairo'),
-                decoration: InputDecoration(
-                  labelText:
-                  isArabic ? 'مبلغ الإيداع (ج.م)' : 'Deposit Amount (EGP)',
-                  labelStyle: const TextStyle(fontFamily: 'Cairo'),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0D1B2A),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                onPressed: () {
-                  double amount = double.tryParse(amountController.text) ?? 0.0;
-                  if (amount > 0) {
-                    Navigator.pop(ctx);
-                    _depositOrUpdateCapital(partner, amount);
-                  }
-                },
-                child: Text(
-                  isArabic ? 'تأكيد الإيداع كاش' : 'Confirm Cash Deposit',
+      builder: (ctx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) => Directionality(
+          textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+          child: Container(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+              left: 20,
+              right: 20,
+              top: 20,
+            ),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  isArabic
+                      ? 'إيداع رأس مال جديد: ${partner.name}'
+                      : 'Deposit New Capital: ${partner.name}',
                   style: const TextStyle(
                     fontFamily: 'Cairo',
                     fontWeight: FontWeight.bold,
-                    color: Colors.white,
+                    fontSize: 16,
+                    color: Color(0xFF0D1B2A),
                   ),
                 ),
-              ),
-              const SizedBox(height: 20),
-            ],
+                const Divider(),
+                const SizedBox(height: 8),
+                Text(
+                  isArabic ? 'الإيداع في خزينة:' : 'Deposit Into Treasury:',
+                  style: const TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                _buildTreasuryChipsRow(
+                  selectedKey: selectedTreasury,
+                  onSelected: (k) => setSheetState(() => selectedTreasury = k),
+                  isArabic: isArabic,
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: amountController,
+                  keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: [_decimalFormatter],
+                  style: const TextStyle(fontFamily: 'Cairo'),
+                  decoration: InputDecoration(
+                    labelText:
+                    isArabic ? 'مبلغ الإيداع (ج.م)' : 'Deposit Amount (EGP)',
+                    labelStyle: const TextStyle(fontFamily: 'Cairo'),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0D1B2A),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  onPressed: () {
+                    final double amount =
+                        double.tryParse(amountController.text) ?? 0.0;
+                    if (amount > 0) {
+                      Navigator.pop(ctx);
+                      _depositOrUpdateCapital(
+                        partner,
+                        amount,
+                        selectedTreasury,
+                      );
+                    }
+                  },
+                  child: Text(
+                    isArabic
+                        ? 'تأكيد الإيداع وترحيله للخزينة'
+                        : 'Confirm Deposit',
+                    style: const TextStyle(
+                      fontFamily: 'Cairo',
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
-    );
+    ).whenComplete(() => _disposeControllersSafely([amountController]));
   }
 
   void _showEditManagementPoolSheet(BuildContext context) {
     final bool isArabic = context.isArabicRead;
     final TextEditingController poolController =
     TextEditingController(text: _currentManagementPool.toString());
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -1022,7 +1533,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
         textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Container(
           padding: EdgeInsets.only(
-            bottom: MediaQuery.of(ctx).viewInsets.bottom,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
             left: 20,
             right: 20,
             top: 20,
@@ -1074,10 +1585,10 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                 controller: poolController,
                 keyboardType:
                 const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: [_decimalFormatter],
                 style: const TextStyle(fontFamily: 'Cairo'),
                 decoration: InputDecoration(
-                  labelText:
-                  isArabic ? 'النسبة المئوية (%)' : 'Percentage (%)',
+                  labelText: isArabic ? 'النسبة المئوية (%)' : 'Percentage (%)',
                   labelStyle: const TextStyle(fontFamily: 'Cairo'),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(10),
@@ -1114,15 +1625,13 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                   ),
                 ),
               ),
-              const SizedBox(height: 20),
             ],
           ),
         ),
       ),
-    );
+    ).whenComplete(() => _disposeControllersSafely([poolController]));
   }
 
-  // 🌟 دالة التحقق وتعديل نسبة الشريك الحالي
   void _showEditManagementShareSheet(
       BuildContext context,
       PartnerModel partner,
@@ -1131,7 +1640,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
     final TextEditingController ratioController = TextEditingController(
       text: partner.managementRatio.toStringAsFixed(0),
     );
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -1139,7 +1648,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
         textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         child: Container(
           padding: EdgeInsets.only(
-            bottom: MediaQuery.of(ctx).viewInsets.bottom,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
             left: 20,
             right: 20,
             top: 20,
@@ -1180,10 +1689,10 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                 controller: ratioController,
                 keyboardType:
                 const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: [_decimalFormatter],
                 style: const TextStyle(fontFamily: 'Cairo'),
                 decoration: InputDecoration(
-                  labelText:
-                  isArabic ? 'النسبة المئوية (%)' : 'Percentage (%)',
+                  labelText: isArabic ? 'النسبة المئوية (%)' : 'Percentage (%)',
                   hintText: isArabic
                       ? 'أدخل 0 إذا لم يكن يشارك في الإدارة'
                       : 'Enter 0 if not participating in management',
@@ -1204,11 +1713,12 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                   ),
                 ),
                 onPressed: () {
-                  double newRatio = double.tryParse(ratioController.text) ?? 0.0;
+                  final double newRatio =
+                      double.tryParse(ratioController.text) ?? 0.0;
 
-                  double otherPartnersRatios = _firebasePartners
+                  final double otherPartnersRatios = _firebasePartners
                       .where((p) => p.id != partner.id)
-                      .fold(0.0, (sum, p) => sum + p.managementRatio);
+                      .fold<double>(0.0, (sum, p) => sum + p.managementRatio);
 
                   if (otherPartnersRatios + newRatio > _currentManagementPool) {
                     _showSuccessMessage(
@@ -1232,15 +1742,13 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                   ),
                 ),
               ),
-              const SizedBox(height: 20),
             ],
           ),
         ),
       ),
-    );
+    ).whenComplete(() => _disposeControllersSafely([ratioController]));
   }
 
-  // 🌟 دالة التحقق عند إضافة شريك جديد
   void _showAddPartnerDialog(BuildContext context) {
     final bool isArabic = context.isArabicRead;
     final TextEditingController nameController = TextEditingController();
@@ -1248,8 +1756,9 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
     final TextEditingController managementShareController =
     TextEditingController(text: '0');
     bool isManagementActive = true;
+    String selectedTreasury = 'cash_drawer';
 
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -1258,7 +1767,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
           textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
           child: Container(
             padding: EdgeInsets.only(
-              bottom: MediaQuery.of(ctx).viewInsets.bottom,
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
               left: 20,
               right: 20,
               top: 20,
@@ -1307,11 +1816,12 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
                   TextField(
                     controller: capitalController,
                     keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: [_decimalFormatter],
                     style: const TextStyle(fontFamily: 'Cairo'),
                     decoration: InputDecoration(
                       labelText: isArabic
@@ -1323,8 +1833,25 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
+                  Text(
+                    isArabic ? 'خزينة إيداع رأس المال:' : 'Deposit Treasury:',
+                    style: const TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  _buildTreasuryChipsRow(
+                    selectedKey: selectedTreasury,
+                    onSelected: (k) =>
+                        setSheetState(() => selectedTreasury = k),
+                    isArabic: isArabic,
+                  ),
+                  const SizedBox(height: 12),
                   SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
                     title: Text(
                       isArabic
                           ? 'يشارك في الإدارة والتشغيل؟'
@@ -1341,11 +1868,12 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                         setSheetState(() => isManagementActive = val),
                   ),
                   if (isManagementActive) ...[
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     TextField(
                       controller: managementShareController,
                       keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
+                      inputFormatters: [_decimalFormatter],
                       style: const TextStyle(fontFamily: 'Cairo'),
                       decoration: InputDecoration(
                         labelText: isArabic
@@ -1362,7 +1890,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                       ),
                     ),
                   ],
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 20),
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF0D1B2A),
@@ -1372,16 +1900,19 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                       ),
                     ),
                     onPressed: () {
-                      if (nameController.text.isNotEmpty &&
-                          capitalController.text.isNotEmpty) {
-                        double cap =
+                      if (nameController.text.trim().isNotEmpty &&
+                          capitalController.text.trim().isNotEmpty) {
+                        final double cap =
                             double.tryParse(capitalController.text) ?? 0.0;
-                        double mngRatio = isManagementActive
-                            ? (double.tryParse(managementShareController.text) ??
+                        final double mngRatio = isManagementActive
+                            ? (double.tryParse(
+                          managementShareController.text,
+                        ) ??
                             0.0)
                             : 0.0;
 
-                        double currentTotalRatios = _firebasePartners.fold(
+                        final double currentTotalRatios =
+                        _firebasePartners.fold<double>(
                           0.0,
                               (sum, p) => sum + p.managementRatio,
                         );
@@ -1401,6 +1932,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                           nameController.text.trim(),
                           cap,
                           mngRatio,
+                          selectedTreasury,
                         );
                       } else {
                         _showSuccessMessage(
@@ -1421,13 +1953,18 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 20),
                 ],
               ),
             ),
           ),
         ),
       ),
+    ).whenComplete(
+          () => _disposeControllersSafely([
+        nameController,
+        capitalController,
+        managementShareController,
+      ]),
     );
   }
 
@@ -1438,9 +1975,9 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
     final bool isArabic = context.isArabic;
     final String currency = isArabic ? 'ج.م' : 'EGP';
 
-    bool isNegativeProfit = _fetchedNetOperatingProfit < 0;
+    final bool isNegativeProfit = _fetchedNetOperatingProfit < 0;
 
-    return BlocProvider.value(
+    return BlocProvider<PartnersProfitCubit>.value(
       value: _profitCubit,
       child: Directionality(
         textDirection: context.appDirection,
@@ -1557,7 +2094,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                     ),
                   ],
 
-                  // كارت الملخص المالي
+                  // كارت الملخص المالي (مخزون FIFO + توريد حسب الإعدادات)
                   Container(
                     padding: const EdgeInsets.all(20),
                     decoration: BoxDecoration(
@@ -1582,8 +2119,8 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                             Flexible(
                               child: Text(
                                 context.tr(
-                                  'صافي الربح التشغيلي الفعلي',
-                                  'Actual Net Operating Profit',
+                                  'صافي الربح القابل للتوزيع (للفترة)',
+                                  'Distributable Net Profit (Period)',
                                 ),
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
@@ -1604,12 +2141,12 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 10),
                         Text(
                           '${context.fmtNum(_fetchedNetOperatingProfit.toStringAsFixed(2))} $currency',
                           style: TextStyle(
                             fontFamily: 'Cairo',
-                            fontSize: 32,
+                            fontSize: 30,
                             fontWeight: FontWeight.bold,
                             color: isNegativeProfit
                                 ? Colors.redAccent
@@ -1617,9 +2154,115 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                           ),
                           textAlign: TextAlign.center,
                         ),
+                        const SizedBox(height: 8),
+
+                        // تفصيل مصدر الأرباح: المخزون vs التوريد
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Column(
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    context.tr(
+                                      'صافي ربح المخزون (FIFO):',
+                                      'Stock Net Profit (FIFO):',
+                                    ),
+                                    style: const TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 11.5,
+                                      color: Colors.white70,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${context.fmtNum(_periodStockNetProfit.toStringAsFixed(2))} $currency',
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: _periodStockNetProfit >= 0
+                                          ? Colors.greenAccent
+                                          : Colors.redAccent,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                mainAxisAlignment:
+                                MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      _shareOnDemandProfits
+                                          ? (isArabic
+                                          ? 'أرباح التوريد المدرجة (${context.fmtNum(_onDemandProfitSharePercent.toStringAsFixed(0))}% من ${context.fmtNum(_periodOnDemandRawProfit.toStringAsFixed(0))}):'
+                                          : 'Included On-Demand (${_onDemandProfitSharePercent.toStringAsFixed(0)}%):')
+                                          : context.tr(
+                                        'أرباح التوريد (مستثناة بالإعدادات):',
+                                        'On-Demand Profit (Excluded):',
+                                      ),
+                                      style: const TextStyle(
+                                        fontFamily: 'Cairo',
+                                        fontSize: 11.5,
+                                        color: Colors.white70,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${context.fmtNum(_periodIncludedOnDemandProfit.toStringAsFixed(2))} $currency',
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: _shareOnDemandProfits
+                                          ? Colors.cyanAccent
+                                          : Colors.white54,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                mainAxisAlignment:
+                                MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    context.tr(
+                                      'صافي مبيعات / تكاليف المخزون:',
+                                      'Stock Sales / Costs:',
+                                    ),
+                                    style: const TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 10.5,
+                                      color: Colors.white54,
+                                    ),
+                                  ),
+                                  Text(
+                                    '${context.fmtNum(_periodStockSales.toStringAsFixed(0))} / ${context.fmtNum(_periodStockExpenses.toStringAsFixed(0))}',
+                                    style: const TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 10.5,
+                                      color: Colors.white60,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
                         const Divider(
                           color: Colors.white24,
-                          height: 24,
+                          height: 22,
                         ),
                         Row(
                           mainAxisAlignment:
@@ -1673,7 +2316,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 20),
 
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
@@ -1703,17 +2346,17 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 22),
 
                   Center(
                     child: Text(
                       context.tr(
-                        'هيكل الشركاء وحقوق الملكية',
-                        'Partners Structure & Equity',
+                        'هيكل الشركاء وحقوق الملكية والجاري',
+                        'Partners Equity & Current Accounts',
                       ),
                       style: const TextStyle(
                         fontFamily: 'Cairo',
-                        fontSize: 17,
+                        fontSize: 16.5,
                         fontWeight: FontWeight.bold,
                         color: primaryNavy,
                       ),
@@ -1726,8 +2369,8 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                       if (state is PartnersProfitLoaded) {
                         setState(() {
                           _calculatedResultsMap = {
-                            for (var r in state.calculatedResults)
-                              r.partner.id: r
+                            for (final r in state.calculatedResults)
+                              r.partner.id: r,
                           };
                         });
                       }
@@ -1735,8 +2378,8 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                     builder: (context, state) {
                       if (state is PartnersProfitLoaded) {
                         _calculatedResultsMap = {
-                          for (var r in state.calculatedResults)
-                            r.partner.id: r
+                          for (final r in state.calculatedResults)
+                            r.partner.id: r,
                         };
                       }
 
@@ -1781,9 +2424,10 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                         physics: const NeverScrollableScrollPhysics(),
                         itemCount: _firebasePartners.length,
                         itemBuilder: (context, index) {
-                          final partner = _firebasePartners[index];
+                          final PartnerModel partner =
+                          _firebasePartners[index];
 
-                          double ledgerCapital = _firebaseLedgers
+                          final double ledgerCapital = _firebaseLedgers
                               .where(
                                 (l) =>
                             l.accountId == partner.id &&
@@ -1794,33 +2438,41 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                                     l.transactionType ==
                                         'capital_withdrawal'),
                           )
-                              .fold(
+                              .fold<double>(
                             0.0,
                                 (sum, l) => sum + (l.credit - l.debit),
                           );
 
-                          double capital = ledgerCapital > 0
+                          final double capital = ledgerCapital > 0
                               ? ledgerCapital
                               : (_partnerDirectCapital[partner.id] ??
                               0.0);
-                          double ownershipPercentage =
+                          final double ownershipPercentage =
                           _totalStoreCapital > 0
                               ? (capital / _totalStoreCapital) * 100
                               : 0.0;
 
-                          final result =
+                          final PartnerCalculationResult? result =
                           _calculatedResultsMap[partner.id];
-                          double managementProfit =
+                          final double managementProfit =
                               result?.managementProfit ?? 0.0;
-                          double capitalProfit =
+                          final double capitalProfit =
                               result?.capitalProfit ?? 0.0;
-                          double totalProfit = result?.totalProfit ?? 0.0;
+                          final double grossPartnerProfit =
+                              result?.totalProfit ?? 0.0;
+                          final double personalGifts =
+                              result?.personalGiftsDeduction ?? 0.0;
+                          final double cashDrawings =
+                              result?.cashDrawingsDeduction ?? 0.0;
+                          final double netPayable =
+                              result?.netPayableProfit ??
+                                  grossPartnerProfit;
 
-                          bool hasManagement =
+                          final bool hasManagement =
                               partner.managementRatio > 0;
-                          double displayMgmtShare =
+                          final double displayMgmtShare =
                               partner.managementRatio;
-                          String? imagePath =
+                          final String? imagePath =
                           _firebaseImageUrls[partner.id];
 
                           return Container(
@@ -1834,7 +2486,8 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                               ),
                               boxShadow: [
                                 BoxShadow(
-                                  color: Colors.orange.withValues(alpha: 0.06),
+                                  color: Colors.orange
+                                      .withValues(alpha: 0.06),
                                   blurRadius: 8,
                                   offset: const Offset(0, 3),
                                 ),
@@ -1958,35 +2611,14 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                                   ),
                                   const Divider(height: 20),
 
-                                  Row(
-                                    mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          context.tr(
-                                            '• إجمالي رأس المال المودع (تاريخياً):',
-                                            '• Total Deposited Capital (Historical):',
-                                          ),
-                                          style: const TextStyle(
-                                            fontFamily: 'Cairo',
-                                            fontSize: 13,
-                                            color: Colors.black87,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        '${context.fmtNum(capital.toStringAsFixed(0))} $currency',
-                                        style: const TextStyle(
-                                          fontFamily: 'Cairo',
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14,
-                                          color: primaryNavy,
-                                        ),
-                                      ),
-                                    ],
+                                  _buildPartnerLine(
+                                    label: context.tr(
+                                      '• إجمالي رأس المال المودع:',
+                                      '• Total Deposited Capital:',
+                                    ),
+                                    value:
+                                    '${context.fmtNum(capital.toStringAsFixed(0))} $currency',
+                                    valueColor: primaryNavy,
                                   ),
                                   const SizedBox(height: 8),
                                   Row(
@@ -2000,7 +2632,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                                               child: Text(
                                                 isArabic
                                                     ? '• نسبة الإدارة (${hasManagement ? "${context.fmtNum(displayMgmtShare.toStringAsFixed(0))}%" : "لا يوجد"}):'
-                                                    : '• Management Share (${hasManagement ? "${displayMgmtShare.toStringAsFixed(0)}%" : "None"}):',
+                                                    : '• Management (${hasManagement ? "${displayMgmtShare.toStringAsFixed(0)}%" : "None"}):',
                                                 style: const TextStyle(
                                                   fontFamily: 'Cairo',
                                                   fontSize: 13,
@@ -2044,36 +2676,51 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                                     ],
                                   ),
                                   const SizedBox(height: 8),
-                                  Row(
-                                    mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          context.tr(
-                                            '• أرباح رأس المال (للفترة المحددة):',
-                                            '• Capital Profit (Selected Period):',
-                                          ),
-                                          style: const TextStyle(
-                                            fontFamily: 'Cairo',
-                                            fontSize: 13,
-                                            color: Colors.black87,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        '${context.fmtNum(capitalProfit.toStringAsFixed(2))} $currency',
-                                        style: const TextStyle(
-                                          fontFamily: 'Cairo',
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 14,
-                                          color: Colors.blueAccent,
-                                        ),
-                                      ),
-                                    ],
+                                  _buildPartnerLine(
+                                    label: context.tr(
+                                      '• أرباح رأس المال (للفترة):',
+                                      '• Capital Profit (Period):',
+                                    ),
+                                    value:
+                                    '${context.fmtNum(capitalProfit.toStringAsFixed(2))} $currency',
+                                    valueColor: Colors.blueAccent,
                                   ),
+                                  const SizedBox(height: 8),
+                                  _buildPartnerLine(
+                                    label: context.tr(
+                                      '• إجمالي نصيب الشريك (قبل الجاري):',
+                                      '• Gross Partner Share:',
+                                    ),
+                                    value:
+                                    '${context.fmtNum(grossPartnerProfit.toStringAsFixed(2))} $currency',
+                                    valueColor: Colors.teal.shade700,
+                                  ),
+
+                                  if (personalGifts > 0) ...[
+                                    const SizedBox(height: 6),
+                                    _buildPartnerLine(
+                                      label: context.tr(
+                                        '• هدايا شخصية من المخزون (جاري الشريك):',
+                                        '• Personal Stock Gifts (Current Acct):',
+                                      ),
+                                      value:
+                                      '- ${context.fmtNum(personalGifts.toStringAsFixed(2))} $currency',
+                                      valueColor: Colors.red.shade700,
+                                    ),
+                                  ],
+                                  if (cashDrawings > 0) ...[
+                                    const SizedBox(height: 6),
+                                    _buildPartnerLine(
+                                      label: context.tr(
+                                        '• مسحوبات أرباح نقدية (خلال الفترة):',
+                                        '• Profit Cash Drawings (Period):',
+                                      ),
+                                      value:
+                                      '- ${context.fmtNum(cashDrawings.toStringAsFixed(2))} $currency',
+                                      valueColor: Colors.red.shade700,
+                                    ),
+                                  ],
+
                                   const Divider(height: 20),
 
                                   Container(
@@ -2082,11 +2729,15 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                                       vertical: 12,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: Colors.green.shade50,
+                                      color: netPayable >= 0
+                                          ? Colors.green.shade50
+                                          : Colors.red.shade50,
                                       borderRadius:
                                       BorderRadius.circular(10),
                                       border: Border.all(
-                                        color: Colors.green.shade300,
+                                        color: netPayable >= 0
+                                            ? Colors.green.shade300
+                                            : Colors.red.shade300,
                                         width: 1.2,
                                       ),
                                     ),
@@ -2096,26 +2747,35 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                                       children: [
                                         Flexible(
                                           child: Text(
-                                            context.tr(
-                                              'أرباح الشريك لهذه الفترة:',
-                                              'Partner Profit for Period:',
+                                            netPayable >= 0
+                                                ? context.tr(
+                                              'صافي المستحق للصرف (بعد الجاري):',
+                                              'Net Payable Profit:',
+                                            )
+                                                : context.tr(
+                                              'رصيد مدين على جاري الشريك:',
+                                              'Partner Overdrawn Balance:',
                                             ),
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontFamily: 'Cairo',
                                               fontWeight: FontWeight.bold,
-                                              fontSize: 14,
-                                              color: Colors.green,
+                                              fontSize: 13.5,
+                                              color: netPayable >= 0
+                                                  ? Colors.green.shade800
+                                                  : Colors.red.shade800,
                                             ),
                                           ),
                                         ),
                                         const SizedBox(width: 8),
                                         Text(
-                                          '${context.fmtNum(totalProfit.toStringAsFixed(2))} $currency',
+                                          '${context.fmtNum(netPayable.abs().toStringAsFixed(2))} $currency',
                                           style: TextStyle(
                                             fontFamily: 'Cairo',
                                             fontWeight: FontWeight.bold,
                                             fontSize: 17,
-                                            color: Colors.green.shade800,
+                                            color: netPayable >= 0
+                                                ? Colors.green.shade800
+                                                : Colors.red.shade800,
                                           ),
                                         ),
                                       ],
@@ -2150,8 +2810,8 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                                             fit: BoxFit.scaleDown,
                                             child: Text(
                                               context.tr(
-                                                'سحب كاش',
-                                                'Cash Out',
+                                                'صرف / سحب',
+                                                'Payout / Cash',
                                               ),
                                               style: const TextStyle(
                                                 fontFamily: 'Cairo',
@@ -2165,6 +2825,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                                               _showWithdrawalSheet(
                                                 context,
                                                 partner,
+                                                netPayable,
                                               ),
                                         ),
                                       ),
@@ -2195,7 +2856,7 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                                             fit: BoxFit.scaleDown,
                                             child: Text(
                                               context.tr(
-                                                'رسملة للرصيد',
+                                                'رسملة الصافي',
                                                 'Capitalize',
                                               ),
                                               style: const TextStyle(
@@ -2210,12 +2871,12 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
                                               _showCapitalizeProfitSheet(
                                                 context,
                                                 partner,
-                                                totalProfit,
+                                                netPayable,
                                               ),
                                         ),
                                       ),
                                     ],
-                                  )
+                                  ),
                                 ],
                               ),
                             ),
@@ -2230,6 +2891,39 @@ class _PartnersManagementScreenState extends State<PartnersManagementScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildPartnerLine({
+    required String label,
+    required String value,
+    required Color valueColor,
+  }) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontFamily: 'Cairo',
+              fontSize: 13,
+              color: Colors.black87,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          value,
+          style: TextStyle(
+            fontFamily: 'Cairo',
+            fontWeight: FontWeight.bold,
+            fontSize: 14,
+            color: valueColor,
+          ),
+        ),
+      ],
     );
   }
 }
