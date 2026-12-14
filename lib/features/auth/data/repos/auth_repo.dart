@@ -12,7 +12,6 @@ class AuthRepo {
 
   AuthRepo(this._firebaseAuth);
 
-  // تهيئة مكتبة Google Sign-In (v7) مرة واحدة فقط بأمان
   static Future<void> ensureGoogleSignInInitialized() async {
     if (!_isGoogleSignInInitialized) {
       await GoogleSignIn.instance.initialize();
@@ -20,7 +19,6 @@ class AuthRepo {
     }
   }
 
-  // تسجيل الخروج من حساب جوجل ليتمكن المستخدم من اختيار حساب آخر لاحقاً
   static Future<void> signOutGoogle() async {
     try {
       await ensureGoogleSignInInitialized();
@@ -30,19 +28,70 @@ class AuthRepo {
     }
   }
 
-  // دالة تسجيل الدخول (مع تحديث توكن الإشعارات)
-  Future<UserCredential?> login({required String email, required String password, String? fcmToken}) async {
+  /// مزامنة بيانات الهوية الأساسية (email/name/uid/fcmToken) بدون لمس role أو isAdmin
+  Future<void> _syncUserBasicProfile({
+    required User user,
+    String? fallbackEmail,
+    String? fallbackName,
+    String? fcmToken,
+  }) async {
+    final docRef = _firestore.collection('users').doc(user.uid);
+    final docSnap = await docRef.get();
+    final Map<String, dynamic> existing =
+    (docSnap.exists && docSnap.data() != null) ? docSnap.data()! : {};
+
+    final String resolvedEmail = (user.email ?? fallbackEmail ?? '').trim();
+    final Map<String, dynamic> payload = {
+      'uid': user.uid,
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+
+    if (resolvedEmail.isNotEmpty) {
+      payload['email'] = resolvedEmail;
+    }
+
+    final String existingName = (existing['name'] ?? '').toString().trim();
+    if (existingName.isEmpty) {
+      final String candidateName = (fallbackName != null &&
+          fallbackName.trim().isNotEmpty)
+          ? fallbackName.trim()
+          : (user.displayName != null && user.displayName!.trim().isNotEmpty)
+          ? user.displayName!.trim()
+          : (resolvedEmail.contains('@')
+          ? resolvedEmail.split('@').first
+          : 'عميل جديد');
+      payload['name'] = candidateName;
+    }
+
+    if (!docSnap.exists) {
+      payload['phone'] = (existing['phone'] ?? '').toString();
+      payload['role'] = 'customer';
+      payload['createdAt'] = FieldValue.serverTimestamp();
+    }
+
+    if (fcmToken != null && fcmToken.trim().isNotEmpty) {
+      payload['fcmToken'] = fcmToken.trim();
+    }
+
+    await docRef.set(payload, SetOptions(merge: true));
+  }
+
+  Future<UserCredential?> login({
+    required String email,
+    required String password,
+    String? fcmToken,
+  }) async {
     try {
       final userCredential = await _firebaseAuth.signInWithEmailAndPassword(
         email: email,
         password: password,
       );
 
-      // تحديث توكن الإشعارات فقط لو العميل سجل دخول من جهاز جديد
-      if (userCredential.user != null && fcmToken != null) {
-        await _firestore.collection('users').doc(userCredential.user!.uid).set(
-          {'fcmToken': fcmToken},
-          SetOptions(merge: true),
+      if (userCredential.user != null) {
+        await _syncUserBasicProfile(
+          user: userCredential.user!,
+          fallbackEmail: email,
+          fcmToken: fcmToken,
         );
       }
 
@@ -53,12 +102,12 @@ class AuthRepo {
     }
   }
 
-  // دالة الدخول بحساب جوجل (Google Sign-In v7 + Firebase Auth)
   Future<UserCredential?> signInWithGoogle({String? fcmToken}) async {
     try {
       await ensureGoogleSignInInitialized();
 
-      final GoogleSignInAccount googleUser = await GoogleSignIn.instance.authenticate();
+      final GoogleSignInAccount googleUser =
+      await GoogleSignIn.instance.authenticate();
       final String? idToken = googleUser.authentication.idToken;
 
       if (idToken == null || idToken.isEmpty) {
@@ -69,44 +118,25 @@ class AuthRepo {
         idToken: idToken,
       );
 
-      final UserCredential userCredential = await _firebaseAuth.signInWithCredential(credential);
+      final UserCredential userCredential =
+      await _firebaseAuth.signInWithCredential(credential);
       final User? user = userCredential.user;
 
       if (user != null) {
-        final docRef = _firestore.collection('users').doc(user.uid);
-        final docSnapshot = await docRef.get();
-
-        if (!docSnapshot.exists) {
-          // مستخدم جديد: إنشاء مستند العميل بالصلاحية الافتراضية (customer)
-          final userModel = UserModel(
-            uid: user.uid,
-            name: (user.displayName != null && user.displayName!.trim().isNotEmpty)
-                ? user.displayName!.trim()
-                : 'عميل جديد',
-            email: user.email ?? '',
-            phone: '',
-          );
-
-          final Map<String, dynamic> userData = userModel.toMap();
-          if (fcmToken != null) userData['fcmToken'] = fcmToken;
-
-          await docRef.set(userData);
-        } else if (fcmToken != null) {
-          // مستخدم موجود مسبقاً (أدمن / موظف / عميل): تحديث التوكن فقط بدون المساس بصلاحياته
-          await docRef.set(
-            {'fcmToken': fcmToken},
-            SetOptions(merge: true),
-          );
-        }
+        await _syncUserBasicProfile(
+          user: user,
+          fcmToken: fcmToken,
+        );
       }
 
       return userCredential;
     } on GoogleSignInException catch (e) {
       if (e.code == GoogleSignInExceptionCode.canceled) {
-        // المستخدم أغلق نافذة اختيار الحساب بنفسه (ليس خطأ)
         return null;
       }
-      debugPrint('Google SignIn Exception: code=${e.code}, description=${e.description}');
+      debugPrint(
+        'Google SignIn Exception: code=${e.code}, description=${e.description}',
+      );
       throw Exception(e.toString());
     } catch (e) {
       debugPrint('Google SignIn Error: $e');
@@ -114,7 +144,6 @@ class AuthRepo {
     }
   }
 
-  // دالة إنشاء حساب جديد (مدمج فيها شغل الفايرستور والتوكن)
   Future<UserCredential?> signUp({
     required String name,
     required String email,
@@ -134,14 +163,17 @@ class AuthRepo {
           name: name.isNotEmpty ? name : 'عميل جديد',
           email: email,
           phone: phone,
-          // role: 'customer' // الصلاحية الافتراضية بتتضاف أوتوماتيك من الموديل
         );
 
-        // إنشاء مستند المستخدم وحفظ التوكن
-        Map<String, dynamic> userData = userModel.toMap();
-        if (fcmToken != null) userData['fcmToken'] = fcmToken;
+        final Map<String, dynamic> userData = userModel.toMap();
+        if (fcmToken != null && fcmToken.trim().isNotEmpty) {
+          userData['fcmToken'] = fcmToken.trim();
+        }
 
-        await _firestore.collection('users').doc(userCredential.user!.uid).set(userData);
+        await _firestore
+            .collection('users')
+            .doc(userCredential.user!.uid)
+            .set(userData);
       }
 
       return userCredential;
@@ -151,7 +183,6 @@ class AuthRepo {
     }
   }
 
-  // دالة لجلب بيانات المستخدم لمعرفة صلاحيته (Role)
   Future<UserModel?> getUserData(String uid) async {
     try {
       final doc = await _firestore.collection('users').doc(uid).get();

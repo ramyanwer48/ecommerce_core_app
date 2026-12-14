@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,43 +20,64 @@ class _SelectiveFirebaseResetSheetState
     extends State<SelectiveFirebaseResetSheet> {
   static const Color _navy = Color(0xFF0D1B2A);
   static const Color _orange = Color(0xFFFF8C24);
+  static const Color _safeGreen = Color(0xFF10B981);
+  static const String _superAdminEmail = 'ramyanwer48@gmail.com';
 
-  // --- 1. قسم المخزون والعمليات التقليدية ---
-  bool _clearLegacyOrders = true;
-  bool _clearLegacyReturns = true;
-  bool _clearLegacyLedger = true;
+  // --- 1. التنظيف الدوري الآمن (أثناء التشغيل الحقيقي — صفر تأثير على الجرد والمحاسبة) ---
+  bool _cleanOrphanProductImages = true;
+  bool _cleanUnusedQrImages = false;
+  bool _clearOdStaging = true;
+  bool _cleanOldAuditImages = false;
+
+  // --- 2. تصفير بيئة الاختبار (قبل الإطلاق فقط — يتطلب كتابة كلمة "تأكيد") ---
+  bool _clearLegacyOrders = false;
+  bool _clearLegacyReturns = false;
+  bool _clearLegacyLedgerAndFinance = false;
+  bool _resetCouriersCustodyOnly = false;
   bool _restoreStockFromPurchases = false;
   bool _clearLegacyPurchases = false;
   bool _clearLegacyProducts = false;
+  bool _clearLegacyCoupons = false;
   bool _resetLegacyPartyBalances = false;
 
-  // --- 2. قسم التوريد عند الطلب والأمانة (On-Demand) ---
-  bool _clearOdStaging = true;
-  bool _clearOdOrders = true;
-  bool _clearOdLedger = true;
+  // --- 3. تصفير بيانات التوريد عند الطلب (On-Demand) ---
+  bool _clearOdOrders = false;
+  bool _clearOdLedger = false;
   bool _clearOdProducts = false;
-  bool _resetOdSuppliersRunnersBalancesOnly = true;
+  bool _resetOdSuppliersRunnersBalancesOnly = false;
   bool _deleteOdSuppliersAndRunnersAll = false;
-  bool _resetTelegramSession = true;
+  bool _resetTelegramSession = false;
 
   bool _isRunning = false;
   String _progressText = '';
 
-  bool get _hasAnySelection =>
+  bool get _isSuperAdmin =>
+      (FirebaseAuth.instance.currentUser?.email ?? '').trim().toLowerCase() ==
+          _superAdminEmail;
+
+  bool get _hasDestructiveSelection =>
       _clearLegacyOrders ||
           _clearLegacyReturns ||
-          _clearLegacyLedger ||
+          _clearLegacyLedgerAndFinance ||
+          _resetCouriersCustodyOnly ||
           _restoreStockFromPurchases ||
           _clearLegacyPurchases ||
           _clearLegacyProducts ||
+          _clearLegacyCoupons ||
           _resetLegacyPartyBalances ||
-          _clearOdStaging ||
           _clearOdOrders ||
           _clearOdLedger ||
           _clearOdProducts ||
           _resetOdSuppliersRunnersBalancesOnly ||
           _deleteOdSuppliersAndRunnersAll ||
           _resetTelegramSession;
+
+  bool get _hasAnySelection =>
+      _cleanOrphanProductImages ||
+          _cleanUnusedQrImages ||
+          _clearOdStaging ||
+          _cleanOldAuditImages ||
+          _hasDestructiveSelection;
 
   Future<int> _deleteDocsInChunks(
       FirebaseFirestore db,
@@ -85,7 +107,114 @@ class _SelectiveFirebaseResetSheetState
     return _deleteDocsInChunks(db, refs);
   }
 
-  /// مسح منتجات المخزون مع مسح تقييماتها (reviews) بما فيها المنتجات الفارغة سابقاً
+  Future<List<Reference>> _listAllStorageItems(Reference dirRef) async {
+    final items = <Reference>[];
+    try {
+      final ListResult result = await dirRef.listAll();
+      items.addAll(result.items);
+      for (final Reference prefix in result.prefixes) {
+        items.addAll(await _listAllStorageItems(prefix));
+      }
+    } catch (_) {}
+    return items;
+  }
+
+  /// تنظيف الصور اليتيمة في products_images/ (لا يمس أي صورة مربوطة بمنتج حي)
+  Future<int> _cleanOrphanProductImagesInStorage(FirebaseFirestore db) async {
+    final activeDecodedUrls = <String>{};
+
+    void collectUrl(dynamic raw) {
+      if (raw is String && raw.trim().isNotEmpty) {
+        activeDecodedUrls.add(Uri.decodeFull(raw.trim()));
+      } else if (raw is List) {
+        for (final item in raw) {
+          if (item is String && item.trim().isNotEmpty) {
+            activeDecodedUrls.add(Uri.decodeFull(item.trim()));
+          }
+        }
+      }
+    }
+
+    final productsSnap = await db.collection('products').get();
+    for (final doc in productsSnap.docs) {
+      final data = doc.data();
+      collectUrl(data['imageUrl']);
+      collectUrl(data['images']);
+      collectUrl(data['imageUrls']);
+    }
+
+    final odProductsSnap = await db.collection('on_demand_products').get();
+    for (final doc in odProductsSnap.docs) {
+      final data = doc.data();
+      collectUrl(data['imageUrl']);
+      collectUrl(data['images']);
+      collectUrl(data['imageUrls']);
+    }
+
+    final storageItems = await _listAllStorageItems(
+      FirebaseStorage.instance.ref('products_images'),
+    );
+
+    int deleted = 0;
+    for (final item in storageItems) {
+      final bool isReferenced = activeDecodedUrls.any(
+            (u) => u.contains(item.fullPath) || u.contains(item.name),
+      );
+      if (!isReferenced) {
+        try {
+          await item.delete();
+          deleted++;
+        } catch (_) {}
+      }
+    }
+    return deleted;
+  }
+
+  /// تنظيف صور QR غير المربوطة حالياً بـ settings/payment_methods
+  Future<int> _cleanUnusedQrsInStorage(FirebaseFirestore db) async {
+    final activeDecodedUrls = <String>{};
+    final doc = await db.collection('settings').doc('payment_methods').get();
+    if (doc.exists && doc.data() != null) {
+      for (final value in doc.data()!.values) {
+        if (value is String && value.trim().isNotEmpty) {
+          activeDecodedUrls.add(Uri.decodeFull(value.trim()));
+        }
+      }
+    }
+
+    final storageItems = await _listAllStorageItems(
+      FirebaseStorage.instance.ref('qrs'),
+    );
+
+    int deleted = 0;
+    for (final item in storageItems) {
+      final bool isReferenced = activeDecodedUrls.any(
+            (u) => u.contains(item.fullPath) || u.contains(item.name),
+      );
+      if (!isReferenced) {
+        try {
+          await item.delete();
+          deleted++;
+        } catch (_) {}
+      }
+    }
+    return deleted;
+  }
+
+  Future<int> _clearStorageFolderCompletely(String folderPath) async {
+    final storageItems = await _listAllStorageItems(
+      FirebaseStorage.instance.ref(folderPath),
+    );
+    int deleted = 0;
+    for (final item in storageItems) {
+      try {
+        await item.delete();
+        deleted++;
+      } catch (_) {}
+    }
+    return deleted;
+  }
+
   Future<List<int>> _deleteLegacyProductsAndReviews(
       FirebaseFirestore db,
       ) async {
@@ -102,7 +231,6 @@ class _SelectiveFirebaseResetSheetState
       }
     }
 
-    // مسح أي تقييمات يتيمة متبقية من منتجات محذوفة سابقاً (تزيل المستندات المائلة)
     try {
       final orphanReviews = await db.collectionGroup('reviews').get();
       if (orphanReviews.docs.isNotEmpty) {
@@ -121,121 +249,203 @@ class _SelectiveFirebaseResetSheetState
     return [deletedProducts, deletedReviews];
   }
 
-  Future<void> _deleteStorageUrlSafely(String rawUrl) async {
-    final url = rawUrl.trim();
-    if (url.isEmpty || !url.contains('on_demand_staging')) return;
-    try {
-      await FirebaseStorage.instance.refFromURL(url).delete();
-    } catch (_) {}
-  }
+  Future<bool> _showBrandConfirmDialog({
+    required bool isArabic,
+    required bool requireTypedConfirmation,
+  }) async {
+    final TextEditingController confirmCtrl = TextEditingController();
+    final String expectedWord = isArabic ? 'تأكيد' : 'CONFIRM';
 
-  Future<bool> _showBrandConfirmDialog(bool isArabic) async {
     final res = await showDialog<bool>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.65),
-      builder: (ctx) => Directionality(
-        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
-        child: Dialog(
-          backgroundColor: _navy,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: const BorderSide(color: _orange, width: 1.6),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: _orange.withValues(alpha: 0.16),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: _orange, width: 1.2),
-                  ),
-                  child: const Icon(
-                    Icons.cleaning_services_rounded,
-                    color: _orange,
-                    size: 28,
-                  ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) {
+          final bool canSubmit = !requireTypedConfirmation ||
+              confirmCtrl.text.trim().toUpperCase() ==
+                  expectedWord.toUpperCase();
+
+          return Directionality(
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+            child: Dialog(
+              backgroundColor: _navy,
+              insetPadding: const EdgeInsets.symmetric(
+                horizontal: 20,
+                vertical: 20,
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+                side: BorderSide(
+                  color: requireTypedConfirmation ? Colors.redAccent : _orange,
+                  width: 1.6,
                 ),
-                const SizedBox(height: 12),
-                Text(
-                  isArabic ? 'تأكيد التنظيف الانتقائي' : 'Confirm Reset',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontFamily: 'Cairo',
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  isArabic
-                      ? 'سيتم تنظيف البنود المحددة فقط.\nالثوابت والإعدادات محمية ولن تُمس.'
-                      : 'Only selected items will be cleared.\nSettings & constants are protected.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontFamily: 'Cairo',
-                    fontSize: 12.5,
-                    color: Colors.white70,
-                    height: 1.5,
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Row(
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => Navigator.pop(ctx, false),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white70,
-                          side: const BorderSide(color: Colors.white24),
-                          padding: const EdgeInsets.symmetric(vertical: 11),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: (requireTypedConfirmation
+                            ? Colors.redAccent
+                            : _orange)
+                            .withValues(alpha: 0.16),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: requireTypedConfirmation
+                              ? Colors.redAccent
+                              : _orange,
+                          width: 1.2,
                         ),
-                        child: Text(
-                          isArabic ? 'تراجع' : 'Cancel',
-                          style: const TextStyle(
-                            fontFamily: 'Cairo',
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+                      ),
+                      child: Icon(
+                        requireTypedConfirmation
+                            ? Icons.warning_amber_rounded
+                            : Icons.cleaning_services_rounded,
+                        color: requireTypedConfirmation
+                            ? Colors.redAccent
+                            : _orange,
+                        size: 28,
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton(
-                        onPressed: () => Navigator.pop(ctx, true),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: _orange,
-                          foregroundColor: _navy,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(vertical: 11),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
+                    const SizedBox(height: 12),
+                    Text(
+                      requireTypedConfirmation
+                          ? (isArabic
+                          ? 'تأكيد تصفير بيانات قاعدة البيانات'
+                          : 'Confirm Database Reset')
+                          : (isArabic
+                          ? 'تأكيد التنظيف الدوري الآمن'
+                          : 'Confirm Safe Cleanup'),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      requireTypedConfirmation
+                          ? (isArabic
+                          ? 'أنت على وشك مسح/تصفير سجلات اختبارية.\nالإعدادات والصلاحيات والهوية محمية.\nاكتب كلمة «$expectedWord» للمتابعة:'
+                          : 'You selected database reset items.\nSettings & roles remain protected.\nType "$expectedWord" to continue:')
+                          : (isArabic
+                          ? 'سيتم تنظيف الملفات والصور غير المستخدمة فقط دون أي تأثير على الجرد أو الحسابات.'
+                          : 'Only orphaned/temporary files will be removed with zero impact on inventory or accounting.'),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontFamily: 'Cairo',
+                        fontSize: 12,
+                        color: Colors.white70,
+                        height: 1.5,
+                      ),
+                    ),
+                    if (requireTypedConfirmation) ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: confirmCtrl,
+                        textAlign: TextAlign.center,
+                        onChanged: (_) => setDialogState(() {}),
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
                         ),
-                        child: Text(
-                          isArabic ? 'تنفيذ الآن' : 'Execute',
-                          style: const TextStyle(
+                        decoration: InputDecoration(
+                          hintText: expectedWord,
+                          hintStyle: const TextStyle(
                             fontFamily: 'Cairo',
-                            fontWeight: FontWeight.bold,
+                            color: Colors.white38,
+                          ),
+                          filled: true,
+                          fillColor: Colors.white.withValues(alpha: 0.08),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(
+                              color: Colors.redAccent.withValues(alpha: 0.6),
+                            ),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide(
+                              color: Colors.redAccent.withValues(alpha: 0.5),
+                            ),
                           ),
                         ),
                       ),
+                    ],
+                    const SizedBox(height: 18),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () => Navigator.pop(ctx, false),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white70,
+                              side: const BorderSide(color: Colors.white24),
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            child: Text(
+                              isArabic ? 'تراجع' : 'Cancel',
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed:
+                            canSubmit ? () => Navigator.pop(ctx, true) : null,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: requireTypedConfirmation
+                                  ? Colors.redAccent
+                                  : _orange,
+                              foregroundColor: requireTypedConfirmation
+                                  ? Colors.white
+                                  : _navy,
+                              disabledBackgroundColor: Colors.white12,
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            child: Text(
+                              isArabic ? 'تنفيذ الآن' : 'Execute',
+                              style: const TextStyle(
+                                fontFamily: 'Cairo',
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      try {
+        confirmCtrl.dispose();
+      } catch (_) {}
+    });
+
     return res == true;
   }
 
@@ -296,7 +506,7 @@ class _SelectiveFirebaseResetSheetState
                 if (items.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   Container(
-                    constraints: const BoxConstraints(maxHeight: 220),
+                    constraints: const BoxConstraints(maxHeight: 230),
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: Colors.white.withValues(alpha: 0.06),
@@ -361,6 +571,8 @@ class _SelectiveFirebaseResetSheetState
   }
 
   Future<void> _executeSelectiveReset() async {
+    if (!_isSuperAdmin) return;
+
     final bool isArabic = context.isArabicRead;
     if (!_hasAnySelection) {
       await _showBrandResultDialog(
@@ -376,23 +588,33 @@ class _SelectiveFirebaseResetSheetState
     }
 
     HapticFeedback.heavyImpact();
-    final confirmed = await _showBrandConfirmDialog(isArabic);
+    final confirmed = await _showBrandConfirmDialog(
+      isArabic: isArabic,
+      requireTypedConfirmation: _hasDestructiveSelection,
+    );
     if (!confirmed || !mounted) return;
 
     setState(() {
       _isRunning = true;
-      _progressText = isArabic ? 'جاري التنظيف...' : 'Cleaning...';
+      _progressText = isArabic ? 'جاري التنفيذ...' : 'Running...';
     });
 
     final db = FirebaseFirestore.instance;
-    final List<String> reportLines = [];
+    final reportLines = <String>[];
 
     try {
-      // 1. المخزون والعمليات التقليدية
+      // ================================================================
+      // القسم 2 و 3 أولاً لو فيه مسح منتجات عشان الصور اليتيمة تتحذف بعدها صح
+      // ================================================================
       if (_clearLegacyOrders) {
-        setState(() => _progressText = 'مسح الطلبات...');
+        setState(() => _progressText = 'مسح الطلبات وتصفير العداد...');
         final c = await _deleteCollectionInChunks(db, 'orders');
-        reportLines.add('• طلبات المخزون: $c');
+        await db
+            .collection('system')
+            .doc('orders_counter')
+            .delete()
+            .catchError((_) {});
+        reportLines.add('• طلبات المتجر: $c (وتم تصفير العداد)');
       }
 
       if (_clearLegacyReturns) {
@@ -401,10 +623,38 @@ class _SelectiveFirebaseResetSheetState
         reportLines.add('• المرتجعات: $c');
       }
 
-      if (_clearLegacyLedger) {
-        setState(() => _progressText = 'مسح قيود الخزينة...');
-        final c = await _deleteCollectionInChunks(db, 'ledger_entries');
-        reportLines.add('• قيود الخزينة: $c');
+      if (_clearLegacyLedgerAndFinance) {
+        setState(() => _progressText = 'مسح القيود والفواتير والمصروفات...');
+        final l = await _deleteCollectionInChunks(db, 'ledger_entries');
+        final inv = await _deleteCollectionInChunks(db, 'invoices');
+        final exp = await _deleteCollectionInChunks(db, 'expenses');
+        reportLines.add('• قيود اليومية: $l • الفواتير: $inv • المصروفات: $exp');
+      }
+
+      if (_resetCouriersCustodyOnly) {
+        setState(() => _progressText = 'تصفير عهد شركات الشحن...');
+        final couriersSnap = await db.collection('couriers').get();
+        if (couriersSnap.docs.isNotEmpty) {
+          final batch = db.batch();
+          final nowTs = Timestamp.now();
+          for (final doc in couriersSnap.docs) {
+            batch.update(doc.reference, {
+              'custodyBalance': 0.0,
+              'pendingSettlementOrders': 0,
+              'totalDeliveredOrders': 0,
+              'totalSettledAmount': 0.0,
+              'totalNetTransferred': 0.0,
+              'totalShippingPaid': 0.0,
+              'totalCodCommissions': 0.0,
+              'totalRtsLosses': 0.0,
+              'updatedAt': nowTs,
+            });
+          }
+          await batch.commit();
+        }
+        reportLines.add(
+          '• تصفير عهد شركات الشحن: ${couriersSnap.docs.length} شركة (مع حفظ الأسعار والتقييمات)',
+        );
       }
 
       if (_clearLegacyProducts) {
@@ -488,8 +738,14 @@ class _SelectiveFirebaseResetSheetState
         reportLines.add('• فواتير المشتريات: $c');
       }
 
+      if (_clearLegacyCoupons) {
+        setState(() => _progressText = 'مسح الكوبونات التجريبية...');
+        final c = await _deleteCollectionInChunks(db, 'coupons');
+        reportLines.add('• كوبونات الخصم: $c');
+      }
+
       if (_resetLegacyPartyBalances) {
-        setState(() => _progressText = 'تصفير أرصدة الأطراف...');
+        setState(() => _progressText = 'تصفير أرصدة العملاء والموردين...');
         int updatedParties = 0;
         for (final col in ['customers', 'suppliers']) {
           final snap = await db.collection(col).get();
@@ -506,26 +762,7 @@ class _SelectiveFirebaseResetSheetState
             updatedParties += chunk.length;
           }
         }
-        reportLines.add('• أرصدة العملاء/الموردين: $updatedParties');
-      }
-
-      // 2. منظومة التوريد والأمانة (On-Demand)
-      if (_clearOdStaging) {
-        setState(() => _progressText = 'تنظيف صندوق AI...');
-        final stgSnap = await db.collection('on_demand_staging').get();
-        for (final doc in stgSnap.docs) {
-          final data = doc.data();
-          await _deleteStorageUrlSafely(
-            (data['sourceImageUrl'] ?? '').toString(),
-          );
-          if (data['extraSourceImages'] is List) {
-            for (final u in (data['extraSourceImages'] as List)) {
-              await _deleteStorageUrlSafely(u.toString());
-            }
-          }
-        }
-        final c = await _deleteCollectionInChunks(db, 'on_demand_staging');
-        reportLines.add('• صندوق الاستيراد AI: $c');
+        reportLines.add('• تصفير أرصدة العملاء/الموردين: $updatedParties');
       }
 
       if (_clearOdOrders) {
@@ -552,7 +789,7 @@ class _SelectiveFirebaseResetSheetState
       }
 
       if (_deleteOdSuppliersAndRunnersAll) {
-        setState(() => _progressText = 'حذف الموردين والمناديب...');
+        setState(() => _progressText = 'حذف موردي ومناديب التوريد...');
         final s = await _deleteCollectionInChunks(db, 'on_demand_suppliers');
         final r = await _deleteCollectionInChunks(db, 'on_demand_runners');
         reportLines.add('• حذف: $s مورد • $r مندوب');
@@ -591,7 +828,7 @@ class _SelectiveFirebaseResetSheetState
           await batch.commit();
         }
         reportLines.add(
-          '• تصفير أرصدة: ${supSnap.docs.length} مورد • ${runSnap.docs.length} مندوب',
+          '• تصفير أرصدة التوريد: ${supSnap.docs.length} مورد • ${runSnap.docs.length} مندوب',
         );
       }
 
@@ -605,25 +842,57 @@ class _SelectiveFirebaseResetSheetState
         reportLines.add('• جلسة بوت التليجرام: تم التصفير');
       }
 
+      // ================================================================
+      // القسم 1: التنظيف الدوري الآمن في Firebase Storage (صفر تأثير محاسبي)
+      // ================================================================
+      if (_clearOdStaging) {
+        setState(() => _progressText = 'تنظيف مسودات AI وصورها...');
+        final docsDel = await _deleteCollectionInChunks(db, 'on_demand_staging');
+        final filesDel = await _clearStorageFolderCompletely('on_demand_staging');
+        reportLines.add('• مسودات AI: $docsDel سجل • $filesDel صورة مؤقتة');
+      }
+
+      if (_cleanOrphanProductImages) {
+        setState(() => _progressText = 'فحص وتنظيف صور المنتجات اليتيمة...');
+        final deletedOrphans = await _cleanOrphanProductImagesInStorage(db);
+        reportLines.add('• صور منتجات يتيمة محذوفة (Storage): $deletedOrphans');
+      }
+
+      if (_cleanUnusedQrImages) {
+        setState(() => _progressText = 'تنظيف صور QR غير المستخدمة...');
+        final deletedQrs = await _cleanUnusedQrsInStorage(db);
+        reportLines.add('• صور QR غير مستخدمة محذوفة: $deletedQrs');
+      }
+
+      if (_cleanOldAuditImages) {
+        setState(() => _progressText = 'تنظيف صور الجرد القديمة (Storage)...');
+        final deletedAudits = await _clearStorageFolderCompletely('audits');
+        reportLines.add('• صور الجرد المؤقتة (audits): $deletedAudits');
+      }
+
       if (!mounted) return;
       setState(() => _isRunning = false);
 
       await _showBrandResultDialog(
-        title: isArabic ? 'تم التنظيف بنجاح' : 'Reset Completed',
+        title: isArabic ? 'تمت الصيانة والتنظيف بنجاح' : 'Maintenance Completed',
         items: reportLines,
       );
     } catch (e) {
       if (!mounted) return;
       setState(() => _isRunning = false);
       await _showBrandResultDialog(
-        title: isArabic ? 'تعذر إتمام التنظيف' : 'Reset Failed',
+        title: isArabic ? 'تعذر إتمام العملية' : 'Maintenance Failed',
         items: [e.toString()],
         isError: true,
       );
     }
   }
 
-  Widget _buildSectionHeader(String title, IconData icon) {
+  Widget _buildSectionHeader(
+      String title,
+      IconData icon, {
+        Color badgeColor = _orange,
+      }) {
     return Padding(
       padding: const EdgeInsets.only(top: 12, bottom: 8),
       child: Row(
@@ -634,16 +903,18 @@ class _SelectiveFirebaseResetSheetState
               color: _navy,
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Icon(icon, color: _orange, size: 17),
+            child: Icon(icon, color: badgeColor, size: 17),
           ),
           const SizedBox(width: 8),
-          Text(
-            title,
-            style: const TextStyle(
-              fontFamily: 'Cairo',
-              fontSize: 13.5,
-              fontWeight: FontWeight.bold,
-              color: _navy,
+          Expanded(
+            child: Text(
+              title,
+              style: const TextStyle(
+                fontFamily: 'Cairo',
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+                color: _navy,
+              ),
             ),
           ),
         ],
@@ -657,11 +928,15 @@ class _SelectiveFirebaseResetSheetState
     required bool value,
     required ValueChanged<bool> onChanged,
     bool danger = false,
+    bool safeMode = false,
   }) {
-    final Color activeBorder = danger ? Colors.red.shade400 : _orange;
+    final Color activeBorder =
+    danger ? Colors.red.shade400 : (safeMode ? _safeGreen : _orange);
     final Color activeBg = danger
         ? Colors.red.withValues(alpha: 0.06)
-        : _orange.withValues(alpha: 0.09);
+        : (safeMode
+        ? _safeGreen.withValues(alpha: 0.08)
+        : _orange.withValues(alpha: 0.09));
 
     return Container(
       margin: const EdgeInsets.only(bottom: 7),
@@ -677,8 +952,9 @@ class _SelectiveFirebaseResetSheetState
         dense: true,
         visualDensity: VisualDensity.compact,
         value: value,
-        activeColor: danger ? Colors.red.shade700 : _navy,
-        checkColor: danger ? Colors.white : _orange,
+        activeColor:
+        danger ? Colors.red.shade700 : (safeMode ? _safeGreen : _navy),
+        checkColor: (danger || safeMode) ? Colors.white : _orange,
         onChanged: _isRunning ? null : (v) => onChanged(v == true),
         title: Text(
           title,
@@ -704,6 +980,70 @@ class _SelectiveFirebaseResetSheetState
   @override
   Widget build(BuildContext context) {
     final bool isArabic = context.isArabic;
+
+    if (!_isSuperAdmin) {
+      return Directionality(
+        textDirection: context.appDirection,
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.lock_rounded, color: Colors.redAccent, size: 48),
+              const SizedBox(height: 12),
+              Text(
+                isArabic
+                    ? 'صلاحية المدير العام فقط'
+                    : 'Super Admin Access Only',
+                style: const TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: _navy,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                isArabic
+                    ? 'مركز الصيانة وتنظيف قاعدة البيانات محصور على حساب المالك الرئيسي فقط.'
+                    : 'Database maintenance is restricted strictly to the primary owner account.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 12.5,
+                  color: Colors.grey.shade700,
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(context),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _navy,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: Text(
+                    isArabic ? 'إغلاق' : 'Close',
+                    style: const TextStyle(
+                      fontFamily: 'Cairo',
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     return Directionality(
       textDirection: context.appDirection,
@@ -747,11 +1087,11 @@ class _SelectiveFirebaseResetSheetState
                 Expanded(
                   child: Text(
                     isArabic
-                        ? 'التنظيف الانتقائي لقاعدة البيانات'
-                        : 'Selective Firebase Reset',
+                        ? 'مركز الصيانة والتنظيف (السوبر أدمن)'
+                        : 'Super Admin Maintenance Center',
                     style: const TextStyle(
                       fontFamily: 'Cairo',
-                      fontSize: 15.5,
+                      fontSize: 15,
                       fontWeight: FontWeight.bold,
                       color: _navy,
                     ),
@@ -788,8 +1128,8 @@ class _SelectiveFirebaseResetSheetState
                   Expanded(
                     child: Text(
                       isArabic
-                          ? 'محمي دائماً: الإعدادات، التسعير، الأقسام، الصلاحيات، والمستخدمون.'
-                          : 'Always protected: Settings, pricing, roles & users.',
+                          ? 'محمي دائماً: الإعدادات، الصلاحيات، المستخدمون، branding، وbanners.'
+                          : 'Always protected: Settings, roles, users, branding & banners.',
                       style: const TextStyle(
                         fontFamily: 'Cairo',
                         fontSize: 11.5,
@@ -808,26 +1148,92 @@ class _SelectiveFirebaseResetSheetState
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _buildSectionHeader(
-                      '1. المخزون والعمليات التقليدية',
+                      '1. التنظيف الدوري الآمن (أثناء التشغيل — صفر تأثير على الجرد)',
+                      Icons.verified_user_rounded,
+                      badgeColor: _safeGreen,
+                    ),
+                    _buildCheckTile(
+                      title: 'تنظيف صور المنتجات اليتيمة (Storage)',
+                      subtitle:
+                      'يحذف من products_images الصور غير المرتبطة بأي منتج حي فقط',
+                      value: _cleanOrphanProductImages,
+                      safeMode: true,
+                      onChanged: (v) =>
+                          setState(() => _cleanOrphanProductImages = v),
+                    ),
+                    _buildCheckTile(
+                      title: 'مسودات استيراد AI وصورها المؤقتة',
+                      subtitle:
+                      'تفريغ on_demand_staging وحذف الصور المؤقتة بعد النشر',
+                      value: _clearOdStaging,
+                      safeMode: true,
+                      onChanged: (v) => setState(() => _clearOdStaging = v),
+                    ),
+                    _buildCheckTile(
+                      title: 'تنظيف صور QR غير المستخدمة (Storage)',
+                      subtitle:
+                      'يحذف من qrs الصور غير المرتبطة حالياً بطرق الدفع النشطة',
+                      value: _cleanUnusedQrImages,
+                      safeMode: true,
+                      onChanged: (v) =>
+                          setState(() => _cleanUnusedQrImages = v),
+                    ),
+                    _buildCheckTile(
+                      title: 'تنظيف صور الجرد القديمة (Storage: audits/)',
+                      subtitle:
+                      'يوفّر مساحة التخزين مع الإبقاء التام على سجلات الجرد والقيود',
+                      value: _cleanOldAuditImages,
+                      safeMode: true,
+                      onChanged: (v) =>
+                          setState(() => _cleanOldAuditImages = v),
+                    ),
+                    _buildSectionHeader(
+                      '2. تصفير بيئة الاختبار — المخزون والماليات (يتطلب كتابة «تأكيد»)',
                       Icons.inventory_2_rounded,
                     ),
                     _buildCheckTile(
-                      title: 'طلبات العملاء (orders)',
-                      subtitle: 'مسح أوردرات المخزون والأونلاين',
+                      title: 'طلبات المتجر + تصفير عدّاد الطلبات',
+                      subtitle: 'مسح orders وتصفير system/orders_counter',
                       value: _clearLegacyOrders,
                       onChanged: (v) => setState(() => _clearLegacyOrders = v),
                     ),
                     _buildCheckTile(
                       title: 'المرتجعات (return_requests)',
-                      subtitle: 'مسح طلبات الاسترجاع والاستبدال',
+                      subtitle: 'مسح طلبات الاسترجاع والاستبدال التجريبية',
                       value: _clearLegacyReturns,
-                      onChanged: (v) => setState(() => _clearLegacyReturns = v),
+                      onChanged: (v) =>
+                          setState(() => _clearLegacyReturns = v),
                     ),
                     _buildCheckTile(
-                      title: 'قيود الخزينة (ledger_entries)',
-                      subtitle: 'تصفير حركات النقدية والمصروفات',
-                      value: _clearLegacyLedger,
-                      onChanged: (v) => setState(() => _clearLegacyLedger = v),
+                      title: 'القيود والفواتير والمصروفات',
+                      subtitle:
+                      'تصفير ledger_entries وinvoices وexpenses (للاختبار فقط)',
+                      value: _clearLegacyLedgerAndFinance,
+                      danger: true,
+                      onChanged: (v) =>
+                          setState(() => _clearLegacyLedgerAndFinance = v),
+                    ),
+                    _buildCheckTile(
+                      title: 'تصفير عهد شركات الشحن فقط (couriers)',
+                      subtitle:
+                      'يصفّر العهدة ويحتفظ بالشركات وأسعار الـ 9 مناطق والتقييمات',
+                      value: _resetCouriersCustodyOnly,
+                      onChanged: (v) =>
+                          setState(() => _resetCouriersCustodyOnly = v),
+                    ),
+                    _buildCheckTile(
+                      title: 'تصفير أرصدة العملاء والموردين فقط',
+                      subtitle: 'تصفير الرصيد مع الإبقاء على الأسماء',
+                      value: _resetLegacyPartyBalances,
+                      onChanged: (v) =>
+                          setState(() => _resetLegacyPartyBalances = v),
+                    ),
+                    _buildCheckTile(
+                      title: 'مسح الكوبونات التجريبية (coupons)',
+                      subtitle: 'حذف كوبونات الخصم الحالية',
+                      value: _clearLegacyCoupons,
+                      onChanged: (v) =>
+                          setState(() => _clearLegacyCoupons = v),
                     ),
                     _buildCheckTile(
                       title: 'استعادة المخزون من فواتير المشتريات',
@@ -842,13 +1248,6 @@ class _SelectiveFirebaseResetSheetState
                       }),
                     ),
                     _buildCheckTile(
-                      title: 'تصفير أرصدة العملاء والموردين فقط',
-                      subtitle: 'تصفير الرصيد مع الإبقاء على الأسماء',
-                      value: _resetLegacyPartyBalances,
-                      onChanged: (v) =>
-                          setState(() => _resetLegacyPartyBalances = v),
-                    ),
-                    _buildCheckTile(
                       title: 'مسح فواتير المشتريات (purchases)',
                       subtitle: 'حذف جميع فواتير شراء المخزون نهائياً',
                       value: _clearLegacyPurchases,
@@ -860,7 +1259,7 @@ class _SelectiveFirebaseResetSheetState
                     ),
                     _buildCheckTile(
                       title: 'مسح منتجات المخزون وتقييماتها (products + reviews)',
-                      subtitle: 'حذف كتالوج المخزون بالكامل مع تقييماته',
+                      subtitle: 'حذف كتالوج المخزون والمستندات المائلة نهائياً',
                       value: _clearLegacyProducts,
                       danger: true,
                       onChanged: (v) => setState(() {
@@ -869,14 +1268,8 @@ class _SelectiveFirebaseResetSheetState
                       }),
                     ),
                     _buildSectionHeader(
-                      '2. التوريد عند الطلب والأمانة (On-Demand)',
+                      '3. تصفير بيانات التوريد والأمانة (On-Demand)',
                       Icons.hub_rounded,
-                    ),
-                    _buildCheckTile(
-                      title: 'صندوق استيراد الـ AI وصوره المؤقتة',
-                      subtitle: 'تفريغ on_demand_staging وحذف صوره',
-                      value: _clearOdStaging,
-                      onChanged: (v) => setState(() => _clearOdStaging = v),
                     ),
                     _buildCheckTile(
                       title: 'أوردرات التوريد + تصفير العداد',
@@ -956,8 +1349,8 @@ class _SelectiveFirebaseResetSheetState
                   _isRunning
                       ? _progressText
                       : (isArabic
-                      ? 'تنفيذ التنظيف للمحدد فقط'
-                      : 'Run Selective Reset'),
+                      ? 'تنفيذ المحدد الآن'
+                      : 'Run Selected Maintenance'),
                   style: const TextStyle(
                     fontFamily: 'Cairo',
                     fontSize: 14,

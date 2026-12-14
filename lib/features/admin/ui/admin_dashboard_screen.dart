@@ -27,6 +27,7 @@ import '../../partners/ui/customers_screen.dart';
 import '../../partners/ui/partners_management_screen.dart';
 import 'manage_returns_screen.dart';
 import 'widgets/internal_stock_issue_sheet.dart';
+import 'widgets/selective_firebase_reset_sheet.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_staging_inbox_screen.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_suppliers_screen.dart';
 import 'package:ecommerce_core_app/features/on_demand/ui/on_demand_runners_screen.dart';
@@ -41,8 +42,12 @@ class AdminDashboardScreen extends StatefulWidget {
 }
 
 class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
-  final User? currentUser = FirebaseAuth.instance.currentUser;
+  static const String _superAdminEmail = 'ramyanwer48@gmail.com';
   String? profileImageUrl;
+
+  bool get _isSuperAdmin =>
+      (FirebaseAuth.instance.currentUser?.email ?? '').trim().toLowerCase() ==
+          _superAdminEmail;
 
   @override
   void initState() {
@@ -150,11 +155,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   Future<void> _loadUserProfile() async {
-    if (currentUser == null) return;
+    final User? user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
     try {
       final DocumentSnapshot doc = await FirebaseFirestore.instance
           .collection('users')
-          .doc(currentUser!.uid)
+          .doc(user.uid)
           .get();
       if (doc.exists && doc.data() is Map) {
         if (!mounted) return;
@@ -190,9 +196,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
     try {
       final String fileName = 'user_profiles/${user.uid}.jpg';
-      final TaskSnapshot snap = await FirebaseStorage.instance
-          .ref(fileName)
-          .putFile(File(pickedFile.path));
+      final TaskSnapshot snap =
+      await FirebaseStorage.instance.ref(fileName).putFile(
+        File(pickedFile.path),
+        SettableMetadata(contentType: 'image/jpeg'),
+      );
       final String downloadUrl = await snap.ref.getDownloadURL();
 
       await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
@@ -203,7 +211,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       if (!mounted) return;
       setState(() => profileImageUrl = downloadUrl);
 
-      Navigator.of(context, rootNavigator: true).pop();
+      final NavigatorState rootNav = Navigator.of(context, rootNavigator: true);
+      if (rootNav.canPop()) rootNav.pop();
       _showCenterSnackBar(
         context.trRead(
           'تم تحديث صورة البروفايل بنجاح',
@@ -212,7 +221,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
+      final NavigatorState rootNav = Navigator.of(context, rootNavigator: true);
+      if (rootNav.canPop()) rootNav.pop();
       _showCenterSnackBar(
         context.trRead(
           'تعذر رفع الصورة، حاول مرة أخرى',
@@ -234,6 +244,17 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           child: const OnDemandSettingsScreen(),
         ),
       ),
+    );
+  }
+
+  void _openMaintenanceCenter() {
+    if (!_isSuperAdmin) return;
+    HapticFeedback.lightImpact();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const SelectiveFirebaseResetSheet(),
     );
   }
 
@@ -1381,7 +1402,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     const SizedBox(height: 20),
 
                     // =====================================================
-                    // 6. الإعدادات والتسويق
+                    // 6. الإعدادات والتسويق والصيانة (للسوبر أدمن)
                     // =====================================================
                     _buildSectionTitle(
                       context.tr(
@@ -1405,6 +1426,21 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                         badgeText: context.tr('الكل هنا', 'All-in-One'),
                         onTap: _openFullMasterSettings,
                       ),
+                      if (_isSuperAdmin)
+                        _buildDirectActionCard(
+                          title: context.tr(
+                            'مركز الصيانة والتنظيف',
+                            'Maintenance & Cleanup',
+                          ),
+                          subtitle: context.tr(
+                            'تنظيف الصور اليتيمة وتصفير الاختبار',
+                            'Orphan cleanup & test reset',
+                          ),
+                          icon: Icons.cleaning_services_rounded,
+                          color: const Color(0xFF0D1B2A),
+                          badgeText: context.tr('سوبر أدمن', 'Owner'),
+                          onTap: _openMaintenanceCenter,
+                        ),
                       _buildDirectActionCard(
                         title: context.tr('الإعلانات والبانرات', 'Banners & Ads'),
                         subtitle: context.tr(
@@ -1442,7 +1478,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 }
-
 // ============================================================================
 // نافذة إدارة بوابات الدفع والتحصيل والـ QR
 // ============================================================================
@@ -1579,9 +1614,8 @@ class _PaymentGatewaysBottomSheetState
     try {
       final String fileName =
           'qrs/${type}_${DateTime.now().millisecondsSinceEpoch}.jpg';
-      final TaskSnapshot snap = await FirebaseStorage.instance
-          .ref(fileName)
-          .putFile(
+      final TaskSnapshot snap =
+      await FirebaseStorage.instance.ref(fileName).putFile(
         File(pickedFile.path),
         SettableMetadata(contentType: 'image/jpeg'),
       );
@@ -1596,7 +1630,8 @@ class _PaymentGatewaysBottomSheetState
         if (type == 'ahly') ahlyQrUrl = downloadUrl;
       });
 
-      Navigator.pop(context);
+      final NavigatorState rootNav = Navigator.of(context, rootNavigator: true);
+      if (rootNav.canPop()) rootNav.pop();
       _showInternalMessage(
         isArabic
             ? 'تم رفع صورة الـ QR بنجاح ✅'
@@ -1604,7 +1639,8 @@ class _PaymentGatewaysBottomSheetState
       );
     } catch (e) {
       if (!mounted) return;
-      Navigator.pop(context);
+      final NavigatorState rootNav = Navigator.of(context, rootNavigator: true);
+      if (rootNav.canPop()) rootNav.pop();
       _showInternalMessage(
         isArabic ? 'خطأ في الرفع: $e' : 'Upload error: $e',
         isError: true,
@@ -1649,7 +1685,7 @@ class _PaymentGatewaysBottomSheetState
 
       await Future.delayed(const Duration(milliseconds: 1200));
       if (!mounted) return;
-      Navigator.pop(context);
+      if (Navigator.canPop(context)) Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
       _showInternalMessage(
@@ -1711,7 +1747,9 @@ class _PaymentGatewaysBottomSheetState
                   ),
                 ),
                 InkWell(
-                  onTap: () => Navigator.pop(context),
+                  onTap: () {
+                    if (Navigator.canPop(context)) Navigator.pop(context);
+                  },
                   child: Container(
                     height: 32,
                     width: 32,
@@ -1801,8 +1839,7 @@ class _PaymentGatewaysBottomSheetState
                             context.tr('أورنج كاش', 'Orange Cash'),
                             'orange',
                             selectedWallet,
-                                (val) =>
-                                setState(() => selectedWallet = val),
+                                (val) => setState(() => selectedWallet = val),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -1811,8 +1848,7 @@ class _PaymentGatewaysBottomSheetState
                             context.tr('فودافون كاش', 'Vodafone Cash'),
                             'vodafone',
                             selectedWallet,
-                                (val) =>
-                                setState(() => selectedWallet = val),
+                                (val) => setState(() => selectedWallet = val),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -1821,8 +1857,7 @@ class _PaymentGatewaysBottomSheetState
                             context.tr('اتصالات كاش', 'Etisalat Cash'),
                             'etisalat',
                             selectedWallet,
-                                (val) =>
-                                setState(() => selectedWallet = val),
+                                (val) => setState(() => selectedWallet = val),
                           ),
                         ),
                       ],
@@ -2101,6 +2136,7 @@ class _PaymentGatewaysBottomSheetState
     return TextFormField(
       controller: controller,
       keyboardType: TextInputType.text,
+      textDirection: TextDirection.ltr,
       decoration: InputDecoration(
         labelText: label,
         hintText: hintText,
@@ -2195,7 +2231,7 @@ class _PaymentGatewaysBottomSheetState
 }
 
 // ============================================================================
-// نافذة المطابقة والتدقيق المالي (متوافقة مع الخزائن الـ 5 وعهد الشحن والتحويلات المعلّقة)
+// نافذة المطابقة والتدقيق المالي (مطابقة صفرية بالمليم < 0.01)
 // ============================================================================
 class ReconciliationBottomSheet extends StatefulWidget {
   const ReconciliationBottomSheet({super.key});
@@ -2206,6 +2242,8 @@ class ReconciliationBottomSheet extends StatefulWidget {
 }
 
 class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
+  static const double _zeroTolerance = 0.01;
+
   bool isLoading = true;
   double totalSales = 0,
       totalReceipts = 0,
@@ -2331,7 +2369,6 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
             }
           }
         } else {
-          // دعم السجلات القديمة بدون ازدواجية (نجمع receipt و income فقط بدون sale)
           if (type == 'receipt' || type == 'income') {
             tReceipts += _safeDouble(raw['amount']);
           }
@@ -2343,11 +2380,11 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
       final double tDiscrepancy = tReceipts - tExpected;
       String tNote = '';
 
-      if (tDiscrepancy.abs() <= 5) {
+      if (tDiscrepancy.abs() < _zeroTolerance) {
         tNote = isArabic
-            ? 'الحسابات مسطرة 100%. كل المبيعات إما دخلت الخزائن السائلة أو مسجلة كمديونية عملاء أو عهدة شركات شحن أو تحويلات قيد المراجعة.'
-            : 'Accounts match 100%. All sales are reconciled across liquid vaults, customer receivables, courier custody, and pending transfers.';
-      } else if (tDiscrepancy < -5) {
+            ? 'الحسابات مسطرة 100% بفارق 0.00 ج.م. كل المبيعات إما دخلت الخزائن السائلة أو مسجلة كمديونية عملاء أو عهدة شركات شحن أو تحويلات قيد المراجعة.'
+            : 'Accounts match 100% (0.00 variance). All sales are reconciled across liquid vaults, customer receivables, courier custody, and pending transfers.';
+      } else if (tDiscrepancy <= -_zeroTolerance) {
         tNote = isArabic
             ? '🚨 يوجد عجز في التحصيل!\nالمشكلة: في بضاعة اتباعت، لكن فلوسها لا دخلت الخزائن ولا اتسجلت كمديونية عميل ولا عهدة شركة شحن.'
             : '🚨 Collection shortage detected!\nCause: Sold goods are missing from treasury, customer balance, and courier custody.';
@@ -2419,6 +2456,7 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
   Widget build(BuildContext context) {
     final bool isArabic = context.isArabic;
     final String currency = isArabic ? 'ج.م' : 'EGP';
+    final bool isMatched = discrepancy.abs() < _zeroTolerance;
 
     return Directionality(
       textDirection: context.appDirection,
@@ -2454,10 +2492,10 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
             Row(
               children: [
                 Icon(
-                  discrepancy.abs() <= 5
+                  isMatched
                       ? Icons.verified_user_rounded
                       : Icons.warning_rounded,
-                  color: discrepancy.abs() <= 5 ? Colors.green : Colors.red,
+                  color: isMatched ? Colors.green : Colors.red,
                   size: 28,
                 ),
                 const SizedBox(width: 8),
@@ -2516,12 +2554,12 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
                       Container(
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
-                          color: discrepancy.abs() <= 5
+                          color: isMatched
                               ? Colors.green.shade50
                               : Colors.red.shade50,
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: discrepancy.abs() <= 5
+                            color: isMatched
                                 ? Colors.green.shade200
                                 : Colors.red.shade200,
                           ),
@@ -2529,7 +2567,7 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
                         child: Column(
                           children: [
                             Text(
-                              discrepancy.abs() <= 5
+                              isMatched
                                   ? context.tr(
                                 'مطابقة ممتازة (0.00)',
                                 'Perfect Match (0.00)',
@@ -2541,7 +2579,7 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
                                 fontFamily: 'Cairo',
                                 fontWeight: FontWeight.bold,
                                 fontSize: 14,
-                                color: discrepancy.abs() <= 5
+                                color: isMatched
                                     ? Colors.green.shade700
                                     : Colors.red.shade700,
                               ),
@@ -2553,7 +2591,7 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
                                 fontFamily: 'Cairo',
                                 fontWeight: FontWeight.bold,
                                 fontSize: 28,
-                                color: discrepancy.abs() <= 5
+                                color: isMatched
                                     ? Colors.green.shade700
                                     : Colors.red.shade700,
                               ),
@@ -2565,12 +2603,12 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
                       Container(
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
-                          color: discrepancy.abs() <= 5
+                          color: isMatched
                               ? Colors.green.shade50
                               : Colors.amber.shade50,
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(
-                            color: discrepancy.abs() <= 5
+                            color: isMatched
                                 ? Colors.green.shade200
                                 : Colors.amber.shade300,
                           ),
@@ -2582,7 +2620,7 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
                               children: [
                                 Icon(
                                   Icons.lightbulb_outline,
-                                  color: discrepancy.abs() <= 5
+                                  color: isMatched
                                       ? Colors.green.shade700
                                       : Colors.brown.shade800,
                                   size: 20,
@@ -2597,7 +2635,7 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
                                     fontFamily: 'Cairo',
                                     fontWeight: FontWeight.bold,
                                     fontSize: 13,
-                                    color: discrepancy.abs() <= 5
+                                    color: isMatched
                                         ? Colors.green.shade700
                                         : Colors.brown.shade800,
                                   ),
@@ -2610,7 +2648,7 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
                               style: TextStyle(
                                 fontFamily: 'Cairo',
                                 fontSize: 13,
-                                color: discrepancy.abs() <= 5
+                                color: isMatched
                                     ? Colors.green.shade700
                                     : Colors.brown.shade800,
                                 fontWeight: FontWeight.bold,
@@ -2728,7 +2766,7 @@ class _ReconciliationBottomSheetState extends State<ReconciliationBottomSheet> {
 }
 
 // ============================================================================
-// نافذة إدارة فريق العمل والصلاحيات
+// نافذة إدارة فريق العمل والصلاحيات (مُصحّحة ضد UID ومحمية ضد تصعيد الصلاحيات)
 // ============================================================================
 class StaffManagementBottomSheet extends StatefulWidget {
   const StaffManagementBottomSheet({super.key});
@@ -2740,15 +2778,23 @@ class StaffManagementBottomSheet extends StatefulWidget {
 
 class _StaffManagementBottomSheetState
     extends State<StaffManagementBottomSheet> {
+  static const String _ownerEmail = 'ramyanwer48@gmail.com';
+
   String? selectedUserEmail;
   String? selectedUserName;
   List<String> selectedPermissions = [];
   bool isSaving = false;
   bool isSuperAdmin = false;
+  bool _targetWasAdmin = false;
   String? flashMessage;
   bool isErrorMsg = false;
 
+  bool get _isCurrentUserOwner =>
+      (FirebaseAuth.instance.currentUser?.email ?? '').trim().toLowerCase() ==
+          _ownerEmail;
+
   final Map<String, String> _allSystemScreens = {
+    'manageReturns': 'إدارة المرتجعات',
     'aiPurchase': 'فاتورة مشتريات (AI)',
     'manualPurchase': 'فاتورة مشتريات (يدوي)',
     'purchasesHistory': 'سجل المشتريات',
@@ -2759,16 +2805,25 @@ class _StaffManagementBottomSheetState
     'customers': 'حسابات العملاء',
     'manageProducts': 'إدارة المنتجات',
     'manageCategories': 'التصنيفات والأقسام',
-    'inventoryAudit': 'جرد المخزن',
+    'inventoryAudit': 'إدارة الجرد',
+    'storekeeperAudit': 'جرد فعلي (أمين المخزن)',
     'shippingCompanies': 'شركات الشحن',
     'waybills': 'بوالص الشحن',
     'treasury': 'المركز المالي والخزينة',
+    'shareholders': 'إدارة الشركاء والأرباح',
     'reconciliation': 'المطابقة والتدقيق',
     'adminBanner': 'الإعلانات والبانرات',
     'manageCoupons': 'كوبونات الخصم',
+    'tickerControl': 'شريط الأخبار الحي',
+    'cashbackControl': 'كاش باك الأمانة',
+    'paymentGateways': 'طرق الدفع والتحصيل',
+    'naasehControl': 'المساعد الذكي ناصح',
+    'staffManagement': 'فريق العمل والصلاحيات',
+    'appUpdates': 'تحديثات التطبيق',
   };
 
   final Map<String, String> _allSystemScreensEn = {
+    'manageReturns': 'Manage Returns',
     'aiPurchase': 'Purchase Invoice (AI)',
     'manualPurchase': 'Purchase Invoice (Manual)',
     'purchasesHistory': 'Purchase History',
@@ -2780,12 +2835,20 @@ class _StaffManagementBottomSheetState
     'manageProducts': 'Manage Products',
     'manageCategories': 'Categories & Sections',
     'inventoryAudit': 'Inventory Audit',
+    'storekeeperAudit': 'Physical Count (Storekeeper)',
     'shippingCompanies': 'Shipping Carriers',
     'waybills': 'Shipping Waybills',
     'treasury': 'Treasury & Finance',
+    'shareholders': 'Partners & Profits',
     'reconciliation': 'Audit & Reconciliation',
     'adminBanner': 'Banners & Ads',
     'manageCoupons': 'Promo Coupons',
+    'tickerControl': 'Live News Ticker',
+    'cashbackControl': 'Loyalty Cashback',
+    'paymentGateways': 'Payment Gateways',
+    'naasehControl': 'Naaseh AI Assistant',
+    'staffManagement': 'Team & Permissions',
+    'appUpdates': 'App Updates',
   };
 
   String _screenLabel(String key, bool isArabic) => isArabic
@@ -2794,180 +2857,478 @@ class _StaffManagementBottomSheetState
 
   void _openUserSelectionModal() {
     final bool isArabic = context.isArabicRead;
+    final TextEditingController searchOrEmailCtrl = TextEditingController();
+
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (c) => Directionality(
-        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
-        child: Container(
-          height: MediaQuery.of(context).size.height * 0.75,
-          padding: const EdgeInsets.all(20),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          child: Column(
-            children: [
-              Container(
-                width: 40,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade300,
-                  borderRadius: BorderRadius.circular(10),
-                ),
+      builder: (c) => StatefulBuilder(
+        builder: (modalCtx, setModalState) {
+          final String query = searchOrEmailCtrl.text.trim().toLowerCase();
+          final bool isDirectEmailTyped =
+              query.contains('@') && query.contains('.') && !query.contains(' ');
+
+          return Directionality(
+            textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+            child: Container(
+              height: MediaQuery.of(modalCtx).size.height * 0.82,
+              padding: EdgeInsets.fromLTRB(
+                20,
+                16,
+                20,
+                MediaQuery.of(modalCtx).viewInsets.bottom + 16,
               ),
-              const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              child: Column(
                 children: [
-                  Text(
-                    isArabic ? 'اختر حساب الموظف' : 'Select Staff Account',
-                    style: const TextStyle(
-                      fontFamily: 'Cairo',
-                      fontWeight: FontWeight.bold,
-                      fontSize: 18,
-                      color: Color(0xFF0D1B2A),
+                  Container(
+                    width: 40,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade300,
+                      borderRadius: BorderRadius.circular(10),
                     ),
                   ),
-                  InkWell(
-                    onTap: () => Navigator.pop(c),
-                    child: Container(
-                      height: 32,
-                      width: 32,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: Colors.black, width: 2),
+                  const SizedBox(height: 14),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        isArabic
+                            ? 'اختر حساب الموظف أو المستخدم'
+                            : 'Select Staff / User Account',
+                        style: const TextStyle(
+                          fontFamily: 'Cairo',
+                          fontWeight: FontWeight.bold,
+                          fontSize: 17,
+                          color: Color(0xFF0D1B2A),
+                        ),
                       ),
-                      child: const Icon(
-                        Icons.close,
-                        color: Colors.black,
-                        size: 20,
+                      InkWell(
+                        onTap: () => Navigator.pop(c),
+                        child: Container(
+                          height: 32,
+                          width: 32,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: const Color(0xFF0D1B2A),
+                              width: 1.6,
+                            ),
+                          ),
+                          child: const Icon(
+                            Icons.close,
+                            color: Color(0xFF0D1B2A),
+                            size: 19,
+                          ),
+                        ),
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: searchOrEmailCtrl,
+                          keyboardType: TextInputType.emailAddress,
+                          onChanged: (_) => setModalState(() {}),
+                          style: const TextStyle(fontSize: 13.5),
+                          decoration: InputDecoration(
+                            hintText: isArabic
+                                ? 'ابحث بالاسم أو اكتب الإيميل مباشرة...'
+                                : 'Search by name or type email...',
+                            hintStyle: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 12.5,
+                            ),
+                            prefixIcon: const Icon(
+                              Icons.search_rounded,
+                              color: Colors.grey,
+                              size: 20,
+                            ),
+                            isDense: true,
+                            filled: true,
+                            fillColor: const Color(0xFFF5F7FA),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (isDirectEmailTyped) ...[
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          onPressed: () {
+                            final String cleanEmail = query;
+                            final String guessedName =
+                                cleanEmail.split('@').first;
+                            Navigator.pop(c);
+                            _selectUser(cleanEmail, guessedName);
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF0D1B2A),
+                            foregroundColor: Colors.orange,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 12,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          child: Text(
+                            isArabic ? 'تحديد' : 'Select',
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const Divider(height: 20),
+                  Expanded(
+                    child: StreamBuilder<QuerySnapshot>(
+                      stream: FirebaseFirestore.instance
+                          .collection('staff_roles')
+                          .snapshots(),
+                      builder: (context, rolesSnap) {
+                        final Map rolesByEmail = {};
+                        final List<QueryDocumentSnapshot> roleDocs =
+                            rolesSnap.data?.docs ?? const [];
+                        for (final QueryDocumentSnapshot rDoc in roleDocs) {
+                          final Object? rRaw = rDoc.data();
+                          final Map rMap = rRaw is Map ? rRaw : const {};
+                          final String keyEmail = rDoc.id.trim().toLowerCase();
+                          if (keyEmail.contains('@')) {
+                            rolesByEmail[keyEmail] = rMap;
+                          }
+                        }
+
+                        return StreamBuilder<QuerySnapshot>(
+                          stream: FirebaseFirestore.instance
+                              .collection('users')
+                              .snapshots(),
+                          builder: (context, snap) {
+                            if (snap.connectionState ==
+                                ConnectionState.waiting) {
+                              return const Center(
+                                child: CircularProgressIndicator(
+                                  color: Colors.orange,
+                                ),
+                              );
+                            }
+
+                            final Map mergedByEmail = {};
+                            int incompleteAccountsCount = 0;
+                            final List<QueryDocumentSnapshot> userDocs =
+                                snap.data?.docs ?? const [];
+
+                            for (final QueryDocumentSnapshot doc in userDocs) {
+                              final Object? raw = doc.data();
+                              final Map map = raw is Map ? raw : const {};
+                              final String rawEmail =
+                              (map['email'] ?? '').toString().trim();
+                              final String rawName =
+                              (map['name'] ?? '').toString().trim();
+                              final String rawPhone =
+                              (map['phone'] ?? '').toString().trim();
+
+                              if (rawEmail.contains('@')) {
+                                final String key = rawEmail.toLowerCase();
+                                mergedByEmail[key] = {
+                                  'email': key,
+                                  'name': rawName.isNotEmpty
+                                      ? rawName
+                                      : key.split('@').first,
+                                  'phone': rawPhone,
+                                  'uid': doc.id,
+                                };
+                              } else {
+                                incompleteAccountsCount++;
+                              }
+                            }
+
+                            rolesByEmail.forEach((key, value) {
+                              final String emailKey = key.toString();
+                              final Map roleMap =
+                              value is Map ? value : const {};
+                              mergedByEmail.putIfAbsent(
+                                emailKey,
+                                    () => {
+                                  'email': emailKey,
+                                  'name': (roleMap['name'] ??
+                                      emailKey.split('@').first)
+                                      .toString(),
+                                  'phone': '',
+                                  'uid': '',
+                                },
+                              );
+                            });
+
+                            final List validUsers = [];
+                            for (final Object? item in mergedByEmail.values) {
+                              if (item is! Map) continue;
+                              if (query.isEmpty) {
+                                validUsers.add(item);
+                              } else {
+                                final String e = (item['email'] ?? '')
+                                    .toString()
+                                    .toLowerCase();
+                                final String n = (item['name'] ?? '')
+                                    .toString()
+                                    .toLowerCase();
+                                if (e.contains(query) || n.contains(query)) {
+                                  validUsers.add(item);
+                                }
+                              }
+                            }
+
+                            validUsers.sort((a, b) {
+                              final Map mapA = a is Map ? a : const {};
+                              final Map mapB = b is Map ? b : const {};
+                              final String ea =
+                              (mapA['email'] ?? '').toString();
+                              final String eb =
+                              (mapB['email'] ?? '').toString();
+                              final bool ra = rolesByEmail.containsKey(ea);
+                              final bool rb = rolesByEmail.containsKey(eb);
+                              if (ra != rb) return ra ? -1 : 1;
+                              return ea.compareTo(eb);
+                            });
+
+                            if (validUsers.isEmpty &&
+                                incompleteAccountsCount == 0) {
+                              return Center(
+                                child: Text(
+                                  isArabic
+                                      ? 'لا يوجد مستخدمين'
+                                      : 'No users found',
+                                  style: const TextStyle(fontFamily: 'Cairo'),
+                                ),
+                              );
+                            }
+
+                            final List<Widget> listWidgets = [];
+                            for (final Object? item in validUsers) {
+                              if (item is! Map) continue;
+                              final String email =
+                              (item['email'] ?? '').toString();
+                              final String name =
+                              (item['name'] ?? '').toString();
+                              final Object? rawRole = rolesByEmail[email];
+                              final Map roleData =
+                              rawRole is Map ? rawRole : const {};
+                              final bool isOwnerAdmin = email == _ownerEmail ||
+                                  roleData['isAdmin'] == true;
+                              final Object? rawScreens =
+                              roleData['allowedScreens'];
+                              final int screensCount =
+                              rawScreens is List ? rawScreens.length : 0;
+
+                              final String roleLabel = isOwnerAdmin
+                                  ? (isArabic ? 'مدير عام' : 'Admin')
+                                  : screensCount > 0
+                                  ? (isArabic
+                                  ? 'موظف ($screensCount شاشة)'
+                                  : 'Staff ($screensCount)')
+                                  : (isArabic ? 'عميل' : 'Customer');
+                              final Color roleColor = isOwnerAdmin
+                                  ? const Color(0xFF0D1B2A)
+                                  : screensCount > 0
+                                  ? Colors.orange.shade800
+                                  : Colors.grey.shade600;
+
+                              listWidgets.add(
+                                Card(
+                                  elevation: 0,
+                                  margin: const EdgeInsets.only(bottom: 10),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    side: BorderSide(
+                                      color: isOwnerAdmin || screensCount > 0
+                                          ? Colors.orange.shade400
+                                          : Colors.grey.shade300,
+                                      width: 1.3,
+                                    ),
+                                  ),
+                                  child: ListTile(
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 4,
+                                    ),
+                                    leading: CircleAvatar(
+                                      backgroundColor: roleColor.withAlpha(36),
+                                      child: Text(
+                                        name.isNotEmpty
+                                            ? name[0].toUpperCase()
+                                            : '?',
+                                        style: TextStyle(
+                                          color: roleColor,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                    title: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontFamily: 'Cairo',
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 14.5,
+                                              color: Color(0xFF0D1B2A),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: roleColor.withAlpha(30),
+                                            borderRadius:
+                                            BorderRadius.circular(8),
+                                          ),
+                                          child: Text(
+                                            roleLabel,
+                                            style: TextStyle(
+                                              fontFamily: 'Cairo',
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.bold,
+                                              color: roleColor,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    subtitle: Padding(
+                                      padding: const EdgeInsets.only(top: 2),
+                                      child: Directionality(
+                                        textDirection: TextDirection.ltr,
+                                        child: Align(
+                                          alignment: isArabic
+                                              ? Alignment.centerRight
+                                              : Alignment.centerLeft,
+                                          child: Text(
+                                            email,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              color: Colors.black54,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    trailing: Icon(
+                                      isArabic
+                                          ? Icons.chevron_left_rounded
+                                          : Icons.chevron_right_rounded,
+                                      textDirection: TextDirection.ltr,
+                                      size: 20,
+                                      color: Colors.orange,
+                                    ),
+                                    onTap: () {
+                                      Navigator.pop(c);
+                                      _selectUser(email, name);
+                                    },
+                                  ),
+                                ),
+                              );
+                            }
+
+                            if (incompleteAccountsCount > 0 && query.isEmpty) {
+                              listWidgets.add(const SizedBox(height: 8));
+                              listWidgets.add(
+                                Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: Colors.amber.shade50,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: Colors.amber.shade300,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    isArabic
+                                        ? 'يوجد $incompleteAccountsCount حساب قديم بدون بريد إلكتروني محفوظ في ملفه. سيظهر تلقائياً بمجرد تسجيل دخوله من جديد، أو اكتب بريده في خانة البحث بالأعلى.'
+                                        : '$incompleteAccountsCount legacy account(s) have no saved email yet. They will appear automatically on next login, or type the email above.',
+                                    style: TextStyle(
+                                      fontFamily: 'Cairo',
+                                      fontSize: 11.5,
+                                      color: Colors.amber.shade900,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
+
+                            return ListView(children: listWidgets);
+                          },
+                        );
+                      },
                     ),
                   ),
                 ],
               ),
-              const Divider(height: 20),
-              Expanded(
-                child: StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .collection('users')
-                      .snapshots(),
-                  builder: (context, snap) {
-                    if (snap.connectionState == ConnectionState.waiting) {
-                      return const Center(
-                        child: CircularProgressIndicator(color: Colors.orange),
-                      );
-                    }
-                    final List<QueryDocumentSnapshot> usersDocs =
-                        snap.data?.docs ?? [];
-                    if (usersDocs.isEmpty) {
-                      return Center(
-                        child: Text(
-                          isArabic ? 'لا يوجد مستخدمين' : 'No users found',
-                          style: const TextStyle(fontFamily: 'Cairo'),
-                        ),
-                      );
-                    }
-                    return ListView.builder(
-                      itemCount: usersDocs.length,
-                      itemBuilder: (context, index) {
-                        final QueryDocumentSnapshot doc = usersDocs[index];
-                        final Object? raw = doc.data();
-                        final Map map = raw is Map ? raw : const {};
-                        final String email =
-                        (map['email'] ?? doc.id).toString();
-                        final String name =
-                        (map['name'] ?? email.split('@')[0]).toString();
-                        return Card(
-                          elevation: 0,
-                          margin: const EdgeInsets.only(bottom: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            side: BorderSide(
-                              color: Colors.orange.shade300,
-                              width: 1.5,
-                            ),
-                          ),
-                          child: ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 4,
-                            ),
-                            leading: CircleAvatar(
-                              backgroundColor: Colors.orange.shade100,
-                              child: Text(
-                                name.isNotEmpty ? name[0].toUpperCase() : '?',
-                                style: TextStyle(
-                                  color: Colors.orange.shade800,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            title: Text(
-                              name,
-                              style: const TextStyle(
-                                fontFamily: 'Cairo',
-                                fontWeight: FontWeight.bold,
-                                fontSize: 15,
-                              ),
-                            ),
-                            subtitle: Text(
-                              email,
-                              style: const TextStyle(
-                                fontFamily: 'Cairo',
-                                fontSize: 12,
-                                color: Colors.black54,
-                              ),
-                            ),
-                            trailing: Icon(
-                              isArabic
-                                  ? Icons.chevron_left_rounded
-                                  : Icons.chevron_right_rounded,
-                              textDirection: TextDirection.ltr,
-                              size: 20,
-                              color: Colors.orange,
-                            ),
-                            onTap: () {
-                              Navigator.pop(c);
-                              _selectUser(email, name);
-                            },
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        try {
+          searchOrEmailCtrl.dispose();
+        } catch (_) {}
+      });
+    });
   }
 
   Future<void> _selectUser(String email, String name) async {
+    final String normalizedEmail = email.trim().toLowerCase();
     setState(() {
-      selectedUserEmail = email;
-      selectedUserName = name;
+      selectedUserEmail = normalizedEmail;
+      selectedUserName = name.trim().isNotEmpty
+          ? name.trim()
+          : normalizedEmail.split('@').first;
       selectedPermissions = [];
-      isSuperAdmin = false;
+      isSuperAdmin = normalizedEmail == _ownerEmail;
+      _targetWasAdmin = normalizedEmail == _ownerEmail;
       flashMessage = null;
     });
     try {
       final DocumentSnapshot doc = await FirebaseFirestore.instance
           .collection('staff_roles')
-          .doc(email)
+          .doc(normalizedEmail)
           .get();
       if (doc.exists && doc.data() is Map && mounted) {
         final Map data = doc.data() as Map;
         final List<dynamic> allowed =
             (data['allowedScreens'] as List?) ?? const [];
+        final bool adminFlag =
+            data['isAdmin'] == true || normalizedEmail == _ownerEmail;
         setState(() {
           selectedPermissions = allowed.map((e) => e.toString()).toList();
-          isSuperAdmin = data['isAdmin'] == true;
+          isSuperAdmin = adminFlag;
+          _targetWasAdmin = adminFlag;
         });
       }
     } catch (e) {
@@ -2977,11 +3338,11 @@ class _StaffManagementBottomSheetState
 
   Future<void> _savePermissions() async {
     final bool isArabic = context.isArabicRead;
-    if (selectedUserEmail == null) {
+    if (selectedUserEmail == null || !selectedUserEmail!.contains('@')) {
       setState(() {
         flashMessage = isArabic
-            ? 'يرجى اختيار الموظف أولاً'
-            : 'Please select a staff member first';
+            ? 'يرجى اختيار الموظف ببريد إلكتروني صحيح أولاً'
+            : 'Please select a staff member with a valid email first';
         isErrorMsg = true;
       });
       Future.delayed(const Duration(seconds: 3), () {
@@ -2989,6 +3350,30 @@ class _StaffManagementBottomSheetState
       });
       return;
     }
+
+    final String normalizedEmail = selectedUserEmail!.trim().toLowerCase();
+
+    // قفل أمان: منع غير المالك من منح/تعديل صلاحيات المدير العام أو المالك الرئيسي
+    if (!_isCurrentUserOwner &&
+        (normalizedEmail == _ownerEmail || isSuperAdmin || _targetWasAdmin)) {
+      setState(() {
+        flashMessage = isArabic
+            ? 'تعديل صلاحيات المدير العام محصور على المالك الرئيسي فقط'
+            : 'Modifying Super Admin permissions is restricted to the primary owner';
+        isErrorMsg = true;
+      });
+      Future.delayed(const Duration(seconds: 3), () {
+        if (mounted) setState(() => flashMessage = null);
+      });
+      return;
+    }
+
+    final String resolvedName = (selectedUserName ?? '').trim().isNotEmpty
+        ? selectedUserName!.trim()
+        : normalizedEmail.split('@').first;
+
+    final bool finalAdminFlag =
+    normalizedEmail == _ownerEmail ? true : isSuperAdmin;
 
     setState(() {
       isSaving = true;
@@ -2998,19 +3383,21 @@ class _StaffManagementBottomSheetState
     try {
       await FirebaseFirestore.instance
           .collection('staff_roles')
-          .doc(selectedUserEmail)
+          .doc(normalizedEmail)
           .set({
-        'email': selectedUserEmail,
-        'allowedScreens': isSuperAdmin
+        'email': normalizedEmail,
+        'name': resolvedName,
+        'allowedScreens': finalAdminFlag
             ? _allSystemScreens.keys.toList()
             : selectedPermissions,
-        'isAdmin': isSuperAdmin,
+        'isAdmin': finalAdminFlag,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
       if (!mounted) return;
       setState(() {
         isSaving = false;
+        _targetWasAdmin = finalAdminFlag;
         flashMessage = isArabic
             ? 'تم حفظ الصلاحيات وتحديث النظام بنجاح ✅'
             : 'Permissions saved and updated successfully ✅';
@@ -3037,6 +3424,8 @@ class _StaffManagementBottomSheetState
   @override
   Widget build(BuildContext context) {
     final bool isArabic = context.isArabic;
+    final bool canToggleSuperAdmin =
+        _isCurrentUserOwner && selectedUserEmail != _ownerEmail;
 
     return Directionality(
       textDirection: context.appDirection,
@@ -3173,12 +3562,20 @@ class _StaffManagementBottomSheetState
                                     ),
                                   ),
                                   if (selectedUserEmail != null)
-                                    Text(
-                                      selectedUserEmail!,
-                                      style: const TextStyle(
-                                        fontFamily: 'Cairo',
-                                        fontSize: 12,
-                                        color: Colors.grey,
+                                    Directionality(
+                                      textDirection: TextDirection.ltr,
+                                      child: Align(
+                                        alignment: isArabic
+                                            ? Alignment.centerRight
+                                            : Alignment.centerLeft,
+                                        child: Text(
+                                          selectedUserEmail!,
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            color: Colors.black54,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                 ],
@@ -3222,7 +3619,12 @@ class _StaffManagementBottomSheetState
                             ),
                           ),
                           subtitle: Text(
-                            isSuperAdmin
+                            !_isCurrentUserOwner
+                                ? context.tr(
+                              'متاح للمالك الرئيسي فقط',
+                              'Primary owner only',
+                            )
+                                : isSuperAdmin
                                 ? context.tr(
                               'هذا المستخدم لديه وصول كامل لكل الشاشات',
                               'Full access to all system screens',
@@ -3257,7 +3659,9 @@ class _StaffManagementBottomSheetState
                                   : Colors.grey,
                             ),
                           ),
-                          onChanged: (val) => setState(() {
+                          onChanged: !canToggleSuperAdmin
+                              ? null
+                              : (val) => setState(() {
                             isSuperAdmin = val;
                             if (val) {
                               selectedPermissions =
@@ -3392,10 +3796,12 @@ class _StaffManagementBottomSheetState
                               rawB is Map && rawB['isAdmin'] == true;
                           if (aIsAdmin && !bIsAdmin) return -1;
                           if (!aIsAdmin && bIsAdmin) return 1;
-                          final String emailA =
-                          rawA is Map ? (rawA['email'] ?? '').toString() : '';
-                          final String emailB =
-                          rawB is Map ? (rawB['email'] ?? '').toString() : '';
+                          final String emailA = rawA is Map
+                              ? (rawA['email'] ?? a.id).toString()
+                              : a.id;
+                          final String emailB = rawB is Map
+                              ? (rawB['email'] ?? b.id).toString()
+                              : b.id;
                           return emailA.compareTo(emailB);
                         });
 
@@ -3429,7 +3835,17 @@ class _StaffManagementBottomSheetState
                             }
 
                             final String emailStr =
-                            (data['email'] ?? '').toString();
+                            (data['email'] ?? doc.id).toString().trim();
+                            final String displayName =
+                            (data['name'] ?? '').toString().trim().isNotEmpty
+                                ? data['name'].toString().trim()
+                                : (emailStr.contains('@')
+                                ? emailStr.split('@').first
+                                : emailStr);
+                            final bool isPrimaryOwner =
+                                emailStr.toLowerCase() == _ownerEmail;
+                            final bool canDeleteEntry = !isPrimaryOwner &&
+                                (!adminRole || _isCurrentUserOwner);
 
                             return Container(
                               margin: const EdgeInsets.only(bottom: 12),
@@ -3459,16 +3875,38 @@ class _StaffManagementBottomSheetState
                                           CrossAxisAlignment.start,
                                           children: [
                                             Text(
-                                              emailStr.split('@').first,
+                                              displayName,
                                               style: const TextStyle(
                                                 fontFamily: 'Cairo',
                                                 fontWeight: FontWeight.bold,
-                                                fontSize: 16,
+                                                fontSize: 15.5,
                                                 color: Color(0xFF0D1B2A),
                                               ),
                                             ),
+                                            Directionality(
+                                              textDirection: TextDirection.ltr,
+                                              child: Align(
+                                                alignment: isArabic
+                                                    ? Alignment.centerRight
+                                                    : Alignment.centerLeft,
+                                                child: Text(
+                                                  emailStr,
+                                                  style: const TextStyle(
+                                                    fontSize: 12,
+                                                    color: Colors.black54,
+                                                    fontWeight: FontWeight.w500,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
                                             Text(
-                                              adminRole
+                                              isPrimaryOwner
+                                                  ? context.tr(
+                                                'الوظيفة: المالك والمدير العام (محمي)',
+                                                'Role: Owner & Super Admin (Protected)',
+                                              )
+                                                  : adminRole
                                                   ? context.tr(
                                                 'الوظيفة: المدير العام',
                                                 'Role: Super Admin',
@@ -3479,7 +3917,7 @@ class _StaffManagementBottomSheetState
                                               ),
                                               style: TextStyle(
                                                 fontFamily: 'Cairo',
-                                                fontSize: 12,
+                                                fontSize: 11.5,
                                                 color: adminRole
                                                     ? Colors.green.shade700
                                                     : Colors.blue.shade700,
@@ -3489,20 +3927,27 @@ class _StaffManagementBottomSheetState
                                           ],
                                         ),
                                       ),
-                                      IconButton(
-                                        padding: EdgeInsets.zero,
-                                        constraints: const BoxConstraints(),
-                                        icon: const Icon(
-                                          Icons.delete_outline,
-                                          color: Colors.red,
+                                      if (!canDeleteEntry)
+                                        const Icon(
+                                          Icons.verified_user_rounded,
+                                          color: Color(0xFF0D1B2A),
                                           size: 24,
+                                        )
+                                      else
+                                        IconButton(
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(),
+                                          icon: const Icon(
+                                            Icons.delete_outline,
+                                            color: Colors.red,
+                                            size: 24,
+                                          ),
+                                          onPressed: () => FirebaseFirestore
+                                              .instance
+                                              .collection('staff_roles')
+                                              .doc(doc.id)
+                                              .delete(),
                                         ),
-                                        onPressed: () => FirebaseFirestore
-                                            .instance
-                                            .collection('staff_roles')
-                                            .doc(doc.id)
-                                            .delete(),
-                                      ),
                                     ],
                                   ),
                                   const Divider(height: 20),
@@ -3644,7 +4089,6 @@ class _StaffManagementBottomSheetState
     );
   }
 }
-
 // ============================================================================
 // نافذة التحكم في شريط الأخبار الحي
 // ============================================================================
@@ -3738,7 +4182,7 @@ class _TickerControlBottomSheetState extends State<TickerControlBottomSheet> {
       );
       await Future.delayed(const Duration(milliseconds: 1100));
       if (!mounted) return;
-      Navigator.pop(context);
+      if (Navigator.canPop(context)) Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
       _showInternalMessage(
@@ -3809,7 +4253,9 @@ class _TickerControlBottomSheetState extends State<TickerControlBottomSheet> {
                   ],
                 ),
                 InkWell(
-                  onTap: () => Navigator.pop(context),
+                  onTap: () {
+                    if (Navigator.canPop(context)) Navigator.pop(context);
+                  },
                   child: Container(
                     height: 32,
                     width: 32,
@@ -4212,7 +4658,9 @@ class StoreDailyPulseSection extends StatelessWidget {
                     ],
                   ),
                   InkWell(
-                    onTap: () => Navigator.pop(ctx),
+                    onTap: () {
+                      if (Navigator.canPop(ctx)) Navigator.pop(ctx);
+                    },
                     child: Container(
                       height: 32,
                       width: 32,
@@ -4456,12 +4904,19 @@ class StoreDailyPulseSection extends StatelessWidget {
                                 fontSize: 13,
                               ),
                             ),
-                            subtitle: Text(
-                              '${u['email'] ?? ''}',
-                              style: const TextStyle(
-                                fontFamily: 'Cairo',
-                                fontSize: 11,
-                                color: Colors.grey,
+                            subtitle: Directionality(
+                              textDirection: TextDirection.ltr,
+                              child: Align(
+                                alignment: isArabic
+                                    ? Alignment.centerRight
+                                    : Alignment.centerLeft,
+                                child: Text(
+                                  '${u['email'] ?? ''}',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    color: Colors.grey,
+                                  ),
+                                ),
                               ),
                             ),
                           );
@@ -4754,7 +5209,7 @@ class StoreDailyPulseSection extends StatelessWidget {
 }
 
 // ============================================================================
-// نافذة التحكم في كاش باك الأمانة
+// نافذة التحكم في كاش باك الأمانة (مع فحص وتقييد القيم السالبة وغير المنطقية)
 // ============================================================================
 class CashbackControlBottomSheet extends StatefulWidget {
   const CashbackControlBottomSheet({super.key});
@@ -4834,6 +5289,39 @@ class _CashbackControlBottomSheetState
 
   Future<void> _saveLoyaltySettings() async {
     final bool isArabic = context.isArabicRead;
+    final double? percentage =
+    double.tryParse(_percentageController.text.trim());
+    final double? maxCashback =
+    double.tryParse(_maxCashbackController.text.trim());
+    final double? minOrder = double.tryParse(_minOrderController.text.trim());
+    final int? minOrdersCount =
+    int.tryParse(_minOrdersCountController.text.trim());
+
+    if (percentage == null || percentage < 0 || percentage > 50) {
+      _showInternalMessage(
+        isArabic
+            ? 'نسبة الكاش باك يجب أن تكون بين 0% و 50%'
+            : 'CashBack rate must be between 0% and 50%',
+        isError: true,
+      );
+      return;
+    }
+
+    if (maxCashback == null ||
+        maxCashback < 0 ||
+        minOrder == null ||
+        minOrder < 0 ||
+        minOrdersCount == null ||
+        minOrdersCount < 0) {
+      _showInternalMessage(
+        isArabic
+            ? 'يرجى إدخال أرقام صحيحة غير سالبة في جميع الحقول'
+            : 'Please enter valid non-negative numbers in all fields',
+        isError: true,
+      );
+      return;
+    }
+
     setState(() => isSaving = true);
     try {
       await FirebaseFirestore.instance
@@ -4841,14 +5329,10 @@ class _CashbackControlBottomSheetState
           .doc('loyalty_settings')
           .set({
         'isCashbackEnabled': isCashbackEnabled,
-        'cashbackPercentage':
-        double.tryParse(_percentageController.text.trim()) ?? 3.0,
-        'maxCashbackPerOrder':
-        double.tryParse(_maxCashbackController.text.trim()) ?? 150.0,
-        'minOrderForCashback':
-        double.tryParse(_minOrderController.text.trim()) ?? 500.0,
-        'minCompletedOrdersRequired':
-        int.tryParse(_minOrdersCountController.text.trim()) ?? 0,
+        'cashbackPercentage': percentage,
+        'maxCashbackPerOrder': maxCashback,
+        'minOrderForCashback': minOrder,
+        'minCompletedOrdersRequired': minOrdersCount,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
@@ -4860,7 +5344,7 @@ class _CashbackControlBottomSheetState
       );
       await Future.delayed(const Duration(milliseconds: 1100));
       if (!mounted) return;
-      Navigator.pop(context);
+      if (Navigator.canPop(context)) Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
       _showInternalMessage(
@@ -4931,7 +5415,9 @@ class _CashbackControlBottomSheetState
                   ],
                 ),
                 InkWell(
-                  onTap: () => Navigator.pop(context),
+                  onTap: () {
+                    if (Navigator.canPop(context)) Navigator.pop(context);
+                  },
                   child: Container(
                     height: 32,
                     width: 32,
@@ -5246,7 +5732,10 @@ class _AdminDynamicHeaderState extends State<AdminDynamicHeader> {
     try {
       const String fileName = 'branding/dashboard_header.jpg';
       final TaskSnapshot snap =
-      await FirebaseStorage.instance.ref(fileName).putFile(selectedFile);
+      await FirebaseStorage.instance.ref(fileName).putFile(
+        selectedFile,
+        SettableMetadata(contentType: 'image/jpeg'),
+      );
       final String downloadUrl = await snap.ref.getDownloadURL();
       await FirebaseFirestore.instance
           .collection('settings')
@@ -5261,7 +5750,8 @@ class _AdminDynamicHeaderState extends State<AdminDynamicHeader> {
         _localHeaderPreview = selectedFile;
         _headerImageUrl = downloadUrl;
       });
-      Navigator.of(context, rootNavigator: true).pop();
+      final NavigatorState rootNav = Navigator.of(context, rootNavigator: true);
+      if (rootNav.canPop()) rootNav.pop();
       widget.onShowSnackBar(
         context.trRead(
           'تم تحديث صورة الهيدر بنجاح',
@@ -5270,7 +5760,8 @@ class _AdminDynamicHeaderState extends State<AdminDynamicHeader> {
       );
     } catch (e) {
       if (!mounted) return;
-      Navigator.of(context, rootNavigator: true).pop();
+      final NavigatorState rootNav = Navigator.of(context, rootNavigator: true);
+      if (rootNav.canPop()) rootNav.pop();
       widget.onShowSnackBar(
         context.trRead(
           'تعذر رفع صورة الهيدر، حاول مرة أخرى',
